@@ -1,46 +1,44 @@
-# Getting started
+# How-to
 
-Ravel programs live in `.rl` files. A program reads named resources, computes values and reports answers through numbered `part` declarations. The [playground](index.html#playground) includes editable programs, sample inputs and a compiler that runs in your browser.
+Pick the task you’re working on. Each recipe gives you a piece of a puzzle solution or a command you can use on your own files. For a first look at the language, follow the [Tour](tour.html).
 
-For a hands-on introduction, [take the tour](tour.html). To look up grammars, patterns, collections or graph search, open [Language features](features.html).
+## Load your puzzle input
 
-## Run your first puzzle
-
-Open [Depth readings in the playground](index.html?example=depths#playground) and click **Run**. Part 1 counts the rises in `3, 1, 4, 2, 7`. Compare each reading to the previous one and you get two rises, from 1 to 4 and from 2 to 7. Part 2 sums each window of three readings and counts one rise, from 7 to 13.
+Open [Depth readings in the playground](index.html?example=depths#playground). Select `depths.txt` and click **Load input…** to replace the sample with a local UTF-8 file. You can also type directly into the input tab. The program still refers to that input by its project name.
 
 ```rl
 let depths = #resource("depths.txt").parse { lines { int } }
-let rises = xs => count (a, b) in xs.adjacent_pairs() where a < b
-part 1 = rises(depths)
-part 2 = rises(depths.windows(3).map(sum))
 ```
 
-Select the `depths.txt` tab, replace the sample with your own newline-separated readings, then run again. **Load input…** reads a local UTF-8 file into the selected input slot. Press **Ctrl+Enter** or **⌘+Enter** to run from the editor. **Stop** terminates the current run.
+With the sample readings `3, 1, 4, 2, 7` on separate lines, **Run** gives **2** rises between adjacent readings and **1** rise between three-reading windows. Replace the input with one reading per line for `5, 4, 3` and both answers become **0**. Press **Ctrl+Enter** or **⌘+Enter** to run from the editor. **Stop** ends the current run.
 
 ## Run locally
 
-For a ready-to-run CLI, download the archive for your operating system from [Ravel releases](https://github.com/yabalaban/ravel-lang/releases/latest). Extract it, save your Ravel code as `main.rl`, and put any input files it reads beside it. From the directory containing the executable and your program, run `./ravel run main.rl` on macOS or Linux, or `.\ravel.exe run main.rl` in Windows PowerShell.
+Download the CLI archive for your operating system from [Ravel releases](https://github.com/yabalaban/ravel-lang/releases/latest). Extract it, save your program as `main.rl`, and put any input it reads beside it. With the executable and program in the current directory, use the command for your platform.
 
-To build from source and run the sample programs in the repository, install the Rust WebAssembly target. The build uses that target to link the standalone runtime included in compiled programs.
+| Platform | Command |
+|---|---|
+| macOS or Linux | `./ravel run main.rl` |
+| Windows PowerShell | `.\ravel.exe run main.rl` |
 
-```sh
-git clone https://github.com/yabalaban/ravel-lang.git
-cd ravel-lang
-rustup target add wasm32-unknown-unknown
-cargo run --locked -- run examples/depths/main.rl
+The CLI prints one JSON entry per part. For the original Depth readings sample, the two `Int` values are `"2"` and `"1"`. The decimal strings preserve integer precision. To build the compiler from source, follow the [repository instructions](https://github.com/yabalaban/ravel-lang#run-the-examples).
+
+## Read a grid
+
+Read each line as characters and call `.grid()` on the rows. This map marks its start with `S` and its exit with `E`.
+
+```text
+S...
+.##E
 ```
 
-The CLI prints JSON. Integer values use decimal strings so every host preserves their full precision.
+{{program:howto-grid}}
 
-```json
-{"parts":[{"label":"1","value":{"Int":"2"}},{"label":"2","value":{"Int":"1"}}]}
-```
+The positions are **(0, 0)** and **(3, 1)**. Coordinates are `(x, y)`, measured from the top left. All rows must have the same width, and `only_position` requires exactly one matching cell. Move the exit one place left in `map.txt` and part 2 becomes **(2, 1)**.
 
-Build the same entry into an executable Wasm module with `cargo run --locked -- build examples/depths/main.rl -o depths.wasm`. The output includes the program and runtime. The host supplies the text of `depths.txt` on each run. See [the executable ABI](spec.html#10-required-webassembly-target) for the request and response formats.
+## Parse a line into a record
 
-## Capture structured input
-
-A grammar describes one or more ways to recognize text. A quoted literal consumes the exact characters between its quotes. `int` captures a signed decimal integer. Name the captures and the grammar returns a record.
+Name each capture you want to use. Here `segment` uses the same coordinate grammar twice and exposes both points as fields.
 
 ```rl
 let point = grammar { x=int "," y=int; }
@@ -49,46 +47,33 @@ let path = "01,2 -> -3,4".parse { segment }
 part 1 = path.end.x - path.start.x
 ```
 
-This program returns `-4`. A whole-input parse of `1,2oops` with `point` fails at column 4. Parsing a resource attaches its path, excerpt and expected input to the diagnostic.
+The result is **-4**. For a different file layout, see the input shapes in [Features · Grammars](features.html#grammars).
 
-| Input shape | Grammar body | Captured value |
-|---|---|---|
-| One pair on each line | `lines { point }` | List of point records |
-| Comma-delimited integers | `sep(",") { int }` | List of integers |
-| Space-separated identifiers on one line | `words { ident }` | List of text values |
-| Groups of readings separated by blank lines | `sections { lines { int } }` | List of integer lists |
-| Characters of every line | `lines { chars }` | List of character lists |
+## Handle mixed input lines
 
-`text.scan { seq }` collects nonoverlapping prefix matches. For example, `"x=4 y=-7".scan { int }` gives `[4, -7]`. A repeated grammar must consume input each time it succeeds.
-
-## Reuse a grammar in a match
-
-Patterns can call the same grammar on text. Arms run in order. Each grammar rule and match arm ends with a semicolon, including the last one.
+A page of folding instructions can contain both dots and creases. Give each format a grammar, then use the grammars as match arms. This small version returns a number for each kind of line.
 
 ```rl
 let point = grammar { x=int "," y=int; }
-let coordinate_sum = match {
+let crease = grammar { "fold x=" int; }
+let read = match {
     point(p) => p.x + p.y;
+    crease(k) => k;
 }
 
-part 1 = coordinate_sum("01,2")
+part 1 = read("01,2")
+part 2 = read("fold x=7")
 ```
 
-This returns 3. If the argument does not match `point`, the call fails at the match with the offending subject. Add `_ => 0;` when a fallback is part of the algorithm. A failure inside the chosen arm propagates to the caller.
+The answers are **3** and **7**. An unexpected line fails at the match. Add a wildcard arm when the puzzle specifies how to handle other lines. [Open Paper folds in the playground](index.html?example=paper-folds#playground) for the version that performs the folds.
 
-## Work with state
+## Count repeated values
 
-Bind an immutable value with `let`. Use `var` for a binding you want to update. A missing map key fails on lookup. A default supplies a value only when the key is absent. Reading with a default leaves the map unchanged. Updating with a default inserts the key on a miss.
+Start a mutable map and increment the count for each stop. A new key starts at zero.
 
-```rl
-var visits: Map<Text, Int> = {}
-for name in ["north", "east", "north"] {
-    visits[name, default: 0] += 1
-}
-part 1 = visits["north"]
-```
+{{program:howto-counts}}
 
-Part 1 returns 2. Assigning a collection to another binding gives a logical copy. A closure that refers to a `var` sees its value at call time.
+The answers are **2** and **0**. Reading `"west"` with a default leaves the map unchanged. The update inside the loop inserts a missing key. Append another `"north"` to the list and the first answer becomes **3**.
 
 ## Split a program into files
 
@@ -98,7 +83,7 @@ Put a reusable grammar in `geometry.rl` and export its name.
 export let point = grammar { x=int "," y=int; }
 ```
 
-Import it from the entry module.
+Import it from `main.rl`. With the same point on two lines of `points.txt`, part 1 reports **1** distinct point.
 
 ```rl
 import { point } from "./geometry.rl"
@@ -107,13 +92,13 @@ let points = #resource("points.txt").parse { lines { point } }
 part 1 = points.to_set().len()
 ```
 
-Imports and resource paths resolve relative to their declaring file. The CLI uses the entry file’s directory as the project root by default. Pass `--root DIR` for a larger project containing that entry. The [assembly example](examples.html#assembly) shares a grammar and two variant types between modules.
+Imports and resources resolve relative to the file that declares them. The CLI uses the entry file’s directory as the project root by default. Pass `--root DIR` for a larger project containing the entry. [Open Assembly interpreter in the playground](index.html?example=assembly#playground) to see a two-module puzzle.
 
-## Choose a graph search
+## Find every tile on a shortest path
 
-Use `graph` for undirected edges and `digraph` for directed edges. For unit-cost moves, breadth-first search records shortest distances and paths. The [station example](examples.html#transfers) builds a stored graph and queries a route.
+If every move costs one, `bfs` gives the fewest moves to each reachable goal. [Fewest transfers](examples.html#transfers) uses this to plan train journeys.
 
-When the cost depends on how you arrived at a tile, include that history in the state. The [maze example](examples.html#maze) uses a pair of position and facing. A quarter turn costs 1000, while a step forward costs 1. The `moves` function yields weighted edges for legal actions. Dijkstra keeps equally cheap predecessors, so the solution can count every position on at least one shortest path.
+In [Shortest paths](examples.html#maze), stepping costs 1 and turning costs 1000. A tile can have different remaining costs depending on the direction you face, so search over `(position, facing)`. These are the last three lines of the solution.
 
 ```rl
 let routes = dijkstra((start, East), moves, goal: at_exit)
@@ -121,19 +106,8 @@ part 1 = routes.cost
 part 2 = routes.states_on_any_best_path().count_distinct_by { (pos, _) => pos }
 ```
 
+Part 1 returns the cheapest cost, **3006**. For part 2, two equally cheap routes can visit different tiles. Taking every state on a cheapest route and counting distinct positions gives **13**. [Open Shortest paths in the playground](index.html?example=maze#playground) to edit the maze or its turn cost.
+
 ## Run emitted Wasm in JavaScript
 
-The repository ships a small adapter in `web/compiler.mjs`. Pass an executable produced by the CLI and a dictionary of runtime resource strings. Each call creates a fresh instance. In Node, this example uses the `depths.wasm` built above.
-
-```js
-import {readFile} from 'node:fs/promises';
-import {run} from './web/compiler.mjs';
-
-const bytes = await readFile('depths.wasm');
-const result = await run(bytes, {'depths.txt': '1\n3\n2\n4\n'});
-console.log(result);
-```
-
-To compile in the browser, call `compile(compiler, entry, sources, library)` from the same adapter. `compiler` is the loaded compiler Wasm module. `sources` maps project paths to source, and `library` maps the release’s `std/` paths to their source. On success, `result.module` holds the executable bytes. A language diagnostic is available as `result.error` on failure.
-
-The [embedding guide](embedding.html) includes a browser host example and the native debugger interface.
+Build an executable from `main.rl` with `./ravel build main.rl -o puzzle.wasm` (in Windows PowerShell, use `.\ravel.exe`). The module contains the program and runtime. A JavaScript host passes input text on each run. [Embedding Ravel](embedding.html#run-a-compiled-program) shows how to load the module, supply a resource, and read the answers.

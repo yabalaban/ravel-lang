@@ -19,7 +19,7 @@ header{border-bottom:1px solid var(--rule)}
 .brand i{display:inline-block;width:1.55rem;height:1.7rem;transform:skew(-17deg);background:repeating-linear-gradient(to right,var(--ink) 0 4px,transparent 4px 8px);clip-path:polygon(0 27%,100% 0,100% 74%,0 100%)}
 nav{display:flex;align-items:center;gap:1.6rem}
 nav a,.github,footer a,.strip-heading a,.open-example{font-size:.88rem;font-weight:580;text-decoration:none}
-nav a[aria-current]{text-decoration:underline;text-underline-offset:.45em}
+nav a[aria-current],footer a[aria-current]{text-decoration:underline;text-underline-offset:.45em}
 .github{margin-left:auto}
 a>span[aria-hidden]{display:inline-block;margin-left:.16rem}
 .hero{display:grid;grid-template-columns:minmax(0,.87fr) minmax(0,1.13fr);gap:clamp(2rem,4.5vw,6rem);align-items:center;padding:clamp(3.2rem,5.3vw,5.7rem) 0}
@@ -63,7 +63,7 @@ button:disabled,select:disabled{opacity:.5;cursor:default}
 .output pre[data-error=true]{color:#ffc7a5}
 .example-strip{padding:1.6rem 0 4.5rem;border-top:1px solid var(--rule)}
 .strip-heading{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:1rem}
-.strip-heading h2,article h2{margin:0;font:400 clamp(2rem,3.15vw,3rem)/1.16 var(--serif);letter-spacing:-.047em}
+.strip-heading h2,.doc-body h2{margin:0;font:400 clamp(2rem,3.15vw,3rem)/1.16 var(--serif);letter-spacing:-.047em}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2.5rem}
 .example-card{display:block;padding:1rem 0 0;border-top:1px solid var(--rule);text-decoration:none}
 .example-card h3{font-size:1.12rem;letter-spacing:-.02em;margin:0 0 .3rem}
@@ -72,18 +72,19 @@ button:disabled,select:disabled{opacity:.5;cursor:default}
 .example-card:hover{text-decoration:none}.example-card:hover h3{text-decoration:underline}
 footer{margin-top:auto;border-top:1px solid var(--rule);color:var(--muted);padding:1.3rem 0}
 footer>div{display:flex;align-items:center;gap:.7rem 1.5rem;flex-wrap:wrap}footer .foot-brand{font-size:1.2rem}
-.doc-layout{display:grid;grid-template-columns:minmax(10rem,1fr) minmax(0,4fr);gap:clamp(2rem,6vw,6rem);padding:3.4rem 0 5rem}
-.contents{align-self:start;position:sticky;top:1.5rem}
+.doc-layout{display:grid;grid-template-columns:minmax(10rem,1fr) minmax(0,4fr);grid-template-areas:"contents intro" "contents body";column-gap:clamp(2rem,6vw,6rem);padding:3.4rem 0 5rem}
+.contents{grid-area:contents;align-self:start;position:sticky;top:1.5rem}
 .contents h2{font-size:.85rem;margin:0 .05rem .75rem;font-weight:650}
 .contents ul{list-style:none;margin:0;padding:0 .8rem;border-left:1px solid var(--rule)}
 .contents a{display:block;padding:.25rem 0;color:var(--muted);font-size:.85rem;text-decoration:none}
 .contents a:hover{text-decoration:underline}
-article{max-width:55rem;min-width:0}article h1{font-size:clamp(2.8rem,5vw,4.8rem)}
-article h2{margin:2.8rem 0 .8rem;scroll-margin-top:1rem}
+.doc-intro{grid-area:intro}.doc-body{grid-area:body}.doc-intro,.doc-body{max-width:55rem;min-width:0}article h1{font-size:clamp(2.8rem,5vw,4.8rem)}
+.doc-body h2{margin:2.8rem 0 .8rem;scroll-margin-top:1rem}
 article blockquote{margin:1.25rem 0;padding:.7rem 1rem;border-inline-start:3px solid #768b50;background:#ebeedf}
 article blockquote p{margin:0}
 article h3{font-size:1.1rem;margin:1.5rem 0 .4rem}
 article p,article ul,article ol{max-width:75ch}
+article :not(pre)>code{overflow-wrap:anywhere}
 article code{font:.87em var(--mono);background:#e6e6d8;border-radius:3px;padding:.05em .26em}
 article pre{background:var(--dark);color:var(--light);padding:1.05rem 1.2rem;overflow:auto;border-radius:.3rem}
 article pre code{padding:0;background:none;font:.86rem/1.6 var(--mono)}
@@ -115,7 +116,7 @@ article td:first-child{min-width:6rem}
  .hero{grid-template-columns:minmax(0,1fr);gap:2rem;padding:2.7rem 0}
  .hero h1{font-size:clamp(3.5rem,9vw,5.3rem)}.hero h1 br:first-child{display:none}.hero h1 br:first-child::after{content:" "}
  .hero-copy>p{max-width:38rem}.editor-wrap{height:clamp(10.8rem,var(--file-height,14rem),18.4rem)}.cards{gap:1.25rem}.doc-layout{display:block}
- .contents{position:static;border-bottom:1px solid var(--rule);margin-bottom:2rem;padding-bottom:1rem}
+ .doc-intro{margin-bottom:1.6rem}.contents{position:static;border-bottom:1px solid var(--rule);margin-bottom:2rem;padding-bottom:1rem}
  .contents ul{display:flex;flex-wrap:wrap;column-gap:1.2rem;padding:0;border:0}
 }
 @media(max-width:520px){

@@ -2,7 +2,7 @@
 
 Ravel is a small language for programming puzzles. Describe an input format once, use it to recognize text in a match arm, and solve the puzzle with exact integers, collections, or graph search. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
 
-**[Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Take the tour](https://yabalaban.github.io/ravel-lang/tour.html) · [Language features](https://yabalaban.github.io/ravel-lang/features.html) · [Language specification](SPEC.md) · [Worked examples](examples/)**
+**[Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md)**
 
 ```rl
 let depths = #resource("depths.txt").parse { lines { int } }
@@ -31,8 +31,7 @@ Each fixture directory contains source, input, and expected answers. The assembl
 
 ## Embed or contribute
 
-- [Host API and compiler layout](docs/embedding.md)
-- [Quick start and language guide](site/guide.md)
+- [Embedding Ravel](docs/embedding.md)
 - [Specification and conformance requirements](SPEC.md)
 - [Release verification](ROADMAP.md)
 - [Ravel Evolution · proposals and decisions](evolution/README.md)

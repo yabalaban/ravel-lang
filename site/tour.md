@@ -1,6 +1,6 @@
-# A tour of Ravel
+# Tour
 
-A radio receiver has recorded four readings. One arrived while the receiver was muted. Start with the numbers, recover them from a noisy tape, then work out which readings the listener actually heard. Each stop opens a complete program in the playground.
+A radio receiver has recorded four readings. One arrived while the receiver was muted. Start with the numbers, recover them from a noisy tape, then work out which readings the listener actually heard. Each of the five stops gives you a complete program to run and one change to try.
 
 ## Values and answers
 
@@ -54,4 +54,4 @@ The dish sends its next pulse at tick 7. Each relay takes one tick to forward it
 
 ## Take a different puzzle
 
-Try [Paper folds](index.html?example=paper-folds#playground) to use several grammars as match arms and merge overlapping points with a set. Try [Tidal causeway](index.html?example=tide-crossing#playground) to use a pair of integers as a graph state. For a program spread across two files, open the [assembly interpreter](index.html?example=assembly#playground) and look at how `main.rl` imports instruction types and their grammar. The [feature guide](features.html) connects each of these programs to its language and library operations.
+Try [Paper folds](index.html?example=paper-folds#playground) to use several grammars as match arms and merge overlapping points with a set. Try [Tidal causeway](index.html?example=tide-crossing#playground) to use a pair of integers as a graph state. For a program spread across two files, open the [assembly interpreter](index.html?example=assembly#playground) and look at how `main.rl` imports instruction types and their grammar. For your own puzzle, [How-to](guide.html) has recipes for loading input, reading a grid, and tracing shortest paths.

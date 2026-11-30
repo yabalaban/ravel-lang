@@ -39,7 +39,24 @@ TOUR_LESSONS = {
     "dispatch": "Use the grammar as a pattern",
     "relays": "Follow a pulse through a network",
 }
-NAV = {"tour": "Tour", "guide": "Guide", "features": "Features", "examples": "Examples", "spec": "Specification"}
+HOW_TO = {
+    "grid": ("Read a grid", "Find the start and exit in a rectangular text map."),
+    "counts": ("Count repeated values", "Count visits to each stop with a map and a default value."),
+}
+# Keep previously published section links valid when a task acquires a clearer name.
+OLD_IDS = {
+    "tour": {"tour": "a-tour-of-ravel"},
+    "features": {"features": "language-features"},
+    "release": {"release-notes-for-v010": "ravel-010"},
+    "guide": {
+        "how-to": "getting-started", "load-your-puzzle-input": "run-your-first-puzzle",
+        "parse-a-line-into-a-record": "capture-structured-input",
+        "handle-mixed-input-lines": "reuse-a-grammar-in-a-match",
+        "count-repeated-values": "work-with-state",
+        "find-every-tile-on-a-shortest-path": "choose-a-graph-search",
+    },
+}
+NAV = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification"}
 
 
 def markdown(text):
@@ -53,8 +70,8 @@ def code(text, language=""):
     return f'<pre class="{escape(language)}"><code>{escape(text)}</code></pre>'
 
 
-def link_example(name, label="Run example"):
-    return f'<a class="open-example" href="index.html?example={name}#playground">{escape(label)} <span aria-hidden="true">→</span></a>'
+def link_example(name):
+    return f'<a class="open-example" href="index.html?example={name}#playground">Open in playground <span aria-hidden="true">→</span></a>'
 
 
 def cards():
@@ -86,15 +103,24 @@ def highlight_examples(body):
     return blocks.sub(lambda m: m[1] + next(colors) + m[4], body)
 
 
-def page(slug, title, body):
-    links = "".join(
-        f'<a href="{key}.html"' + (' aria-current="page"' if key == slug else '') + f'>{label}</a>'
-        for key, label in NAV.items()
-    )
+def page(slug, body):
+    def page_link(key, label):
+        current = ' aria-current="page"' if key == slug else ''
+        return f'<a href="{key}.html"{current}>{label}</a>'
+
+    links = "".join(page_link(key, label) for key, label in NAV.items())
+    heading = re.search(r"<h1[^>]*>(.*?)</h1>", body, re.DOTALL)[1]
+    title = " ".join(unescape(re.sub(r"<[^>]+>", "", heading.replace("<br>", " "))).split())
     if slug != "index":
-        body = f'<div class="doc-layout">{toc(body)}<article>{body}</article></div>'
+        contents = toc(body)
+        for current, previous in OLD_IDS.get(slug, {}).items():
+            body = body.replace(f'id="{current}">', f'id="{current}"><span id="{previous}"></span>', 1)
+        intro, heading, sections = body.partition("<h2 ")
+        body = (f'<article class="doc-layout"><div class="doc-intro">{intro}</div>'
+                f'{contents}<div class="doc-body">{heading}{sections}</div></article>')
     else:
         body += f'<script type="module" src="{demo_url}"></script>'
+
     doc = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f2e9"><title>{escape(title)} · Ravel</title>
@@ -103,21 +129,25 @@ def page(slug, title, body):
 <header><div class="container mast"><a class="brand" href="index.html" aria-label="Ravel home"><i aria-hidden="true"></i>ravel</a>
 <nav aria-label="Documentation">{links}</nav><a class="github" href="https://github.com/yabalaban/ravel-lang">GitHub <span aria-hidden="true">→</span></a></div></header>
 <main id="main" class="container">{highlight_examples(body)}</main>
-<footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a><a href="embedding.html">Embedding Ravel</a><a href="release.html">Release notes</a><a href="https://github.com/yabalaban/ravel-lang/tree/main/evolution">Evolution</a><a href="spec.html">Specification v0.1.0</a></div></footer>
+<footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a>{page_link("embedding", "Embedding Ravel")}{page_link("release", "Release notes")}<a href="https://github.com/yabalaban/ravel-lang/tree/main/evolution">Evolution</a>{page_link("spec", "Specification v0.1.0")}</div></footer>
 </body></html>"""
     (OUT / f"{slug}.html").write_text(doc)
 
 
+def project(base, title, description):
+    sources, resources = {}, {}
+    for file in sorted(base.rglob("*")):
+        if file.is_file() and file.name != "expected.txt":
+            group = sources if file.suffix == ".rl" else resources
+            group[file.relative_to(base).as_posix()] = file.read_bytes().decode()
+    return dict(title=title, description=description, sources=sources, resources=resources)
+
+
 def collect_bundle():
-    examples = {}
-    for key, (title, description) in EXAMPLES.items():
-        base = ROOT / "examples" / key
-        sources, resources = {}, {}
-        for file in sorted(base.rglob("*")):
-            if file.is_file() and file.name != "expected.txt":
-                group = sources if file.suffix == ".rl" else resources
-                group[file.relative_to(base).as_posix()] = file.read_bytes().decode()
-        examples[key] = dict(title=title, description=description, sources=sources, resources=resources)
+    examples = {key: project(ROOT / "examples" / key, title, description)
+                for key, (title, description) in EXAMPLES.items()}
+    for key, (title, description) in HOW_TO.items():
+        examples[f"howto-{key}"] = project(SITE / "howto" / key, f"How-to · {title}", description)
     for name, title in TOUR_LESSONS.items():
         source = (SITE / "tour" / f"{name}.rl").read_text()
         examples[f"tour-{name}"] = dict(title=f"Tour · {title}", sources={"main.rl": source}, resources={})
@@ -127,7 +157,7 @@ def collect_bundle():
 
 
 def examples_page(examples):
-    sections = ["<h1>Worked examples</h1><p>Each program includes its source, sample input and expected answers. Open an example in the playground to change any file.</p>"]
+    sections = ['<h1 id="examples">Examples</h1><p>Browse complete puzzle solutions with their source, sample input and expected answers. Open one in the playground to change the program or try your own input.</p>']
     for key, (title, desc) in EXAMPLES.items():
         entry = examples[key]
         sections.extend([f'<h2 id="{key}">{title}</h2>', f'<p>{desc}</p>', link_example(key)])
@@ -140,35 +170,35 @@ def examples_page(examples):
     return "".join(sections)
 
 
-def tour_page(examples):
+def lesson_page(filename, examples):
     # Share the exact source between each lesson and its editable playground.
     def program(match):
         key = match[1]
         project = examples[key]
         source = project["sources"]["main.rl"].rstrip("\n")
-        action = link_example(key, "Open in playground")
+        action = link_example(key)
         return f"```rl\n{source}\n```\n\n{action}"
 
-    text = (SITE / "tour.md").read_text()
+    text = (SITE / filename).read_text()
     return markdown(re.sub(r"^\{\{program:([a-z-]+)\}\}$", program, text, flags=re.MULTILINE))
 
 
 examples = collect_bundle()
-page("tour", "A tour of Ravel", tour_page(examples))
-page("features", "Language features", markdown((SITE / "features.md").read_text()))
+page("tour", lesson_page("tour.md", examples))
+page("features", markdown((SITE / "features.md").read_text()))
 starter_key = "tour-recognition"
 starter = examples[starter_key]
 home = (SITE / "home.html").read_text().replace("{{examples}}", cards())
 home = home.replace("{{starter-key}}", starter_key).replace("{{starter-title}}", escape(starter["title"]))
-page("index", "A language for programming puzzles", home.replace("{{starter-source}}", escape(starter["sources"]["main.rl"])))
-page("guide", "Getting started", markdown((SITE / "guide.md").read_text()))
-page("examples", "Worked examples", examples_page(examples))
-page("spec", "Language specification", markdown((ROOT / "SPEC.md").read_text()))
+page("index", home.replace("{{starter-source}}", escape(starter["sources"]["main.rl"])))
+page("guide", lesson_page("guide.md", examples))
+page("examples", examples_page(examples))
+page("spec", markdown((ROOT / "SPEC.md").read_text()))
 embedding = (ROOT / "docs/embedding.md").read_text()
 embedding = embedding.replace("../web/compiler.mjs", "compiler.mjs").replace("../SPEC.md", "spec.html")
-page("embedding", "Embedding Ravel", markdown(embedding))
+page("embedding", markdown(embedding))
 release = (ROOT / "docs/releases/v0.1.0.md").read_text()
 release = re.sub(r"\.\./\.\./examples/([\w-]+)/", r"examples.html#\1", release)
-release = release.replace("../../site/guide.md", "guide.html").replace("../embedding.md","embedding.html")
+release = release.replace("https://yabalaban.github.io/ravel-lang/guide.html", "guide.html").replace("../embedding.md","embedding.html")
 release = release.replace("../../ROADMAP.md", "https://github.com/yabalaban/ravel-lang/blob/main/ROADMAP.md")
-page("release", "Release notes", markdown(release))
+page("release", markdown(release))

@@ -32,6 +32,19 @@ if (result.error) {
 
 The compiled bytes are a standalone module with zero imports. A JavaScript host can cache a `WebAssembly.Module` and call `run` with it repeatedly. The adapter creates a fresh instance per run. Large integers and part labels cross the boundary as decimal strings. Runtime errors return `{error}` and successful runs return `{parts}`. A worker lets an interactive host cancel a long-running build or program. The [specification](../SPEC.md#10-required-webassembly-target) defines the binary interface for other hosts.
 
+## Run a compiled program
+
+Suppose `main.rl` reads one integer per line from `depths.txt`. Build it with `./ravel build main.rl -o depths.wasm`. In Node.js, put this script beside the module and the release’s `compiler.mjs` adapter, then run it as an ES module.
+
+```js
+import {readFile} from 'node:fs/promises';
+import {run} from './compiler.mjs';
+
+const bytes = await readFile(new URL('./depths.wasm', import.meta.url));
+const result = await run(bytes, {'depths.txt': '1\n3\n2\n4\n'});
+console.log(result);
+```
+
 ## Native host
 
 The CLI treats the entry file's parent as the project root. Use `--root DIR` when an import needs a sibling directory higher in the project tree. The host resolves imports and resource directives relative to the declaring file. A custom `--stdlib DIR` names a directory containing `prelude.rl`. Source and resource filesystem lookups stay within their respective roots.

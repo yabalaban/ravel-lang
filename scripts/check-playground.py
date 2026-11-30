@@ -8,7 +8,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, unquote, urldefrag, urljoin, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -27,6 +27,47 @@ def site():
         finally:
             server.shutdown()
             thread.join()
+
+
+def check_docs(docs, base):
+    nav = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification"}
+    page_ids, links = {}, []
+    examples = docs.request.get(urljoin(base, "bundle.json")).json()["examples"]
+    for slug in ("index", *nav, "embedding", "release"):
+        url = urljoin(base, f"{slug}.html")
+        docs.goto(url)
+        menu = docs.get_by_role("navigation", name="Documentation")
+        expect(menu.get_by_role("link")).to_have_text(list(nav.values()))
+        assert menu.get_by_role("link").evaluate_all("nodes => nodes.map(n => n.getAttribute('href'))") == [f"{key}.html" for key in nav]
+        expect(docs.locator("h1")).to_have_count(1)
+        if slug in nav:
+            expect(menu.locator('[aria-current="page"]')).to_have_text(nav[slug])
+        if slug != "index":
+            title = docs.locator("h1")
+            expect(docs).to_have_title(f"{title.inner_text()} · Ravel")
+            assert title.bounding_box()["y"] < docs.locator(".contents").bounding_box()["y"]
+            assert docs.evaluate("document.documentElement.scrollWidth <= innerWidth"), slug
+        ids = docs.locator("[id]").evaluate_all("nodes => nodes.map(n => n.id)")
+        assert len(ids) == len(set(ids)), f"Duplicate ID on {slug}"
+        page_ids[url] = set(ids)
+        for href in docs.locator("a[href]").evaluate_all("nodes => nodes.map(n => n.href)"):
+            if href.startswith(base):
+                links.append((url, href))
+    for source, href in links:
+        path, fragment = urldefrag(href)
+        parts = urlsplit(path)
+        target = parts._replace(query="").geturl()
+        if target.endswith("/"):
+            target += "index.html"
+        if target.endswith(".html"):
+            assert target in page_ids, (source, href)
+            assert not fragment or unquote(fragment) in page_ids[target], (source, href)
+            for key in parse_qs(parts.query).get("example", []):
+                assert key in examples, (source, href)
+    # Existing guide bookmarks still point to the corresponding recipe.
+    for old, new in [("work-with-state", "count-repeated-values"), ("choose-a-graph-search", "find-every-tile-on-a-shortest-path")]:
+        docs.goto(urljoin(base, f"guide.html#{old}"))
+        expect(docs.locator(f"#{new} > #{old}")).to_be_attached()
 
 
 with site() as base, sync_playwright() as playwright:
@@ -88,7 +129,7 @@ with site() as base, sync_playwright() as playwright:
     footer = page.locator("footer").bounding_box()
     assert abs(footer["y"] + footer["height"] - 1600) <= 1
     page.get_by_role("navigation", name="Documentation").get_by_role("link", name="Tour", exact=True).click()
-    expect(page.get_by_role("heading", name="A tour of Ravel")).to_be_visible()
+    expect(page.get_by_role("heading", name="Tour", level=1)).to_be_visible()
 
     # Follow the same lesson links a reader uses and edit the programs they open.
     lessons = [
@@ -114,16 +155,34 @@ with site() as base, sync_playwright() as playwright:
     run.click()
     expect(output).to_have_text("Part 1: 98\nPart 2: 98")
     page.get_by_role("navigation", name="Documentation").get_by_role("link", name="Features", exact=True).click()
-    expect(page.get_by_role("heading", name="Language features")).to_be_visible()
+    expect(page.get_by_role("heading", name="Features", level=1)).to_be_visible()
     for key in ("beacon-tape", "paper-folds", "signal-marker", "tide-crossing"):
         expect(page.locator(f'article a[href="index.html?example={key}#playground"]').first).to_be_attached()
     page.set_viewport_size({"width": 320, "height": 740})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("navigation").get_by_role("link", name="How-to").click()
+    for key, answer in [("howto-grid", "Part 1: (0, 0)\nPart 2: (3, 1)"),
+                        ("howto-counts", "Part 1: 2\nPart 2: 0")]:
+        page.locator(f'article a[href="index.html?example={key}#playground"]').click()
+        run.click()
+        expect(output).to_have_text(answer)
+        if key == "howto-grid":
+            page.get_by_role("button", name="map.txt").click()
+            editor.fill("S...\n.#E.\n")
+            run.click()
+            expect(output).to_contain_text("Part 2: (2, 1)")
+        else:
+            editor.fill(editor.input_value().replace('"north"] {', '"north", "north"] {'))
+            run.click()
+            expect(output).to_have_text("Part 1: 3\nPart 2: 0")
+        page.go_back()
     # Documentation colors are present even when page scripts are disabled.
     docs = browser.new_context(java_script_enabled=False, viewport={"width": 1920, "height": 1080}).new_page()
     for path, selector in [("guide.html", ".tok-builtin"), ("examples.html", ".tok-directive"), ("tour.html", ".tok-builtin"), ("features.html", ".tok-function"), ("spec.html", "pre.ebnf .tok-function")]:
         docs.goto(urljoin(base, path))
         expect(docs.locator(selector).first).to_be_attached()
         assert docs.locator("footer").bounding_box()["y"] > 1080
+    docs.set_viewport_size({"width": 320, "height": 740})
+    check_docs(docs, base)
     browser.close()
-print("Playground runs, tour experiments, feature links, static highlighting and responsive layout passed.")
+print("Playground runs, tour experiments, how-to recipes, documentation links, highlighting and responsive layout passed.")
