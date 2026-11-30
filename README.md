@@ -1,24 +1,39 @@
 # Ravel
 
-Ravel is a small, sequential programming language for solving puzzles. A grammar can turn a line of text into a value, then serve as a pattern in another program. The same source and inputs target a native CLI and a WebAssembly browser host.
+Ravel is a small language for programming puzzles. Describe an input format once, use it to recognize text in a match arm, and solve the puzzle with exact integers, collections, or graph search. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
 
-**Implementation status:** integer bootstrap in Rust. Run immutable integer bindings, parentheses, addition, subtraction, multiplication and numbered part answers. Compilation folds closed expressions and emits an executable Wasm module with no imports. The compiler also builds for wasm32. The depth, assembly and maze examples remain v0.1.0 conformance targets.
+**[Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Language specification](SPEC.md) · [Worked examples](examples/)**
 
-```sh
-cargo test
-cargo run -- run examples/integers/main.rl
-cargo run -- build examples/integers/main.rl -o integers.wasm
+```rl
+let depths = #resource("depths.txt").parse { lines { int } }
+let rises = xs => count (a, b) in xs.adjacent_pairs() where a < b
+
+part 1 = rises(depths)
+part 2 = rises(depths.windows(3).map(sum))
 ```
 
-- [Language specification](SPEC.md)
-- [Getting started](site/guide.md)
-- [Example programs and fixtures](examples/)
-- [Implementation roadmap](ROADMAP.md)
+## Run the examples
 
-## Documentation site
+Install a stable Rust toolchain with rustup. The native compiler links a freestanding WebAssembly runtime into the programs it builds, so it needs the Wasm target even when building on a native host.
 
-Install Pandoc and Python 3, run `rustup target add wasm32-unknown-unknown`, then run `scripts/build-site.sh` then `python3 -m http.server --directory _site`. For deployment, select GitHub Actions as the repository's Pages source. The Pages workflow builds the site on pull requests and deploys a successful main branch build.
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked --release --bin ravel
+target/release/ravel run examples/depths/main.rl
+target/release/ravel run examples/assembly/main.rl
+target/release/ravel run examples/maze/main.rl
+target/release/ravel build examples/maze/main.rl -o maze.wasm
+```
 
-## Contributing
+Each fixture directory contains source, input, and expected answers. The assembly example imports its grammar from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Both graph traversals live in [the Ravel prelude](std/prelude.rl).
 
-Propose a language change with a small program, its intended value or diagnostic, and the spec section it affects. Include a fixture when changing observable behavior. Keep CLI and browser behavior aligned.
+`run` prints ordered, tagged JSON answers. A language failure exits with status 1 and writes a diagnostic to stderr. `build` only reads source files. A host supplies puzzle input when running the resulting module.
+
+## Embed or contribute
+
+- [Host API and compiler layout](docs/embedding.md)
+- [Quick start and language guide](site/guide.md)
+- [Specification and conformance requirements](SPEC.md)
+- [Release verification](ROADMAP.md)
+
+The project welcomes small programs that expose a difference between a language rule and an implementation. Include the source, input, expected result or diagnostic, and the target you used.

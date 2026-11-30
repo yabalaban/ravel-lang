@@ -1,0 +1,88 @@
+name: Release toolchain
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/releases/v*.md'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: startsWith(github.event.head_commit.message, 'Release Ravel v')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: Match the release commit to the Cargo version
+        shell: bash
+        run: |
+          tag="v$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          test "$(git log -1 --format=%s)" = "Release Ravel $tag"
+          test -f "docs/releases/$tag.md"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y pandoc
+      - run: rustup target add wasm32-unknown-unknown
+      - run: scripts/release-check.sh
+      - name: Package browser compiler
+        run: |
+          cd _site
+          zip "../ravel-${{ steps.version.outputs.tag }}-browser.zip" ravelc.wasm compiler.mjs prelude.rl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser
+          path: ravel-*-browser.zip
+
+  native:
+    needs: verify
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo build --locked --release --bin ravel
+      - name: Run a shipped fixture and package the executable
+        shell: bash
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          exe=ravel
+          if [ "$RUNNER_OS" = Windows ]; then exe=ravel.exe; fi
+          target/release/"$exe" run examples/assembly/main.rl > answer.json
+          python -c 'import json; assert json.load(open("answer.json")) == {"parts":[{"label":"1","value":{"Int":"6"}}]}'
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          cd target/release
+          python -m zipfile -c "../../ravel-$TAG-$host.zip" "$exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: ravel-*.zip
+
+  publish:
+    needs: [verify, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish verified artifacts for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Ravel $TAG" --notes-file "docs/releases/$TAG.md" dist/*

@@ -1,82 +1,109 @@
-//! Emit a standalone ABI v1 executable for a closed integer program.
+//! Link a checked program into the freestanding runtime. An added start function
+//! copies a passive data segment into a VM-owned allocation at instantiation.
+use ravel_engine::Program;
 use wasm_encoder::{
-    BlockType, CodeSection, ConstExpr, DataSection, ExportKind, ExportSection, Function,
-    FunctionSection, Instruction as I, MemorySection, MemoryType, Module, TypeSection, ValType,
+    DataCountSection, Encode, ExportKind, ExportSection, Function, Module, RawSection, StartSection,
 };
+use wasmparser::{Parser, Payload};
 
-pub(super) fn emit(result: &[u8]) -> Vec<u8> {
-    let len = u32::try_from(result.len()).expect("result exceeds wasm32 address space");
-    let mut module = Module::new();
-    let mut types = TypeSection::new();
-    types.ty().function([ValType::I32], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I32], [ValType::I32]);
-    types.ty().function([], [ValType::I32]);
-    module.section(&types);
-    let mut functions = FunctionSection::new();
-    for index in 0..3 {
-        functions.function(index);
-    }
-    module.section(&functions);
+const VM: &[u8] = include_bytes!(env!("RAVEL_VM"));
 
-    // Leave the result in the initial pages. Each host allocation receives
-    // fresh pages, so writing a request can never overwrite the result.
-    let mut memories = MemorySection::new();
-    memories.memory(MemoryType {
-        minimum: u64::from(len).div_ceil(65536),
-        maximum: None,
-        memory64: false,
-        shared: false,
-        page_size_log2: None,
-    });
-    module.section(&memories);
+fn append_entry(section: &[u8], entry: &[u8]) -> (u32, Vec<u8>) {
+    let mut reader = wasmparser::BinaryReader::new(section, 0);
+    let count = reader.read_var_u32().expect("valid VM section count");
+    let mut appended = Vec::with_capacity(section.len() + entry.len() + 1);
+    (count + 1).encode(&mut appended);
+    appended.extend_from_slice(&section[reader.original_position() as usize..]);
+    appended.extend_from_slice(entry);
+    (count, appended)
+}
+
+pub fn emit(program: &Program) -> Vec<u8> {
+    let image = serde_json::to_vec(program).expect("serializable Ravel program");
+    let mut sections = std::collections::BTreeMap::new();
+    let mut program_alloc = None;
     let mut exports = ExportSection::new();
-    exports.export("memory", ExportKind::Memory, 0);
-    for (index, name) in ["ravel_alloc", "ravel_run", "ravel_result_len"]
-        .iter()
-        .enumerate()
-    {
-        exports.export(name, ExportKind::Func, index as u32);
+    for payload in Parser::new(0).parse_all(VM) {
+        let payload = payload.expect("valid bundled VM");
+        if let Payload::ExportSection(reader) = &payload {
+            for export in reader.clone() {
+                let export = export.expect("valid bundled exports");
+                match export.name {
+                    "ravel_program_alloc" => program_alloc = Some(export.index),
+                    "ravel_alloc" | "ravel_run" | "ravel_result_len" => {
+                        exports.export(export.name, ExportKind::Func, export.index);
+                    }
+                    "memory" => {
+                        exports.export("memory", ExportKind::Memory, export.index);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        if let Some((id, range)) = payload.as_section() {
+            if id != 0 {
+                sections.insert(id, &VM[range.start as usize..range.end as usize]);
+            }
+        }
     }
-    module.section(&exports);
+    assert!(
+        !sections.contains_key(&2) && !sections.contains_key(&8),
+        "VM must be import-free with no start function"
+    );
+    // All type entries emitted by Rust are individual function types.
+    let (start_type, types) = append_entry(sections[&1], &[0x60, 0, 0]);
+    let mut index = Vec::new();
+    start_type.encode(&mut index);
+    let (start_fn, functions) = append_entry(sections[&3], &index);
+    let mut segment = vec![1]; // passive data segment
+    image.as_slice().encode(&mut segment);
+    let (segment_id, data) = append_entry(sections.get(&11).copied().unwrap_or(&[0]), &segment);
 
-    let mut alloc = Function::new([(1, ValType::I32)]);
-    for instruction in [
-        // ceil(unsigned byte_count / 65536), without overflowing i32.
-        I::LocalGet(0),
-        I::I32Const(16),
-        I::I32ShrU,
-        I::LocalGet(0),
-        I::I32Const(65535),
-        I::I32And,
-        I::I32Eqz,
-        I::I32Eqz,
-        I::I32Add,
-        I::MemoryGrow(0),
-        I::LocalTee(1),
-        I::I32Const(-1),
-        I::I32Eq,
-        I::If(BlockType::Empty),
-        I::Unreachable,
-        I::End,
-        I::LocalGet(1),
-        I::I32Const(16),
-        I::I32Shl,
-        I::End,
-    ] {
-        alloc.instruction(&instruction);
+    let len = i32::try_from(image.len()).expect("program exceeds Wasm32 memory");
+    let mut start = Function::new([]);
+    start
+        .instructions()
+        .i32_const(len)
+        .call(program_alloc.expect("VM allocator export"))
+        .i32_const(0)
+        .i32_const(len)
+        .memory_init(0, segment_id)
+        .data_drop(segment_id)
+        .end();
+    let mut body = Vec::new();
+    start.encode(&mut body);
+    let (_, code) = append_entry(sections[&10], &body);
+    let mut module = Module::new();
+    // Core section order places DataCount before Code.
+    for id in [1, 3, 4, 5, 6, 7, 8, 9, 12, 10, 11] {
+        match id {
+            7 => {
+                module.section(&exports);
+            }
+            8 => {
+                module.section(&StartSection {
+                    function_index: start_fn,
+                });
+            }
+            12 => {
+                module.section(&DataCountSection {
+                    count: segment_id + 1,
+                });
+            }
+            _ => {
+                let content = match id {
+                    1 => &types[..],
+                    3 => &functions,
+                    10 => &code,
+                    11 => &data,
+                    _ => match sections.get(&id) {
+                        Some(s) => s,
+                        None => continue,
+                    },
+                };
+                module.section(&RawSection { id, data: content });
+            }
+        }
     }
-    let mut code = CodeSection::new();
-    code.function(&alloc);
-    for constant in [0, len as i32] {
-        let mut f = Function::new([]);
-        f.instruction(&I::I32Const(constant)).instruction(&I::End);
-        code.function(&f);
-    }
-    module.section(&code);
-    let mut data = DataSection::new();
-    data.active(0, &ConstExpr::i32_const(0), result.iter().copied());
-    module.section(&data);
     module.finish()
 }

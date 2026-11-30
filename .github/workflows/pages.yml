@@ -22,12 +22,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pandoc
       - name: Install Rust target
         run: rustup target add wasm32-unknown-unknown
-      - name: Test compiler
-        run: cargo test --locked
-      - name: Build site
-        run: scripts/build-site.sh
-      - name: Test compiled modules
-        run: node scripts/check-bootstrap.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run native, standalone Wasm and offline Chromium conformance tests
+        run: scripts/release-check.sh
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

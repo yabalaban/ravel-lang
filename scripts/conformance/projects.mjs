@@ -1,0 +1,221 @@
+// Each observation is an independent oracle. Fixtures with multiple inputs compile once.
+import {readFile, readdir} from 'node:fs/promises';
+
+export const int = n => ({Int: String(n)});
+const bool = v => ({Bool: v});
+const text = v => ({Text: v});
+const list = (...items) => ({List: items});
+const tuple = (...items) => ({Tuple: items});
+const record = fields => ({Record: {type: null, fields}});
+const answers = (...values) => ({parts: values.map((value, i) => ({label: String(i + 1), value}))});
+const run = (expect, resources = {}) => ({resources, expect});
+const err = (phase, code, source = {}, data) => ({error: {phase, code, source, ...(data && {data})}});
+const at = (line, path = 'main.rl') => ({line, path});
+const inputAt = (start, end) => ({path: 'input.txt', start, end});
+const project = (id, title, main, ...runs) => ({id, title, files: {'main.rl': main}, runs});
+const staticCase = (id, title, main, code, source, moreFiles = {}) => ({
+    id, title, files: {'main.rl': main, ...moreFiles}, invalid: err('compile', code, source),
+});
+const input = value => ({'input.txt': value});
+const errRun = (code, source, data) => err('run', code, source, data);
+
+async function example(id, name, ...runs) {
+    const dir = new URL('../../examples/' + name + '/', import.meta.url);
+    const files = {}, resources = {};
+    for (const path of await readdir(dir)) {
+        if (path === 'expected.txt') continue;
+        const content = await readFile(new URL(path, dir), 'utf8');
+        (path.endsWith('.rl') ? files : resources)[path] = content;
+    }
+    const expected = (await readFile(new URL('expected.txt', dir), 'utf8')).trim().split(/\r?\n/).map(int);
+    return {id, title: name, files, runs: [run(answers(...expected), resources), ...runs]};
+}
+
+export async function projects() {
+    return [
+        await example('C01/C14/C17', 'depths',
+            run(answers(int(0), int(0)), {'depths.txt': '7\r\n'}),
+            run(answers(int(3), int(1)), {'depths.txt': '1\n2\n3\n4\n'})),
+        await example('C02/C17', 'assembly'),
+        await example('C03/C17', 'maze'),
+        project('C04', 'floor division and exact integers', `part 1 = 9223372036854775807 + 1
+part 2 = -1 div 5
+part 3 = -1 % 5
+part 4 = 1 div -5
+part 5 = 1 % -5
+part 6 = 123456789012345678901234567890 * 98765432109876543210`, run(answers(
+            int('9223372036854775808'), int(-1), int(4), int(-1), int(-4),
+            int(123456789012345678901234567890n * 98765432109876543210n)))),
+        project('C05', 'whole point grammar and error suffixes', `let point = grammar { x=int "," y=int; }
+part 1 = #resource("input.txt").parse { point }`,
+            run(answers(record({x: int(1), y: int(2)})), input('01,2')),
+            run(errRun('parse', at(2), inputAt([1,2], [1,3])), input('1.2oops')),
+            run(errRun('parse', at(2), inputAt([1,4], [1,8])), input('1,2oops'))),
+        project('C06', 'ordered and partial match', `let point = grammar { int "," int; }
+let value = #resource("input.txt").parse { point }
+part 1 = match value {
+    (0, _) => 1;
+    (_, 0) => 2;
+}`, run(answers(int(1)), input('0,0')), run(answers(int(2)), input('3,0')),
+            run(errRun('match', at(3)), input('1,2'))),
+        staticCase('C07', 'transitive pattern effects', `var calls = 0
+fn tick(n: Int) { calls += 1; n }
+let read = match { n => tick(n); }
+part 1 = match 4 { read(n) => n; }`, 'effect'),
+        staticCase('C08', 'nominal record equality', `type Point = { x: Int, y: Int }
+part 1 = Point { x: 1, y: 2 } == { y: 2, x: 1 }`, 'type', at(2)),
+        project('C08', 'structural record equality', 'part 1 = { x: 1, y: 2 } == { y: 2, x: 1 }', run(answers(bool(true)))),
+        project('C09/C10', 'nested generic, snapshots and captured binding', `type Box<T> = { item: T }
+let inside = [[3]].grid()
+let original: Box<Grid<Grid<Int>>> = Box { item: [[inside]].grid() }
+var copy = original
+copy.item[(0,0)][(0,0)] = 8
+var value = 1
+let current = () => value
+value = 7
+part 1 = original.item[(0,0)][(0,0)]
+part 2 = copy.item[(0,0)][(0,0)]
+part 3 = current()`, run(answers(int(3), int(8), int(7)))),
+        staticCase('C09', 'unary type constructor rejects two arguments', `type Box<T> = { item: T }
+let x: Box<Int,Text> = Box { item: 1 }`, 'type', at(2)),
+        project('C11', 'missing dictionary key', `let d: Map<Text,Int> = {}
+part 1 = 42
+part 2 = d["absent"]`, run(errRun('key', at(3)))),
+        project('C11/C12', 'lazy defaults and insertion', `var d: Map<Text,Int> = {}
+part 1 = d["a", default: 9]
+part 2 = d.len()
+d["a", default: 0] += 3
+part 3 = d["a", default: fail("unexpected evaluation")]
+part 4 = d.len()`, run(answers(int(9), int(0), int(3), int(1)))),
+        {
+            id: 'C13', title: 'diamond imports share one module instance',
+            files: {
+                'main.rl': 'import { left } from "./left.rl"\nimport { right } from "./right.rl"\npart 1 = left()\npart 2 = right()',
+                'left.rl': 'import { next } from "./shared.rl"\nexport let left = next',
+                'right.rl': 'import { next } from "./shared.rl"\nexport let right = next',
+                'shared.rl': 'var i = 0\nexport fn next() { i += 1; i }',
+            }, runs: [run(answers(int(1), int(2)))],
+        },
+        staticCase('C13', 'cycle checked before execution',
+            'import { b } from "./b.rl"\nexport let a = 1\npart 1 = fail("must not execute")', 'module', undefined,
+            {'b.rl': 'import { a } from "./main.rl"\nexport let b = a'}),
+        staticCase('C13', 'missing dependency',
+            'import { x } from "./absent.rl"\npart 1 = x', 'module'),
+        project('C15', 'scalar columns after CRLF and a non-BMP character', `let prefixed = grammar { "🙂" int; }
+part 1 = #resource("input.txt").parse { lines { prefixed } }`,
+            run(answers(list(int(2), int(8))), input('🙂2\r\n🙂8\r\n')),
+            run(errRun('parse', at(2), inputAt([2,2], [2,3])), input('🙂2\r\n🙂x'))),
+        project('C16', 'whole selection versus committed prefix', `let ab = grammar { "a" => 1; "ab" => 2; }
+part 1 = "ab".parse { (ab) }
+part 2 = match #resource("input.txt") { s => s.parse { ab "!" }; }`,
+            run(answers(int(2), int(1)), input('a!')),
+            run(errRun('parse', at(3), inputAt([1,2], [1,3])), input('ab!'))),
+        project('E01', 'grammar scanning and final newline', `part 1 = "a+01b-3c02".scan { int }
+part 2 = "1\\r\\n2\\r\\n".parse { lines { int } }
+part 3 = "".parse { lines { int } }`, run(answers(list(int(1), int(-3), int(2)), list(int(1), int(2)), list()))),
+        project('E02', 'section, words and sep combinators', `part 1 = "\\n1  2\\n3\\n\\n\\n4 5\\n".parse { sections { lines { words { int } } } }
+part 2 = #resource("input.txt").parse { sep(",") { int } }`,
+            run(answers(list(list(list(int(1),int(2)), list(int(3))), list(list(int(4),int(5)))), list(int(1),int(2))), input('1,2')),
+            run(errRun('parse', at(2), inputAt([1,3],[1,3])), input('1,'))),
+        project('E03', 'no-progress grammar fails at runtime', 'part 1 = "x".scan { "" }', run(errRun('grammar', at(1)))),
+        project('E04', 'source-level BFS, directed graph and FIFO tie order', `let g = digraph { "a" -> "b"; "a" -> "c"; "a" -> "b"; "b" -> "d"; "c" -> "d"; "x"; }
+let paths = bfs("a", g.neighbors)
+part 1 = paths.distance_to("d")!
+part 2 = paths.path_to("d")!
+part 3 = g.neighbors("x")
+part 4 = paths.distance_to("x") == None`, run(answers(int(2),list(text('a'),text('b'),text('d')),list(),bool(true)))),
+        project('E05', 'read-only callbacks and deterministic short circuit', `let bad = x => fail("short circuit")
+part 1 = true or bad(0)
+part 2 = false and bad(0)
+part 3 = any x in [0,1] where x == 0 or bad(x)
+part 4 = all x in [0,1] where x != 0 and bad(x)`, run(answers(bool(true),bool(false),bool(true),bool(false)))),
+        project('E06', 'operand evaluation order and compound place evaluated once', `var calls = 0
+fn key() { calls += 1; "x" }
+var d: Map<Text,Int> = {}
+d[key(), default: 7] += 5
+part 1 = d["x"]
+part 2 = calls`, run(answers(int(12),int(1)))),
+        project('E07', 'immutable syntactic functions generalize across calls', `let id = x => x
+part 1 = (id(4), id("four"))`, run(answers(tuple(int(4),text('four'))))),
+        staticCase('E08', 'unconstrained empty collection', 'let empty = []', 'type'),
+        staticCase('E09', 'comparison chain', 'part 1 = 0 < 1 < 2', 'syntax', at(1)),
+        staticCase('E10', 'mandatory match clause terminator', 'part 1 = match 1 { n => n }', 'syntax', at(1)),
+        staticCase('E11', 'mandatory grammar clause terminator', 'let g = grammar { int }', 'syntax', at(1)),
+        staticCase('E12', 'immutable root of nested place', 'let xs = [[1]]\nxs[0][0] = 0', 'type', at(2)),
+        staticCase('E13', 'unprintable part', 'part 1 = x => x', 'type'),
+        project('E14', 'negative bounds fail without retaining earlier parts', `part 1 = 2
+part 2 = "🙂x"[-1]`, run(errRun('bounds', at(2)))),
+        project('E15', 'divisor zero', 'part 1 = 17 div 0', run(errRun('arithmetic', at(1)))),
+        project('E16', 'resources loaded only when reached', `let yes = #resource("input.txt") == "yes"
+part 1 = if yes { #resource("missing.txt") } else { "ok" }`,
+            run(answers(text('ok')), input('no')), run(errRun('resource', at(2)), input('yes'))),
+        {
+            id: 'E17', title: 'resources relative to an imported module',
+            files: {'main.rl': 'import { value } from "./lib/a.rl"\npart 1 = value',
+                'lib/a.rl': 'export let value = #resource("./data.txt").parse { int }'},
+            runs: [run(answers(int(5)), {'lib/data.txt':'05', 'data.txt':'-99'})],
+        },
+        staticCase('E18', 'unknown import', 'import { missing } from "./a.rl"', 'module', undefined, {'a.rl':'export let x = 1'}),
+        staticCase('E19', 'parts permitted only in entry', 'import { x } from "./a.rl"', 'module', undefined, {'a.rl':'export let x = 1\npart 1 = x'}),
+        staticCase('E20', 'type checking covers dead branches', 'part 1 = if true { 7 } else { missing }', 'type', at(1)),
+        project('E21', 'resource-independent input values and canonical part labels', `part 009 = 0001_002
+part 3 = '🙂'`, run({parts: [{label:'9',value:int(1002)},{label:'3',value:{Char:'🙂'}}]})),
+        project('E22', 'zero-cost graph edge fails', `let moves = n => [edge(n + 1, cost: 0)]
+let result = dijkstra(0, moves, goal: n => n == 1)
+part 1 = result.cost`, run(errRun('requirement'))),
+        staticCase('E23', 'project cannot declare extensions', 'extension fn add_one(self: Int) { self + 1 }', 'type'),
+        project('E24', 'all portable result encodings', `type Point = { x: Int }
+type Choice = Nothing | Item(Text)
+var m: Map<Text, Int> = {}
+m["b"] = 3
+m["a"] = 4
+m["b"] = 1
+part 1 = ()
+part 2 = set([2,1,2])
+part 3 = m
+part 4 = [[1,2]].grid()
+part 5 = Point { x: 3 }
+part 6 = Item("ok")
+part 7 = 1..3`, run(answers(
+            {Unit:null}, {Set:[int(2),int(1)]}, {Map:[[text('b'),int(1)],[text('a'),int(4)]]},
+            {Grid:[[int(1),int(2)]]}, {Record:{type:'main.rl::Point',fields:{x:int(3)}}},
+            {Variant:{type:'main.rl::Choice',tag:'Item',args:[text('ok')]}},{Range:['1','3']}))),
+        {
+            id: 'E25', title: 'caller-supplied multi-file library source',
+            files: {'main.rl':'part 1 = 20.double()'},
+            library: {
+                'std/prelude.rl':'import { multiplier } from "./numbers.rl"\nexport extension fn double(self: Int) { self * multiplier }',
+                'std/numbers.rl':'export let multiplier = 2',
+            }, runs:[run(answers(int(40)))],
+        },
+        project('E26', 'fields and functions can share an extension spelling', `let object = { len: 4, map: x => x + 1 }
+part 1 = object.len
+part 2 = object.map(6)`, run(answers(int(4),int(7)))),
+        project('E27', 'prelude search name can be shadowed', 'fn bfs(a,b) { a + b }\npart 1 = bfs(1,2)', run(answers(int(3)))),
+        staticCase('E28', 'aliased search retains callback effect checks', `var expanded = 0
+let moves = n => { expanded += 1; [edge(n + 1, cost: 1)] }
+let search = dijkstra
+part 1 = search(0, moves, goal: n => n == 1).cost`, 'effect'),
+        staticCase('E29', 'mutating method bound through immutable receiver', `let xs = [1]
+let append = xs.push
+append(2)
+part 1 = xs`, 'type'),
+        project('E30', 'bound mutating method evaluates its place once', `var calls = 0
+fn key() { calls += 1; "a" }
+var lists: Map<Text, List<Int>> = {}
+lists["a"] = [1]
+let append = lists[key()].push
+append(2)
+append(3)
+part 1 = lists["a"]
+part 2 = calls`, run(answers(list(int(1),int(2),int(3)),int(1)))),
+        project('E31', 'closure captures the binding visible at declaration', `let x = 1
+fn f() {
+    let read = () => x
+    let x = "shadow"
+    read() + 1
+}
+part 1 = f()`, run(answers(int(2)))),
+        staticCase('E32', 'inapplicable library operation points to caller', 'part 1 = 1.len()', 'type', at(1)),
+    ];
+}

@@ -1,50 +1,40 @@
-//! Ravel's first compiler subset folds closed integer expressions.
+//! Native and browser entry points share the bundle compiler and freestanding VM.
 #[cfg(target_arch = "wasm32")]
 mod browser;
-mod parser;
 mod wasm;
-use serde::Serialize;
-use std::collections::BTreeMap;
+pub use ravel_engine::{
+    compile_bundle, compile_with, eval, Diagnostic, Files, Program, PRELUDE_PATH,
+};
+use serde::{Serialize, Serializer};
+pub use wasm::emit;
 
 pub const PRELUDE: &str = include_str!("../std/prelude.rl");
-
-#[derive(Debug, Serialize)]
-pub struct Span {
-    pub path: String,
-    pub start: [usize; 2],
-    pub end: [usize; 2],
-}
-#[derive(Debug, Serialize)]
-pub struct Diagnostic {
-    pub phase: &'static str,
-    pub code: &'static str,
-    pub source: Span,
-    pub message: String,
-}
-#[derive(Debug, Serialize)]
-pub struct Output {
-    pub parts: Vec<Part>,
-}
-#[derive(Debug, Serialize)]
-pub struct Part {
-    pub label: String,
-    pub value: Value,
-}
-#[derive(Debug, Serialize)]
-pub enum Value {
-    Int(String),
+pub fn standard_library() -> Files {
+    Files::from([(PRELUDE_PATH.into(), PRELUDE.into())])
 }
 
+/// The original single-source convenience API executes with an empty resource map.
 pub fn compile(path: &str, source: &str, prelude: &str) -> Result<Output, Diagnostic> {
-    let mut names = BTreeMap::new();
-    parser::module("std/prelude.rl", prelude, true, &mut names)?;
-    Ok(Output {
-        parts: parser::module(path, source, false, &mut names)?,
-    })
+    let program = compile_bundle(
+        path,
+        &Files::from([(path.into(), source.into())]),
+        &Files::from([(PRELUDE_PATH.into(), prelude.into())]),
+    )?;
+    let result = eval::run(&program, &Files::new())?;
+    Ok(Output { program, result })
 }
-
+#[derive(Debug)]
+pub struct Output {
+    program: Program,
+    result: serde_json::Value,
+}
+impl Serialize for Output {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.result.serialize(s)
+    }
+}
 impl Output {
     pub fn wasm(&self) -> Vec<u8> {
-        wasm::emit(&serde_json::to_vec(self).expect("integer output serializes"))
+        emit(&self.program)
     }
 }

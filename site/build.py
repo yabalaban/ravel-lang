@@ -1,34 +1,119 @@
-"""Build the project Pages site with relative links and no browser dependencies."""
-from pathlib import Path
+"""Build a static documentation site and the source bundles used by its playground."""
 from html import escape
+import json
+from pathlib import Path
+import re
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "_site"
+SITE = ROOT / "site"
 OUT.mkdir(exist_ok=True)
-nav = {"index": "Ravel", "guide": "Getting started", "examples": "Examples", "spec": "Specification"}
-examples = ["# Worked examples"]
-for folder in sorted((ROOT / "examples").iterdir()):
-    examples.append("## " + folder.name.title())
-    for file in sorted(folder.iterdir()):
-        examples.append("### " + file.name + "\n\n```" + ("rl" if file.suffix == ".rl" else "text") + "\n" + file.read_text() + "```")
-intro = """# Ravel
 
-Ravel is a programming language for puzzles. Its Rust compiler runs natively and in WebAssembly. Try the first milestone with integer expressions and numbered answers.
+EXAMPLES = {
+    "depths": ("Depth readings", "Count rises between adjacent readings, then compare three-reading windows."),
+    "assembly": ("Assembly interpreter", "Parse instructions in a second module and execute them against a register map."),
+    "maze": ("Shortest paths", "Search a maze with turn costs and count the tiles on at least one best route."),
+    "transfers": ("Fewest transfers", "Trace an unweighted route between stations with breadth-first search."),
+    "integers": ("Exact arithmetic", "Compute beyond the range of a signed 64-bit integer."),
+}
+NAV = {"guide": "Guide", "examples": "Examples", "spec": "Specification"}
 
-<label for="program">main.rl</label>
-<textarea id="program" rows="4" style="display:block;width:95%;font:inherit">let limit = 9_223_372_036_854_775_807
-part 1 = limit + 1</textarea>
-<button id="run" type="button">Compile and run</button>
-<pre id="result" aria-live="polite">Ready.</pre>
 
-Read the [guide](guide.html), browse the [examples](examples.html), or open the [language specification](spec.html).
-"""
-pages = {"index": intro, "guide": "# Getting started\n\n" + (ROOT/"site/guide.md").read_text(), "examples": "\n\n".join(examples), "spec": (ROOT/"SPEC.md").read_text()}
-css = """body{margin:0;background:#f7f5ee;color:#19291f;font:18px/1.62 system-ui}nav,main{max-width:54rem;margin:auto;padding:1.3rem}nav{display:flex;gap:1.4rem;flex-wrap:wrap;border-bottom:1px solid #bdc8b9}a{color:#216443}nav a[aria-current]{font-weight:bold}h1,h2{font-family:Georgia,serif;line-height:1.15}h1{font-size:clamp(2.7rem,7vw,4.2rem)}h2{margin-top:2.7rem}pre{background:#162b21;color:#e3f5d6;padding:1.1rem;overflow:auto;border-radius:.4rem}td,th{padding:.45rem;text-align:left;border-bottom:1px solid #c9d1c6}table{display:block;overflow:auto}code{font-size:.9em}"""
-for slug, markdown in pages.items():
-    body = subprocess.run(["pandoc","-f","gfm","-t","html5","--wrap=none"],input=markdown,text=True,capture_output=True,check=True).stdout
-    links = " ".join(f'<a href="{key}.html"'+(' aria-current="page"' if key == slug else '')+f'>{label}</a>' for key,label in nav.items())
-    if slug == "index":
+def markdown(text):
+    return subprocess.run(
+        ["pandoc", "--from=gfm", "--to=html5", "--wrap=none"],
+        input=text, text=True, capture_output=True, check=True,
+    ).stdout
+
+
+def code(text, language=""):
+    return f'<pre><code class="{escape(language)}">{escape(text)}</code></pre>'
+
+
+def link_example(name):
+    return f'<a class="open-example" href="index.html?example={name}#playground">Run example <span aria-hidden="true">→</span></a>'
+
+
+def cards():
+    blocks = []
+    for key in ["depths", "assembly", "maze"]:
+        title, info = EXAMPLES[key]
+        blocks.append(f'<a class="example-card" href="examples.html#{key}"><h3>{title} <span aria-hidden="true">→</span></h3><p>{info}</p></a>')
+    return "".join(blocks)
+
+
+def toc(body):
+    items = []
+    for slug, label in re.findall(r'<h2 id="([^"]+)">(.+?)</h2>', body):
+        items.append(f'<li><a href="#{slug}">{label}</a></li>')
+    return '<aside class="contents"><h2>On this page</h2><ul>' + ''.join(items) + '</ul></aside>'
+
+
+def page(slug, title, body):
+    links = "".join(
+        f'<a href="{key}.html"' + (' aria-current="page"' if key == slug else '') + f'>{label}</a>'
+        for key, label in NAV.items()
+    )
+    if slug != "index":
+        body = f'<div class="doc-layout">{toc(body)}<article>{body}</article></div>'
+    else:
         body += '<script type="module" src="./demo.mjs"></script>'
-    (OUT / f"{slug}.html").write_text(f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(nav[slug])} · Ravel</title><style>{css}</style><nav>{links}</nav><main>{body}</main></html>')
+    doc = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f2e9"><title>{escape(title)} · Ravel</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head><body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="container mast"><a class="brand" href="index.html" aria-label="Ravel home"><i aria-hidden="true"></i>ravel</a>
+<nav aria-label="Documentation">{links}</nav><a class="github" href="https://github.com/yabalaban/ravel-lang">GitHub <span aria-hidden="true">→</span></a></div></header>
+<main id="main" class="container">{body}</main>
+<footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a><a href="embedding.html">Embedding Ravel</a><a href="release.html">Release notes</a><a href="spec.html">Specification v0.1.0</a></div></footer>
+<script type="module" src="./highlight.mjs"></script></body></html>"""
+    (OUT / f"{slug}.html").write_text(doc)
+
+
+def collect_bundle():
+    examples = {}
+    for key, (title, _) in EXAMPLES.items():
+        base = ROOT / "examples" / key
+        sources, resources = {}, {}
+        for file in sorted(base.rglob("*")):
+            if file.is_file() and file.name != "expected.txt":
+                group = sources if file.suffix == ".rl" else resources
+                group[file.relative_to(base).as_posix()] = file.read_bytes().decode()
+        examples[key] = dict(title=title, sources=sources, resources=resources)
+    library = {p.relative_to(ROOT).as_posix(): p.read_text() for p in sorted((ROOT / "std").rglob("*.rl"))}
+    (OUT / "bundle.json").write_text(json.dumps(dict(examples=examples, library=library), ensure_ascii=False))
+    return examples
+
+
+def examples_page(examples):
+    sections = ["<h1>Worked examples</h1><p>Each program includes its source, sample input and expected answers. Open an example in the playground to change any file.</p>"]
+    for key, entry in examples.items():
+        title, desc = EXAMPLES[key]
+        sections.extend([f'<h2 id="{key}">{title}</h2>', f'<p>{desc}</p>', link_example(key)])
+        for filename in ["main.rl", *(n for n in entry["sources"] if n != "main.rl")]:
+            sections.extend([f'<h3>{escape(filename)}</h3>', code(entry["sources"][filename], "rl")])
+        for filename, content in entry["resources"].items():
+            sections.extend([f'<h3>{escape(filename)}</h3>', code(content)])
+        answers = (ROOT / "examples" / key / "expected.txt").read_text().splitlines()
+        sections.extend(["<h3>Expected answers</h3>", code("\n".join(f"Part {i}: {a}" for i, a in enumerate(answers, 1)))])
+    return "".join(sections)
+
+
+examples = collect_bundle()
+page("index", "A language for programming puzzles", (SITE / "home.html").read_text().replace("{{examples}}", cards()))
+page("guide", "Getting started", markdown((SITE / "guide.md").read_text()))
+page("examples", "Worked examples", examples_page(examples))
+page("spec", "Language specification", markdown((ROOT / "SPEC.md").read_text()))
+embedding = (ROOT / "docs/embedding.md").read_text()
+embedding = embedding.replace("../web/compiler.mjs", "compiler.mjs").replace("../SPEC.md", "spec.html")
+page("embedding", "Embedding Ravel", markdown(embedding))
+release = (ROOT / "docs/releases/v0.1.0.md").read_text()
+release = re.sub(r"\.\./\.\./examples/([\w-]+)/", r"examples.html#\1", release)
+release = release.replace("../../site/guide.md", "guide.html").replace("../embedding.md","embedding.html")
+release = release.replace("../../ROADMAP.md", "https://github.com/yabalaban/ravel-lang/blob/main/ROADMAP.md")
+page("release", "Release notes", markdown(release))
+for asset in ["style.css", "highlight.mjs"]:
+    shutil.copyfile(SITE / asset, OUT / asset)

@@ -1,0 +1,26 @@
+<div class="hero">
+  <div class="hero-copy">
+    <h1>A language for <br>programming<br><em>puzzles.</em></h1>
+    <p>Ravel pairs text grammars with pattern matching and graph search. Write a solution once and run it on the command line or in your browser.</p>
+    <a class="guide-link" href="guide.html">Read the guide <span aria-hidden="true">→</span></a>
+  </div>
+  <section class="playground" id="playground" aria-labelledby="play-heading">
+    <div class="play-toolbar">
+      <h2 id="play-heading">Playground</h2>
+      <label><span class="sr-only">Choose an example</span><select id="example" disabled><option>Depth readings</option></select></label>
+    </div>
+    <div id="files" class="file-tabs" aria-label="Project files"></div>
+    <div class="editor-wrap">
+      <pre id="ink" class="editor-ink" aria-hidden="true"></pre>
+      <textarea id="program" aria-label="File contents" spellcheck="false" autocorrect="off" autocapitalize="off" wrap="off" readonly></textarea>
+    </div>
+    <div class="action-row">
+      <button class="run-button" id="run" disabled><span aria-hidden="true">▸</span> Run</button>
+      <button id="stop" hidden>Stop</button>
+      <button id="upload" disabled>Load input…</button><input id="file" type="file" hidden>
+    </div>
+    <div class="output"><h3>Output</h3><pre id="result" aria-live="polite">Loading compiler…</pre></div>
+    <noscript>The playground requires JavaScript and WebAssembly. The guide and examples are available below.</noscript>
+  </section>
+</div>
+<section class="example-strip"><div class="strip-heading"><h2>Worked examples</h2><a href="examples.html">View all <span aria-hidden="true">→</span></a></div><div class="cards">{{examples}}</div></section>

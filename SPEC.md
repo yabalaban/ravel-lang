@@ -1,6 +1,6 @@
 # Ravel language specification v0.1.0
 
-**Status:** implementation specification, draft. A release claiming v0.1.0 must satisfy §§1–11. Code examples illustrate the rules. The final section defines release tests.
+This specification defines Ravel v0.1.0. Sections 1–10 define the language and its host boundary. Section 11 defines the executable conformance tests.
 
 ## 1. Compilation unit
 

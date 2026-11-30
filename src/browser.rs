@@ -4,8 +4,8 @@ thread_local! {static BUFFER: RefCell<Vec<u8>>=const { RefCell::new(Vec::new()) 
 #[derive(Deserialize)]
 struct Request {
     entry: String,
-    source: String,
-    prelude: String,
+    sources: crate::Files,
+    library: crate::Files,
 }
 #[no_mangle]
 pub extern "C" fn ravelc_input(len: usize) -> *mut u8 {
@@ -24,9 +24,9 @@ pub extern "C" fn ravelc_compile() -> u32 {
                 return 2;
             }
         };
-        match crate::compile(&req.entry, &req.source, &req.prelude) {
+        match crate::compile_bundle(&req.entry, &req.sources, &req.library) {
             Ok(p) => {
-                *b = p.wasm();
+                *b = crate::emit(&p);
                 0
             }
             Err(e) => {

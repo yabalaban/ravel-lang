@@ -1,0 +1,265 @@
+//! Source-bundle compiler and target-independent program semantics.
+pub mod ast;
+mod builtins;
+mod check;
+pub mod eval;
+mod grammar;
+pub mod syntax;
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Files = BTreeMap<String, String>;
+pub const PRELUDE_PATH: &str = "std/prelude.rl";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Span {
+    pub path: String,
+    pub start: [usize; 2],
+    pub end: [usize; 2],
+}
+
+fn coordinate(text: &str, byte: usize) -> [usize; 2] {
+    let mut line = 1;
+    let mut column = 1;
+    for (offset, c) in text.char_indices() {
+        if offset >= byte {
+            break;
+        }
+        if c == '\n' {
+            line += 1;
+            column = 1;
+        } else {
+            column += 1;
+        }
+    }
+    [line, column]
+}
+
+impl Span {
+    pub fn new(path: &str, text: &str, range: ast::Range) -> Self {
+        Self {
+            path: path.into(),
+            start: coordinate(text, range[0]),
+            end: coordinate(text, range[1]),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DataSpan {
+    #[serde(flatten)]
+    pub span: Span,
+    pub excerpt: String,
+    pub expected: Vec<String>,
+}
+impl DataSpan {
+    pub fn new(path: &str, text: &str, range: ast::Range, expected: Vec<String>) -> Self {
+        let left = text[..range[0]].rfind('\n').map_or(0, |i| i + 1);
+        let right = text[range[0]..]
+            .find('\n')
+            .map_or(text.len(), |i| range[0] + i);
+        Self {
+            span: Span::new(path, text, range),
+            excerpt: text[left..right].trim_end_matches('\r').into(),
+            expected,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Diagnostic {
+    pub phase: &'static str,
+    pub code: &'static str,
+    pub source: Span,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<DataSpan>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Program {
+    pub entry: String,
+    pub sources: Files,
+    pub modules: BTreeMap<String, ast::Module>,
+    pub order: Vec<String>,
+}
+impl Program {
+    pub fn error(
+        &self,
+        path: &str,
+        range: ast::Range,
+        phase: &'static str,
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Diagnostic {
+        Diagnostic {
+            phase,
+            code,
+            source: Span::new(
+                path,
+                self.sources.get(path).map(String::as_str).unwrap_or(""),
+                range,
+            ),
+            message: message.into(),
+            data: None,
+        }
+    }
+}
+
+pub fn canonical(path: &str) -> Result<String, String> {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.contains('\0')
+        || path.as_bytes().get(1) == Some(&b':')
+    {
+        return Err(format!("invalid bundle path {path:?}"));
+    }
+    let mut components = Vec::new();
+    for c in path.split('/') {
+        match c {
+            "" | "." => (),
+            ".." => {
+                components
+                    .pop()
+                    .ok_or_else(|| format!("path escapes bundle root: {path}"))?;
+            }
+            _ => components.push(c),
+        }
+    }
+    if components.is_empty() {
+        return Err(format!("empty bundle path {path:?}"));
+    }
+    Ok(components.join("/"))
+}
+
+pub fn resolve(from: &str, relative: &str) -> Result<String, String> {
+    if relative.is_empty() || relative.starts_with('/') || relative.as_bytes().get(1) == Some(&b':')
+    {
+        return Err(format!("invalid bundle path {relative:?}"));
+    }
+    if relative.starts_with("std/") {
+        return canonical(relative);
+    }
+    match from.rsplit_once('/') {
+        Some((parent, _)) => canonical(&format!("{parent}/{relative}")),
+        None => canonical(relative),
+    }
+}
+
+fn bundle_error(path: &str, message: impl Into<String>) -> Diagnostic {
+    Diagnostic {
+        phase: "compile",
+        code: "module",
+        source: Span::new(path, "", [0, 0]),
+        message: message.into(),
+        data: None,
+    }
+}
+
+fn normalize(files: &Files, library: bool) -> Result<Files, Diagnostic> {
+    let mut result = Files::new();
+    for (raw, source) in files {
+        let path = canonical(raw).map_err(|e| bundle_error(raw, e))?;
+        if library != path.starts_with("std/") {
+            return Err(bundle_error(
+                raw,
+                "standard library sources must come from the library bundle",
+            ));
+        }
+        if result.insert(path.clone(), source.clone()).is_some() {
+            return Err(bundle_error(
+                raw,
+                format!("duplicate canonical path {path}"),
+            ));
+        }
+    }
+    Ok(result)
+}
+
+pub fn compile_bundle(
+    entry: &str,
+    project: &Files,
+    library: &Files,
+) -> Result<Program, Diagnostic> {
+    let project = normalize(project, false)?;
+    let library = normalize(library, true)?;
+    compile_with(entry, |path| {
+        project
+            .get(path)
+            .or_else(|| library.get(path))
+            .cloned()
+            .ok_or_else(|| format!("missing module {path}"))
+    })
+}
+
+/// The loader is called once per reachable logical path. Only the host sees filesystem paths.
+pub fn compile_with(
+    entry: &str,
+    mut load: impl FnMut(&str) -> Result<String, String>,
+) -> Result<Program, Diagnostic> {
+    let entry = canonical(entry).map_err(|e| bundle_error(entry, e))?;
+    if entry.starts_with("std/") || !entry.ends_with(".rl") {
+        return Err(bundle_error(&entry, "expected a project .rl entry"));
+    }
+    let mut p = Program {
+        entry: entry.clone(),
+        sources: Files::new(),
+        modules: BTreeMap::new(),
+        order: Vec::new(),
+    };
+    fn visit(
+        p: &mut Program,
+        path: &str,
+        active: &mut BTreeSet<String>,
+        load: &mut impl FnMut(&str) -> Result<String, String>,
+    ) -> Result<(), Diagnostic> {
+        if p.modules.contains_key(path) {
+            return Ok(());
+        }
+        active.insert(path.into());
+        let source = load(path).map_err(|e| bundle_error(path, e))?;
+        p.sources.insert(path.into(), source);
+        let module = syntax::parse(&p.sources[path])
+            .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+        for import in &module.imports {
+            let next = resolve(path, &import.kind.path)
+                .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
+            if path.starts_with("std/") && !next.starts_with("std/") {
+                return Err(p.error(
+                    path,
+                    import.span,
+                    "compile",
+                    "module",
+                    "library modules may import only library sources",
+                ));
+            }
+            if active.contains(&next) {
+                return Err(p.error(
+                    path,
+                    import.span,
+                    "compile",
+                    "module",
+                    format!("import cycle through {next}"),
+                ));
+            }
+            visit(p, &next, active, load).map_err(|err| {
+                if err.code == "module" && !p.sources.contains_key(&next) {
+                    p.error(path, import.span, "compile", "module", err.message)
+                } else {
+                    err
+                }
+            })?;
+        }
+        active.remove(path);
+        p.modules.insert(path.into(), module);
+        p.order.push(path.into());
+        Ok(())
+    }
+    let mut active = BTreeSet::new();
+    visit(&mut p, PRELUDE_PATH, &mut active, &mut load)?;
+    visit(&mut p, &entry, &mut active, &mut load)?;
+    check::check(&p)?;
+    Ok(p)
+}
