@@ -65,11 +65,43 @@ with site() as base, sync_playwright() as playwright:
     expect(run).to_be_enabled()
     footer = page.locator("footer").bounding_box()
     assert abs(footer["y"] + footer["height"] - 1600) <= 1
+    page.get_by_role("navigation", name="Documentation").get_by_role("link", name="Tour", exact=True).click()
+    expect(page.get_by_role("heading", name="A tour of Ravel")).to_be_visible()
+
+    # Follow the same lesson links a reader uses and edit the programs they open.
+    lessons = [
+        ("tour-readings", "Part 1: 98\nPart 2: 1", "90", "9", "Part 1: 17\nPart 2: 1"),
+        ("tour-recognition", "Part 1: 3\nPart 2: 10", "pulse(?)", "pulse(5)", "Part 1: 3\nPart 2: 15"),
+        ("tour-dispatch", "Part 1: 7", "    _ => 0;\n", "", "[run/match]"),
+        ("tour-relays", "Part 1: Some(9)\nPart 2: None", '"island";', '"ridge" -> "island";', "Part 2: Some(9)"),
+    ]
+    for key, answer, old, new, changed in lessons:
+        page.locator(f'article a[href="index.html?example={key}#playground"]').click()
+        expect(page.locator("#example")).to_have_value(key)
+        run.click()
+        expect(output).to_have_text(answer)
+        source = editor.input_value()
+        assert old in source
+        editor.fill(source.replace(old, new))
+        run.click()
+        expect(output).to_contain_text(changed)
+        page.go_back()
+    page.locator('article a[href="index.html?example=beacon-tape#playground"]').click()
+    page.get_by_role("button", name="tape.txt", exact=True).click()
+    editor.fill(editor.input_value().replace("quiet()", "listen()", 1))
+    run.click()
+    expect(output).to_have_text("Part 1: 98\nPart 2: 98")
+    page.get_by_role("navigation", name="Documentation").get_by_role("link", name="Features", exact=True).click()
+    expect(page.get_by_role("heading", name="Language features")).to_be_visible()
+    for key in ("beacon-tape", "paper-folds", "signal-marker", "tide-crossing"):
+        expect(page.locator(f'article a[href="index.html?example={key}#playground"]').first).to_be_attached()
+    page.set_viewport_size({"width": 320, "height": 740})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     # Documentation colors are present even when page scripts are disabled.
     docs = browser.new_context(java_script_enabled=False, viewport={"width": 1920, "height": 1080}).new_page()
-    for path, selector in [("guide.html", ".tok-builtin"), ("examples.html", ".tok-directive"), ("spec.html", "pre.ebnf .tok-function")]:
+    for path, selector in [("guide.html", ".tok-builtin"), ("examples.html", ".tok-directive"), ("tour.html", ".tok-builtin"), ("features.html", ".tok-function"), ("spec.html", "pre.ebnf .tok-function")]:
         docs.goto(urljoin(base, path))
         expect(docs.locator(selector).first).to_be_attached()
         assert docs.locator("footer").bounding_box()["y"] > 1080
     browser.close()
-print("Playground run feedback, edited source, static highlighting and responsive footer passed.")
+print("Playground runs, tour experiments, feature links, static highlighting and responsive layout passed.")

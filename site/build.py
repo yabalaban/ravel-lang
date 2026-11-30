@@ -24,12 +24,22 @@ demo_url = write_asset("demo.mjs", demo_source)
 
 EXAMPLES = {
     "depths": ("Depth readings", "Count rises between adjacent readings, then compare three-reading windows."),
+    "beacon-tape": ("Beacon tape", "Scan a noisy transmission for pulses and switches, then total the readings heard while the receiver was listening."),
+    "paper-folds": ("Paper folds", "Recognize dots and crease instructions, reflect the coordinates and count the marks that survive each fold."),
+    "signal-marker": ("Signal marker", "Find the first window of four distinct characters, then tune the receiver to seven."),
+    "tide-crossing": ("Tidal causeway", "Find a crossing before the tide rises by searching over position and time together."),
     "assembly": ("Assembly interpreter", "Parse instructions in a second module and execute them against a register map."),
     "maze": ("Shortest paths", "Search a maze with turn costs and count the tiles on at least one best route."),
     "transfers": ("Fewest transfers", "Trace an unweighted route between stations with breadth-first search."),
     "integers": ("Exact arithmetic", "Compute beyond the range of a signed 64-bit integer."),
 }
-NAV = {"guide": "Guide", "examples": "Examples", "spec": "Specification"}
+TOUR_LESSONS = {
+    "readings": "Values and answers",
+    "recognition": "Recognize a reading",
+    "dispatch": "Use the grammar as a pattern",
+    "relays": "Follow a pulse through a network",
+}
+NAV = {"tour": "Tour", "guide": "Guide", "features": "Features", "examples": "Examples", "spec": "Specification"}
 
 
 def markdown(text):
@@ -43,13 +53,13 @@ def code(text, language=""):
     return f'<pre class="{escape(language)}"><code>{escape(text)}</code></pre>'
 
 
-def link_example(name):
-    return f'<a class="open-example" href="index.html?example={name}#playground">Run example <span aria-hidden="true">→</span></a>'
+def link_example(name, label="Run example"):
+    return f'<a class="open-example" href="index.html?example={name}#playground">{escape(label)} <span aria-hidden="true">→</span></a>'
 
 
 def cards():
     blocks = []
-    for key in ["depths", "assembly", "maze"]:
+    for key in ["beacon-tape", "signal-marker", "maze"]:
         title, info = EXAMPLES[key]
         blocks.append(f'<a class="example-card" href="examples.html#{key}"><h3>{title} <span aria-hidden="true">→</span></h3><p>{info}</p></a>')
     return "".join(blocks)
@@ -108,6 +118,9 @@ def collect_bundle():
                 group = sources if file.suffix == ".rl" else resources
                 group[file.relative_to(base).as_posix()] = file.read_bytes().decode()
         examples[key] = dict(title=title, sources=sources, resources=resources)
+    for name, title in TOUR_LESSONS.items():
+        source = (SITE / "tour" / f"{name}.rl").read_text()
+        examples[f"tour-{name}"] = dict(title=f"Tour · {title}", sources={"main.rl": source}, resources={})
     library = {p.relative_to(ROOT).as_posix(): p.read_text() for p in sorted((ROOT / "std").rglob("*.rl"))}
     (OUT / "bundle.json").write_text(json.dumps(dict(examples=examples, library=library), ensure_ascii=False))
     return examples
@@ -115,8 +128,8 @@ def collect_bundle():
 
 def examples_page(examples):
     sections = ["<h1>Worked examples</h1><p>Each program includes its source, sample input and expected answers. Open an example in the playground to change any file.</p>"]
-    for key, entry in examples.items():
-        title, desc = EXAMPLES[key]
+    for key, (title, desc) in EXAMPLES.items():
+        entry = examples[key]
         sections.extend([f'<h2 id="{key}">{title}</h2>', f'<p>{desc}</p>', link_example(key)])
         for filename in ["main.rl", *(n for n in entry["sources"] if n != "main.rl")]:
             sections.extend([f'<h3>{escape(filename)}</h3>', code(entry["sources"][filename], "rl")])
@@ -127,7 +140,22 @@ def examples_page(examples):
     return "".join(sections)
 
 
+def tour_page(examples):
+    # Share the exact source between each lesson and its editable playground.
+    def program(match):
+        key = match[1]
+        project = examples[key]
+        source = project["sources"]["main.rl"].rstrip("\n")
+        action = link_example(key, "Open in playground")
+        return f"```rl\n{source}\n```\n\n{action}"
+
+    text = (SITE / "tour.md").read_text()
+    return markdown(re.sub(r"^\{\{program:([a-z-]+)\}\}$", program, text, flags=re.MULTILINE))
+
+
 examples = collect_bundle()
+page("tour", "A tour of Ravel", tour_page(examples))
+page("features", "Language features", markdown((SITE / "features.md").read_text()))
 page("index", "A language for programming puzzles", (SITE / "home.html").read_text().replace("{{examples}}", cards()))
 page("guide", "Getting started", markdown((SITE / "guide.md").read_text()))
 page("examples", "Worked examples", examples_page(examples))

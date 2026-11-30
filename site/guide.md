@@ -2,6 +2,8 @@
 
 Ravel programs live in `.rl` files. A program reads named resources, computes values and reports answers through numbered `part` declarations. The [playground](index.html#playground) includes editable programs, sample inputs and a compiler that runs in your browser.
 
+For a hands-on introduction, [take the tour](tour.html). To look up grammars, patterns, collections or graph search, open [Language features](features.html).
+
 ## Run your first puzzle
 
 Open **Depth readings** in the playground and click **Run**. Part 1 counts the rises in `3, 1, 4, 2, 7`. Compare each reading to the previous one and you get two rises, from 1 to 4 and from 2 to 7. Part 2 sums each window of three readings and counts one rise, from 7 to 13.

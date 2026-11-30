@@ -76,6 +76,8 @@ footer>div{display:flex;align-items:center;gap:.7rem 1.5rem;flex-wrap:wrap}foote
 .contents a:hover{text-decoration:underline}
 article{max-width:55rem;min-width:0}article h1{font-size:clamp(2.8rem,5vw,4.8rem)}
 article h2{margin:2.8rem 0 .8rem;scroll-margin-top:1rem}
+article blockquote{margin:1.25rem 0;padding:.7rem 1rem;border-inline-start:3px solid #768b50;background:#ebeedf}
+article blockquote p{margin:0}
 article h3{font-size:1.1rem;margin:1.5rem 0 .4rem}
 article p,article ul,article ol{max-width:75ch}
 article code{font:.87em var(--mono);background:#e6e6d8;border-radius:3px;padding:.05em .26em}
@@ -121,4 +123,8 @@ article td:first-child{min-width:6rem}
 }
 @media(forced-colors:active){#program{color:CanvasText;background:Canvas}.editor-ink{visibility:hidden}}
 
-@media(max-width:355px){.mast{display:grid;grid-template-columns:1fr auto;gap:.45rem;padding:.6rem 0}.mast nav{grid-row:2;grid-column:1 / -1;gap:1rem}.mast .github{grid-row:1;grid-column:2}}
+@media(max-width:42rem){
+ .mast{display:grid;grid-template-columns:1fr auto;gap:.65rem;padding:.75rem 0}
+ .mast nav{grid-row:2;grid-column:1 / -1;flex-wrap:wrap;gap:.45rem 1.1rem}
+ .mast .github{grid-row:1;grid-column:2}
+}

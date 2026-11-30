@@ -38,6 +38,16 @@ export async function projects() {
             run(answers(int(3), int(1)), {'depths.txt': '1\n2\n3\n4\n'})),
         await example('C02/C17', 'assembly'),
         await example('C03/C17', 'maze'),
+        await example('Docs01', 'beacon-tape',
+            run(answers(int(24), int(2)), {'tape.txt': 'pulse(-4)quiet()#pulse(22)listen()pulse(+6)'})),
+        await example('Docs02', 'paper-folds',
+            run(answers(int(1), int(1)), {'sheet.txt': '1,0\n3,0\nfold x=2\n'}),
+            run(errRun('match'), {'sheet.txt': '1,0\nfold z=2\n'})),
+        await example('Docs03', 'signal-marker',
+            run(answers(int(4), int(7)), {'signal.txt': 'abcdefg\n'}),
+            run(errRun('requirement'), {'signal.txt': 'aaaaaaa\n'})),
+        await example('Docs04', 'tide-crossing',
+            run(answers(int(4), int(4)), {'causeway.txt': '..~..\n'})),
         project('C04', 'floor division and exact integers', `part 1 = 9223372036854775807 + 1
 part 2 = -1 div 5
 part 3 = -1 % 5
