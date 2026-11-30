@@ -28,11 +28,11 @@ For a Ravel-specific example, define `let point = grammar { x=int "," y=int; }` 
 
 Drag the divider between two panes to give the puzzle, editor, output or locals more room. You can also focus a divider with **Tab** and adjust it with the arrow keys. Double-click a divider to restore its original position. The IDE and AoC remember their own sizes across visits.
 
-Use a pane’s **Focus** button for a full-width view and **Escape** to return to the split. **Reset sizes** restores the default sizes and keeps your files and breakpoints.
+Use a pane’s **Focus** button for a full-width view and **Escape** to return to the split. **Reset sizes** restores the default sizes and keeps your files and breakpoints. On phones, scroll down the IDE to see the editor, output and locals in one column.
 
 ## Solve an Advent of Code day
 
-Open the [AoC workspace](aoc.html). The official puzzle appears on the left and the IDE on the right. On narrow screens, the pane selector switches between **Editor**, **Puzzle**, **Output** and **Locals**. Your desktop arrangement is restored when the screen widens. The first visit opens 2021 day 1 alongside the Depth readings program and a small sample input. Open **depths.txt** and load your own readings to solve it.
+Open the [AoC workspace](aoc.html). The official puzzle appears on the left and the IDE on the right. On phones, the panes stack from top to bottom. Scroll from **Puzzle** to **Editor**, **Output** and **Locals**, or use **Jump to editor** from the puzzle header. Your saved split sizes return when the screen widens. The first visit opens 2021 day 1 alongside the Depth readings program and a small sample input. Open **depths.txt** and load your own readings to solve it.
 
 Choose a year and day and click **Load puzzle**. Each day has its own saved files and breakpoints. Other days start with `main.rl` and an empty `input.txt`. Use **Open on AoC** to sign in, get your personal input, or submit an answer on the official site.
 

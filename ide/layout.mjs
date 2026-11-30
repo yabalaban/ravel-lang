@@ -11,8 +11,8 @@ export function initLayout(workspace, {aoc}) {
     const surface = workspace.querySelector('#dock-surface');
     const ids = aoc ? ['puzzle', 'editor', 'output', 'locals'] : ['editor', 'output', 'locals'];
     const panes = new Map(ids.map(id => [id, surface.querySelector(`[data-pane="${id}"]`)]));
-    const mobile = matchMedia('(max-width: 54rem)');
-    const picker = workspace.querySelector('#dock-picker'), puzzleSwitch = workspace.querySelector('#aoc-switch');
+    // CSS owns the breakpoint, including short landscape phone screens.
+    const stacked = () => getComputedStyle(surface).display === 'flex';
     const storageKey = 'ravel.dock.v2.' + (aoc ? 'aoc' : 'ide');
     const defaults = aoc ? {root:.42, inspector:.66, results:.5} : {root:.62, inspector:.5};
     const ratios = {...defaults};
@@ -63,11 +63,12 @@ export function initLayout(workspace, {aoc}) {
 
     function paint() {
         const rect = {x:0, y:0, w:surface.clientWidth, h:surface.clientHeight};
-        const single = mobile.matches ? active : zoom;
+        const inStack = stacked();
         const boxes = {};
         measures.clear();
-        if (single) {
-            boxes[single] = rect;
+        if (inStack || zoom) {
+            if (inStack) zoom = null;
+            else boxes[zoom] = rect;
             for (const bar of bars.values()) bar.hidden = true;
         } else if (aoc) {
             let solution, results;
@@ -80,10 +81,11 @@ export function initLayout(workspace, {aoc}) {
             [boxes.output, boxes.locals] = split(results, 'inspector', 'y', 90, 90, 'Resize output and locals');
         }
         for (const [id, pane] of panes) {
-            pane.hidden = !boxes[id];
-            if (boxes[id]) setBox(pane, boxes[id]);
+            pane.hidden = !inStack && !boxes[id];
+            if (inStack) pane.removeAttribute('style');
+            else if (boxes[id]) setBox(pane, boxes[id]);
             pane.classList.toggle('is-active', active === id);
-            const focused = id === zoom && !mobile.matches;
+            const focused = id === zoom;
             pane.classList.toggle('is-focused', focused);
             const button = pane.querySelector('[data-zoom]');
             const title = focused ? 'Restore layout' : 'Focus ' + labels[id];
@@ -91,25 +93,14 @@ export function initLayout(workspace, {aoc}) {
             button.setAttribute('aria-label', title);
             button.setAttribute('aria-pressed', String(focused));
         }
-        workspace.classList.toggle('dock-narrow', mobile.matches);
-        workspace.classList.toggle('dock-zoomed', !!zoom && !mobile.matches);
-        workspace.classList.toggle('show-puzzle', mobile.matches && active === 'puzzle');
-        picker.value = active;
-        if (puzzleSwitch) {
-            puzzleSwitch.textContent = active === 'puzzle' ? 'Show editor' : 'Show puzzle';
-            puzzleSwitch.setAttribute('aria-expanded', String(active === 'puzzle'));
-        }
     }
 
     function activate(id) {
         if (active === id || !panes.has(id)) return;
         active = id;
-        if (zoom && !mobile.matches) zoom = id;
+        if (zoom) zoom = id;
         paint();
     }
-    picker.replaceChildren(...ids.map(id => new Option(labels[id], id)));
-    picker.addEventListener('change', () => activate(picker.value));
-    puzzleSwitch?.addEventListener('click', () => activate(active === 'puzzle' ? 'editor' : 'puzzle'));
     workspace.querySelector('#dock-reset').addEventListener('click', () => {
         finishResize(false);
         Object.assign(ratios, defaults);
@@ -122,7 +113,7 @@ export function initLayout(workspace, {aoc}) {
         pane.addEventListener('pointerdown', () => activate(id), {capture:true});
         pane.addEventListener('focusin', () => activate(id));
         pane.querySelector('[data-zoom]').addEventListener('click', () => {
-            if (mobile.matches) return;
+            if (stacked()) return;
             zoom = zoom === id ? null : id;
             active = id;
             paint();
@@ -197,8 +188,15 @@ export function initLayout(workspace, {aoc}) {
         paint();
         save();
     });
-    mobile.addEventListener('change', () => { finishResize(false); zoom = null; paint(); });
-    new ResizeObserver(paint).observe(surface);
+    new ResizeObserver(() => {
+        if (resize && stacked()) finishResize(false);
+        paint();
+    }).observe(surface);
     paint();
-    return {showPane: activate};
+    return {
+        showPane(id) {
+            activate(id);
+            if (stacked()) panes.get(id).scrollIntoView({block: 'nearest'});
+        },
+    };
 }
