@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Getting started · Ravel</title><style>body{margin:0;background:#f7f5ee;color:#19291f;font:18px/1.62 system-ui}nav,main{max-width:54rem;margin:auto;padding:1.3rem}nav{display:flex;gap:1.4rem;flex-wrap:wrap;border-bottom:1px solid #bdc8b9}a{color:#216443}nav a[aria-current]{font-weight:bold}h1,h2{font-family:Georgia,serif;line-height:1.15}h1{font-size:clamp(2.7rem,7vw,4.2rem)}h2{margin-top:2.7rem}pre{background:#162b21;color:#e3f5d6;padding:1.1rem;overflow:auto;border-radius:.4rem}td,th{padding:.45rem;text-align:left;border-bottom:1px solid #c9d1c6}table{display:block;overflow:auto}code{font-size:.9em}</style><nav><a href="index.html">Ravel</a> <a href="guide.html" aria-current="page">Getting started</a> <a href="examples.html">Examples</a> <a href="spec.html">Specification</a></nav><main><h1 id="getting-started">Getting started</h1>
+<h2 id="run-the-rust-bootstrap">Run the Rust bootstrap</h2>
+<p>Run <code>cargo run -- run examples/integers/main.rl</code> to see two exact integer answers. To emit a standalone module, run <code>cargo run -- build examples/integers/main.rl -o integers.wasm</code>. The documentation home page builds and executes this subset in your browser.</p>
+<p>The rest of the guide describes the specified v0.1.0 language.</p>
+<h2 id="start-with-a-resource">Start with a resource</h2>
+<p>Save your source as <code>main.rl</code> and a UTF-8 input file beside it. The following program counts distinct integer readings. With three lines containing <code>07</code>, <code>2</code>, and <code>7</code>, it returns <strong>2</strong>.</p>
+<pre class="rl"><code>let readings = #resource(&quot;readings.txt&quot;).parse {
+    lines { int }
+}
+
+part 1 = readings.to_set().len()</code></pre>
+<p>The resource expression gives the program a named input. A native host can supply the file from disk. A browser host can supply the same text from an input slot. A malformed line fails at the offending input.</p>
+<h2 id="describe-a-format-once">Describe a format once</h2>
+<p>A grammar can capture a record, compose smaller grammars, and act as a pattern. Each rule ends in a semicolon. The point rule below turns <code>01,2</code> into the record <code>{ x: 1, y: 2 }</code>.</p>
+<pre class="rl"><code>let point = grammar { x=int &quot;,&quot; y=int; }
+let segment = grammar { point &quot; -&gt; &quot; point; }</code></pre>
+<p>A segment produces a pair of points. The spaces in the quoted arrow are part of the format. An input such as <code>1,2 -&gt; 3,4x</code> fails a whole-input parse at the trailing character.</p>
+<h2 id="select-a-rule">Select a rule</h2>
+<p><code>match</code> tests arms in source order and executes the first one that matches. An explicit wildcard handles other values. If every arm declines, execution stops with the input value and the match location.</p>
+<pre class="rl"><code>let classify = match {
+    point(_) =&gt; &quot;point&quot;;
+    int(_)   =&gt; &quot;integer&quot;;
+    _        =&gt; &quot;other&quot;;
+}</code></pre>
+<h2 id="split-a-program-into-files">Split a program into files</h2>
+<p>Put a reusable grammar in <code>geometry.rl</code> and export the binding.</p>
+<pre class="rl"><code>export let point = grammar { x=int &quot;,&quot; y=int; }</code></pre>
+<p>Import it from the entry module. Named fields and types follow the grammar across the module boundary.</p>
+<pre class="rl"><code>import { point } from &quot;./geometry.rl&quot;
+
+let points = #resource(&quot;points.txt&quot;).parse { lines { point } }
+part 1 = points.to_set().len()</code></pre>
+<p>The compiler receives the entry module, project modules and versioned standard-library source. User programs run sequentially with host-supplied input. Native and WebAssembly targets share the same language semantics.</p>
+</main></html>

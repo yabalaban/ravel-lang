@@ -1,0 +1,619 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Specification · Ravel</title><style>body{margin:0;background:#f7f5ee;color:#19291f;font:18px/1.62 system-ui}nav,main{max-width:54rem;margin:auto;padding:1.3rem}nav{display:flex;gap:1.4rem;flex-wrap:wrap;border-bottom:1px solid #bdc8b9}a{color:#216443}nav a[aria-current]{font-weight:bold}h1,h2{font-family:Georgia,serif;line-height:1.15}h1{font-size:clamp(2.7rem,7vw,4.2rem)}h2{margin-top:2.7rem}pre{background:#162b21;color:#e3f5d6;padding:1.1rem;overflow:auto;border-radius:.4rem}td,th{padding:.45rem;text-align:left;border-bottom:1px solid #c9d1c6}table{display:block;overflow:auto}code{font-size:.9em}</style><nav><a href="index.html">Ravel</a> <a href="guide.html">Getting started</a> <a href="examples.html">Examples</a> <a href="spec.html" aria-current="page">Specification</a></nav><main><h1 id="ravel-language-specification-v010">Ravel language specification v0.1.0</h1>
+<p><strong>Status:</strong> implementation specification, draft. A release claiming v0.1.0 must satisfy §§1–11. Code examples illustrate the rules. The final section defines release tests.</p>
+<h2 id="1-compilation-unit">1. Compilation unit</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Input</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Entry</td>
+<td>One case-sensitive path to an <code>.rl</code> module. Only this module may declare parts.</td>
+</tr>
+<tr class="even">
+<td>Sources</td>
+<td>A finite map of paths to UTF-8 modules. Imports select exported declarations by name. Importing a variant type also imports its constructors.</td>
+</tr>
+<tr class="odd">
+<td>Standard library</td>
+<td>Supply the versioned <code>std/</code> tree as <strong>Ravel source</strong> to the compiler on both targets. Implicitly import the exports of <code>std/prelude.rl</code> into each project module. The prelude and its dependencies use explicit imports.</td>
+</tr>
+<tr class="even">
+<td>Resources</td>
+<td>A separate map of paths to UTF-8 text, supplied at <strong>run time</strong>. Changing an input file does not require recompilation.</td>
+</tr>
+<tr class="odd">
+<td>Targets</td>
+<td>A native runner and a browser-hosted compiler that emits executable WebAssembly (§10).</td>
+</tr>
+<tr class="even">
+<td>Capabilities</td>
+<td>Sequential evaluation with bundled input. No network, threads, async operations, dynamic loading, or ambient file access.</td>
+</tr>
+</tbody>
+</table>
+<ol type="1">
+<li>Resolve import and resource paths relative to the declaring file. An import starting with <code>std/</code> resolves from the library root. Use slash separators; collapse <code>.</code> and <code>..</code>. Reject absolute paths, backslashes, empty names, root escapes, project definitions under <code>std/</code>, and duplicate canonical paths.</li>
+<li>Load the dependency graph reachable from the entry and prelude. An import cycle, missing source, invalid UTF-8 source, unknown export, or duplicate imported name is a static error. A missing resource is a runtime error only if its directive executes.</li>
+<li>Type-check before executing any module. Initialize the prelude first, then imports depth-first in written order, once per canonical module. Within each module evaluate value initializers and statements in source order. Types and function signatures are in scope throughout the module. An initializer reading a still-uninitialized module binding fails.</li>
+<li>Each <code>part N = expr</code> has a unique positive label. Evaluate it at its declaration. On success return the parts in declaration order. On failure return one diagnostic and discard all part results. A module without parts is valid.</li>
+</ol>
+<h2 id="2-lexical-rules">2. Lexical rules</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Token</th>
+<th>Definition</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Identifier</td>
+<td>ASCII letter or underscore, followed by ASCII letters, digits or underscores. Names are case-sensitive. A lone <code>_</code> is reserved.</td>
+</tr>
+<tr class="even">
+<td>Integer</td>
+<td>Decimal digits, optionally separated by single underscores between digits. Leading zeros are decimal. The sign is a separate source token.</td>
+</tr>
+<tr class="odd">
+<td>Text / Char</td>
+<td>Double-quoted text / single-quoted Unicode scalar. Escapes: <code>\\</code>, escaped delimiter, <code>\n</code>, <code>\r</code>, <code>\t</code>, <code>\u{H…}</code> (1–6 hex digits identifying a scalar). Raw line endings and invalid escapes are errors.</td>
+</tr>
+<tr class="even">
+<td>Layout</td>
+<td>Space, tab, LF and CRLF. A <code>//</code> comment ends before the next line ending or EOF. Longest token wins. A file may start with a UTF-8 BOM; ignore it in source. Resource text preserves it.</td>
+</tr>
+<tr class="odd">
+<td>Namespaces</td>
+<td>Uppercase initial for nominal types and constructors. Lowercase or underscore initial for declared values. Type and value names resolve separately.</td>
+</tr>
+</tbody>
+</table>
+<p>Reserved words: <code>import from export type let var fn extension part return if else while for case in break continue yield collect match grammar expect true false and or not div where</code>. Quantifier names, grammar combinators, graph forms, and <code>default</code> are contextual in the productions below. Thus <code>sum</code> in <code>.map(sum)</code> is an ordinary value.</p>
+<p>Separate statements with a newline or semicolon; the closing brace or EOF ends the last statement. Ignore newlines within parentheses or brackets, after an unfinished operator or arrow, before a chained dot, and within grammar sequences. Blank lines separate nothing. Each grammar or match clause has its <strong>own mandatory final semicolon</strong>, including the last clause. A newline cannot terminate a clause. A semicolon between ordinary statements discards the preceding value; a semicolon terminating an arm belongs to the arm.</p>
+<h2 id="3-concrete-syntax">3. Concrete syntax</h2>
+<p>EBNF uses <code>[x]</code> for optional text, <code>{x}</code> for repetition, and quoted terminals. <code>csv(X)</code> is one or more comma-separated X with an optional trailing comma. <code>name</code>, <code>integer</code>, <code>string</code>, and <code>character</code> denote §2 tokens. Statement separators follow §2 and are elided below. Infix precedence is specified after the productions.</p>
+<pre class="ebnf"><code>module      = { importDecl }, { top } ;
+importDecl  = &quot;import&quot; &quot;{&quot; csv(name) &quot;}&quot; &quot;from&quot; string ;
+top         = &quot;export&quot; (typeDecl | fnDecl | letDecl | extDecl) | typeDecl | extDecl
+            | &quot;part&quot; integer &quot;=&quot; expr | stmt ;
+typeDecl    = &quot;type&quot; name [&quot;&lt;&quot; csv(name) &quot;&gt;&quot;] &quot;=&quot;
+              ( &quot;{&quot; csv(fieldType) &quot;}&quot; | ctor { &quot;|&quot; ctor } ) ;
+fieldType   = name &quot;:&quot; ty ;
+ctor        = name [&quot;(&quot; csv(ty) &quot;)&quot;] ;
+ty          = name [&quot;&lt;&quot; csv(ty) &quot;&gt;&quot;] | &quot;{&quot; csv(fieldType) &quot;}&quot;
+            | &quot;(&quot; ty &quot;,&quot; csv(ty) &quot;)&quot; | &quot;fn&quot; &quot;(&quot; [csv(ty)] &quot;)&quot; &quot;-&gt;&quot; ty ;
+fnDecl      = &quot;fn&quot; name &quot;(&quot; [csv(param)] &quot;)&quot; [&quot;-&gt;&quot; ty] block ;
+extDecl     = &quot;extension&quot; fnDecl ;
+param       = pat [&quot;:&quot; ty] ;
+letDecl     = &quot;let&quot; param &quot;=&quot; expr ;
+stmt        = letDecl | fnDecl | &quot;var&quot; name [&quot;:&quot; ty] &quot;=&quot; expr
+            | &quot;expect&quot; pat &quot;=&quot; expr | assign | expr
+            | &quot;for&quot; [&quot;case&quot;] pat &quot;in&quot; expr block | &quot;while&quot; expr block
+            | &quot;return&quot; expr | &quot;break&quot; | &quot;continue&quot; | &quot;yield&quot; expr ;
+block       = &quot;{&quot; { stmt } &quot;}&quot; ;
+assign      = place (&quot;=&quot; | &quot;+=&quot; | &quot;-=&quot;) expr ;
+place       = name { &quot;.&quot; name | subscript } ;
+subscript   = &quot;[&quot; expr [&quot;,&quot; &quot;default&quot; &quot;:&quot; expr] &quot;]&quot; ;</code></pre>
+<pre class="ebnf"><code>expr        = lambda | infix ;
+lambda      = (name | &quot;(&quot; [csv(param)] &quot;)&quot;) &quot;=&gt;&quot; (expr | block) ;
+infix       = prefix { binop prefix } ;
+binop       = &quot;*&quot; | &quot;div&quot; | &quot;%&quot; | &quot;+&quot; | &quot;-&quot; | &quot;..&quot; | &quot;==&quot; | &quot;!=&quot;
+            | &quot;&lt;&quot; | &quot;&lt;=&quot; | &quot;&gt;&quot; | &quot;&gt;=&quot; | &quot;in&quot; | &quot;and&quot; | &quot;or&quot; ;
+prefix      = (&quot;-&quot; | &quot;not&quot;) prefix | atom { suffix } ;
+suffix      = &quot;(&quot; [csv(arg)] &quot;)&quot; | &quot;.&quot; name | subscript | &quot;!&quot;
+            | &quot;.&quot; (&quot;parse&quot; | &quot;scan&quot;) &quot;{&quot; seq &quot;}&quot;
+            | &quot;{&quot; param &quot;=&gt;&quot; expr &quot;}&quot; ;
+arg         = [name &quot;:&quot;] expr ;
+atom        = literal | name | &quot;()&quot; | &quot;(&quot; expr &quot;)&quot; | &quot;(&quot; expr &quot;,&quot; csv(expr) &quot;)&quot;
+            | &quot;[&quot; [csv(expr)] &quot;]&quot; | &quot;{&quot; [csv(field)] &quot;}&quot; | name &quot;{&quot; csv(field) &quot;}&quot;
+            | ifExpr
+            | &quot;collect&quot; block | matchExpr | grammarExpr | query | graphExpr
+            | &quot;#resource&quot; &quot;(&quot; string &quot;)&quot; ;
+ifExpr      = &quot;if&quot; expr block [&quot;else&quot; (block | ifExpr)] ;
+field       = name &quot;:&quot; expr ;
+literal     = integer | string | character | &quot;true&quot; | &quot;false&quot; ;
+matchExpr   = &quot;match&quot; [expr] &quot;{&quot; arm { arm } &quot;}&quot; ;
+arm         = pat &quot;=&gt;&quot; (assign | expr | block) &quot;;&quot; ;
+query       = (&quot;count&quot; | &quot;any&quot; | &quot;all&quot;) pat &quot;in&quot; expr &quot;where&quot; expr
+            | &quot;sum&quot; expr &quot;for&quot; pat &quot;in&quot; expr [&quot;where&quot; expr] ;
+graphExpr   = (&quot;graph&quot; | &quot;digraph&quot;) &quot;{&quot; {expr [(&quot;--&quot; | &quot;-&gt;&quot;) expr] &quot;;&quot;} &quot;}&quot; ;</code></pre>
+<p>After a dot, recognize the parse/scan suffix when its name is followed by a grammar body. A brace following a header starts its body. Recognize a nominal record literal only for an uppercase type followed by field initializers. A bare brace in an expression is a record or empty map; in an arm or lambda body, an empty brace or a brace containing statements is a block. A trailing closure requires an immediate parameter and arrow and cannot consume the enclosing match arm list or loop/conditional body. Use parentheses to pass a trailing closure inside such a header. Tuple parameters in a trailing closure destructure <strong>one</strong> argument; an ordinary lambda <code>(a,b) =&gt; e</code> takes <strong>two</strong>. For an empty map in a block-body position write <code>({})</code>.</p>
+<pre class="ebnf"><code>pat         = &quot;_&quot; | name | literal | &quot;-&quot; integer | &quot;()&quot;
+            | &quot;(&quot; pat &quot;,&quot; csv(pat) &quot;)&quot; | &quot;{&quot; csv(name) &quot;}&quot;
+            | &quot;[&quot; [pat {&quot;,&quot; pat} [&quot;,&quot; &quot;..&quot; pat] | &quot;..&quot; pat] &quot;]&quot;
+            | name &quot;(&quot; [csv(pat)] &quot;)&quot; ;
+grammarExpr = &quot;grammar&quot; &quot;{&quot; rule { rule } &quot;}&quot; ;
+rule        = seq [&quot;=&gt;&quot; expr] &quot;;&quot; ;
+seq         = term { term } ;
+term        = [name &quot;=&quot;] (string | name | &quot;(&quot; seq &quot;)&quot; | comb) ;
+comb        = (&quot;many&quot; | &quot;line&quot; | &quot;lines&quot; | &quot;section&quot; | &quot;sections&quot; | &quot;words&quot;)
+              &quot;{&quot; seq &quot;}&quot; | &quot;sep&quot; &quot;(&quot; string &quot;)&quot; &quot;{&quot; seq &quot;}&quot; ;</code></pre>
+<table>
+<thead>
+<tr class="header">
+<th>Binding strength, high to low</th>
+<th>Operations</th>
+<th>Association</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Postfix</td>
+<td>call, field, subscript, unwrap, trailing closure, parse, scan</td>
+<td>left</td>
+</tr>
+<tr class="even">
+<td>Prefix</td>
+<td>unary minus, <code>not</code></td>
+<td>right</td>
+</tr>
+<tr class="odd">
+<td>Product / sum</td>
+<td><code>* div %</code>, then <code>+ -</code></td>
+<td>left at each level</td>
+</tr>
+<tr class="even">
+<td>Range</td>
+<td><code>..</code></td>
+<td>one per expression level</td>
+</tr>
+<tr class="odd">
+<td>Comparison</td>
+<td><code>== != &lt; &lt;= &gt; &gt;= in</code></td>
+<td>one per level; use parentheses to combine</td>
+</tr>
+<tr class="even">
+<td>Boolean</td>
+<td><code>and</code>, then <code>or</code></td>
+<td>left at each level</td>
+</tr>
+<tr class="odd">
+<td>Lambda</td>
+<td><code>=&gt;</code></td>
+<td>right</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-types-and-bindings">4. Types and bindings</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Type or operation</th>
+<th>Normative rule</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Unit, Bool, Int, Char, Text</td>
+<td>Unit has one value <code>()</code>. Int has arbitrary precision on both targets. Text indexes Unicode scalars. Equality uses exact scalar sequences, with no normalization.</td>
+</tr>
+<tr class="even">
+<td>Tuple, anonymous record</td>
+<td>Tuple slots are ordered; record fields form an exact set of unique name/type pairs. Field order has no effect on record type or equality.</td>
+</tr>
+<tr class="odd">
+<td>Named record, variant</td>
+<td>Every declaration introduces a fresh type. Variant values carry a tag and the declared payloads. Importing a type preserves its identity.</td>
+</tr>
+<tr class="even">
+<td>Generics</td>
+<td>Type parameters bind throughout their declaration. Check arity statically. Applications are invariant and nest to arbitrary finite depth, including <code>Grid&lt;Grid&lt;Int&gt;&gt;</code>.</td>
+</tr>
+<tr class="odd">
+<td>Equality</td>
+<td>Require equal operand types supporting equality. Compare records, tuples, variants, lists and grids recursively; grid dimensions participate. Sets compare membership; maps compare associations. An anonymous record and a named record cannot be compared. Functions and grammars have no equality.</td>
+</tr>
+<tr class="even">
+<td>Keys</td>
+<td>Int, Bool, Unit, Char, Text, tuples, records and variants are hashable if all components are hashable. Equal keys must hash alike. Source locations never affect equality or hashing.</td>
+</tr>
+<tr class="odd">
+<td>Ordering</td>
+<td>Int compares numerically; Char by scalar value; Text lexicographically by scalars. Ordered comparisons require the same ordered type.</td>
+</tr>
+<tr class="even">
+<td>Scope</td>
+<td>Lexical, with shadowing across scopes. Duplicate declarations within a namespace and scope are errors. Imported names obey the same rule. A prelude name may be shadowed in a project module.</td>
+</tr>
+<tr class="odd">
+<td>Inference</td>
+<td>Generate type and operation constraints from the body. Unify types including occurs-check. Generalize free type variables of immutable syntactic values that are absent from the enclosing type environment. Each use instantiates independently.</td>
+</tr>
+<tr class="even">
+<td>Value restriction</td>
+<td>Immutable literals, constructors of syntactic values, lambda, named match and grammar values are syntactic values. Captured cells, mutable bindings, and call results remain monomorphic. Recursive references have one type inside their definition.</td>
+</tr>
+<tr class="odd">
+<td>Overloads</td>
+<td>Use receiver, arguments and expected result to select one applicable declaration. A shared spelling does not imply a common interface. Reject remaining ambiguity and unconstrained empty collections; the author may annotate.</td>
+</tr>
+<tr class="even">
+<td>Function calls</td>
+<td>Require exact arity. Arguments evaluate once in source order. Explicit labels match formal parameter names at those positions. A bound method evaluates its receiver once.</td>
+</tr>
+</tbody>
+</table>
+<p>Annotations are constraints and introduce no conversions. A function parameter pattern must match at every call or execution fails. Function types distinguish arities: fn((Int,Int)) takes one pair when followed by a result arrow, while fn(Int,Int) takes two arguments. No implicit casts. Type mismatch, unresolved names, writes through an immutable binding and unsupported operations are static errors. A type such as <code>Box&lt;T&gt;</code> may recursively contain values through variants or collections; each constructed runtime value is finite.</p>
+<h2 id="5-evaluation-and-state">5. Evaluation and state</h2>
+<ol type="1">
+<li>Evaluation is eager, left to right. <code>and</code> and <code>or</code> short-circuit. Conditions require Bool. <code>if</code> with an <code>else</code> unifies the result types. A one-branch <code>if</code> discards its body result and yields Unit.</li>
+<li>A block returns its final expression; a block ending with a statement or an explicit statement semicolon returns Unit. <code>return</code> exits the nearest function. Assignments yield Unit.</li>
+<li><code>let</code> and <code>expect</code> require successful binding. Variables are mutable only when declared <code>var</code>. Copying a collection gives an independent logical value at every depth. Implementations may share storage. Closures capture lexical <strong>bindings</strong>; a captured variable is read at call time.</li>
+<li>Lists, Text and grids use zero-based indexing. Bounds errors identify the index and bounds. A grid index is an integer pair; coordinate addition adds components. Text is immutable.</li>
+<li>Read <code>d[k]</code> requires an existing key. Read <code>d[k, default: e]</code> evaluates <code>e</code> only on a miss and never inserts. Plain assignment inserts or replaces. A compound update resolves the place and key once, reads or evaluates its default, evaluates the right operand, then stores. Replacing a key retains its iteration position.</li>
+<li>Loops iterate a snapshot and introduce fresh bindings per iteration. Lists, text and ranges iterate in order, sets in insertion order, maps as insertion-ordered key/value pairs. <code>a..b</code> includes a and excludes b; it is empty when b ≤ a. <code>break</code> and <code>continue</code> target the nearest loop within the current function.</li>
+<li><code>collect</code> creates an eager list. <code>yield</code> appends once to the nearest enclosing collect in the current function. A query evaluates its domain once. Count includes repeated occurrences; sum adds Int terms. Empty count and sum yield 0; empty any and all yield false and true. Any and all short-circuit. Ordinary iteration requires a matching pattern; <code>for case</code> skips mismatches.</li>
+<li>For nonzero b, <code>a div b</code> is floor division and <code>a % b = a - b*(a div b)</code>. Zero divisors fail. Int addition, subtraction, negation and multiplication preserve exact results. Unwrap <code>Some(x)!</code> yields x; <code>None!</code> fails.</li>
+</ol>
+<h2 id="6-pattern-selection">6. Pattern selection</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Pattern</th>
+<th>Test and bindings</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>_</code>, lowercase name</td>
+<td>Accept any value of the inferred type. A name binds once; repeated binders in one pattern are invalid.</td>
+</tr>
+<tr class="even">
+<td>Literal, tuple, record</td>
+<td>Test the literal, match corresponding tuple slots, or bind named fields. A record pattern can select fewer fields than the subject contains.</td>
+</tr>
+<tr class="odd">
+<td><code>[]</code>, <code>[a,b]</code>, <code>[a,..xs]</code></td>
+<td>Match an empty list, exact length, or a prefix and remaining list.</td>
+</tr>
+<tr class="even">
+<td><code>Tag</code>, <code>Tag(p,…)</code></td>
+<td>Check nominal variant tag and match payloads. Arity is static.</td>
+</tr>
+<tr class="odd">
+<td><code>g(p)</code> for a grammar</td>
+<td>Require a whole-text match, then match p against the capture. A grammar with Unit output permits <code>g()</code>.</td>
+</tr>
+<tr class="even">
+<td><code>f(p)</code> for a named match</td>
+<td>Evaluate f on the subject once, then test p on its result. If f aborts, propagate the error.</td>
+</tr>
+</tbody>
+</table>
+<ol type="1">
+<li>Evaluate the subject once and test arms top to bottom. Each arm gets fresh bindings. Commit to the first full match. A body failure aborts the run. With no matching arm, fail at the match; a wildcard is always explicit.</li>
+<li><code>match { … }</code> constructs a unary function implementing the same dispatch. A compiler must accept non-exhaustive matches; the missing case fails only when reached.</li>
+<li>Pattern tests and grammar projections may read captured state. They may compute using fresh local storage. They may never write a pre-existing cell, issue output, or read a host resource. Check effects transitively; reject a call in pattern position unless its effects can be proven safe. An arm body outside pattern evaluation uses ordinary effect rules.</li>
+</ol>
+<h2 id="7-text-recognition">7. Text recognition</h2>
+<p>A recognizer starts at a scalar boundary inside a bounded text region. Its outcomes are <strong>match</strong> (new cursor and value), <strong>mismatch</strong> (furthest position and expectations), and <strong>fatal error</strong>. Only mismatch permits another alternative. Whole-region recognition requires the cursor to reach the region end.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Form</th>
+<th>Consumes</th>
+<th>Produces</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Quoted text</td>
+<td>Exact scalars, including spaces</td>
+<td>No capture</td>
+</tr>
+<tr class="even">
+<td><code>int</code></td>
+<td>Optional ASCII + or -, then one or more ASCII digits; greedy</td>
+<td>Exact decimal Int</td>
+</tr>
+<tr class="odd">
+<td><code>ident</code></td>
+<td>Identifier shape from §2; keywords permitted in input data</td>
+<td>Text</td>
+</tr>
+<tr class="even">
+<td><code>hspace</code></td>
+<td>One or more spaces or tabs</td>
+<td>No capture</td>
+</tr>
+<tr class="odd">
+<td><code>rest</code> / <code>chars</code></td>
+<td>Remaining region</td>
+<td>Text / List<Char></td>
+</tr>
+<tr class="even">
+<td><code>a b</code></td>
+<td>a followed by b</td>
+<td>Positional captures: zero → Unit, one → value, several → tuple</td>
+</tr>
+<tr class="odd">
+<td><code>x=a y=b</code></td>
+<td>Same sequence</td>
+<td>Record with named fields. Omitted punctuation produces no fields. Reject duplicate names, binding a noncapturing term, or mixing named and positional captures.</td>
+</tr>
+<tr class="even">
+<td><code>seq =&gt; expr;</code></td>
+<td>seq</td>
+<td>Result of expr with clause bindings in scope. All clause result types must unify.</td>
+</tr>
+<tr class="odd">
+<td><code>many { p }</code></td>
+<td>Greedy consecutive p</td>
+<td>List of values; stops at first mismatch</td>
+</tr>
+<tr class="even">
+<td><code>sep(",") { p }</code></td>
+<td>Zero or more p separated by a nonempty literal</td>
+<td>List. Once a separator matches, require the next item or make the entire sequence mismatch.</td>
+</tr>
+<tr class="odd">
+<td><code>line { p }</code> / <code>lines { p }</code></td>
+<td>One line / every remaining line</td>
+<td>One result / list. Each line is a bounded whole-match region.</td>
+</tr>
+<tr class="even">
+<td><code>words { p }</code></td>
+<td>Space/tab-delimited tokens within one line</td>
+<td>List; ignore leading/trailing horizontal space, require each token to match fully</td>
+</tr>
+<tr class="odd">
+<td><code>section { p }</code> / <code>sections { p }</code></td>
+<td>One / all remaining blocks of nonempty lines</td>
+<td>One result / list. Empty lines separate blocks; skip runs of empty separators. Match each block fully.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Recognize LF and CRLF as line endings. The endings are outside the bounded line body. Empty text has zero lines; a final line ending creates no phantom line. A line containing spaces is data. A bare CR is ordinary input text.</li>
+<li>Each grammar clause starts at the same original cursor. Run the capture projection after the clause has recognized its input and passed its own boundary check. Select the first successful clause. At a whole-grammar call, apply the end check <strong>before</strong> committing that grammar's outer clause. An already successful nested prefix invocation stays committed. A bare named grammar used as the only term of a whole-region adapter (<code>parse</code>, <code>line</code>, etc.) receives whole-region mode directly. Parentheses preserve the mode. Example: for clauses <code>"a" =&gt; 1;</code> and <code>"ab" =&gt; 2;</code>, parsing <code>ab</code> with that grammar yields 2; embedding it before literal <code>"!"</code> tries the first clause as a prefix.</li>
+<li><code>text.parse { seq }</code> requires one whole match. <code>text.scan { seq }</code> finds nonoverlapping prefix matches. On mismatch advance one scalar from the <strong>candidate start</strong>. On success continue at the match end. A repeated or scanned success consuming zero scalars is a grammar error; invalid recursion re-entering the same rule at the same offset and boundary also fails. An invalid rule that is never reached has no dynamic effect. A compiler may warn before execution; a reached violation must report run/grammar on every target.</li>
+<li>Fatal projection errors always propagate. When all alternatives mismatch, report the furthest offset; merge expectations at equal offsets. Spans are diagnostic metadata and never affect the captured value.</li>
+</ul>
+<h2 id="8-standard-library-contract">8. Standard library contract</h2>
+<p>The compiler supplies scalar operations, checked storage access, grammar cursors, source spans and bundle lookup as primitives. Only trusted library modules may call implementation primitives. They must be selected by bundle origin; a user-provided filename alone never grants primitive access. Source-level loops, arithmetic and collection operations must be sufficient to express traversal and priority queues. An engine may cache compiled standard-library source keyed by its content, compiler version and target. The prelude is identified by the release version and exact source content. BFS and Dijkstra ship as Ravel functions in the library source bundle.</p>
+<p><code>extension fn f(self: T, …)</code> in library source defines a receiver-first extension. <code>xs.f(a)</code> passes xs first. Project declarations cannot add extensions in v0.1. The primitive calling convention inside a particular compiler/library pair is private. The following public operations are portable. T, U, K and S are signature metavariables; hashable constraints apply to keys and search states.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Family</th>
+<th>Operations</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Size and membership</td>
+<td><code>len()</code>, <code>contains(x)</code>, <code>indices()</code>, <code>x in xs</code></td>
+<td>Int size; membership by equality (keys for maps); list indices are 0..length.</td>
+</tr>
+<tr class="even">
+<td>Sequences</td>
+<td><code>map(f)</code>, <code>filter(f)</code>, <code>zip(ys)</code>, <code>adjacent_pairs()</code>, <code>windows(k)</code></td>
+<td>Eager lists in traversal order. Zip stops at shorter length. Pairs/windows omit incomplete tails; require k &gt; 0.</td>
+</tr>
+<tr class="odd">
+<td>Reduction</td>
+<td><code>sum(xs)</code>, <code>min()</code>, <code>to_set()</code>, <code>count_distinct_by(f)</code></td>
+<td>Exact Int sum; minimum needs nonempty ordered input; distinctness uses hashable values/keys.</td>
+</tr>
+<tr class="even">
+<td>Mutation</td>
+<td>list <code>push(x)</code>, <code>pop_last()</code>; set <code>add(x)</code></td>
+<td>Mutable receiver required. Push/add return Unit. Pop removes and returns the last element or fails on empty.</td>
+</tr>
+<tr class="odd">
+<td>Construction</td>
+<td><code>set(xs)</code>, <code>map()</code>, <code>[]</code>, <code>{}</code></td>
+<td>Elements inferred from context; empty map literal takes Map type. Option<T> supplies None and Some(T).</td>
+</tr>
+<tr class="even">
+<td>Grids</td>
+<td>rows.grid(), grid[(x,y)], contains_pos(pos), only_position(value)</td>
+<td>Equal row widths required; empty grid is 0×0. Origin top left. <code>only_position</code> requires exactly one equal cell. Nested grids have independent shapes.</td>
+</tr>
+<tr class="odd">
+<td>Directions</td>
+<td>North, East, South, West; left(), right(), step()</td>
+<td>Quarter turns. East step (1,0), south (0,1); west and north are their negatives.</td>
+</tr>
+<tr class="even">
+<td>Stored graphs</td>
+<td>graph, digraph, neighbors(v)</td>
+<td>Uniform hashable vertex type. Undirected edges use <code>--</code>, directed use <code>-&gt;</code>. Endpoints are inserted once in encounter order; duplicate edges collapse. An isolated vertex has no neighbors. Asking for an unknown vertex fails.</td>
+</tr>
+<tr class="odd">
+<td>BFS</td>
+<td>bfs(start, neighbors), distance_to(v), path_to(v)</td>
+<td>FIFO in neighbor order. Results are Option<Int> and Option&lt;List<S>&gt;. Start distance is 0; a path includes both endpoints. Discover each vertex once.</td>
+</tr>
+<tr class="even">
+<td>Weighted search</td>
+<td>edge(to, cost: n), dijkstra(start, moves, goal: pred)</td>
+<td>Each expanded edge must have positive Int cost. Require read-only callbacks. Queue ties follow insertion order. Retain all equally cheap predecessors and all goal states tied for minimum cost.</td>
+</tr>
+<tr class="odd">
+<td>Routes</td>
+<td>routes.cost, states_on_any_best_path()</td>
+<td>Fail if no goal is reachable. Return exact minimum cost or the union of states on all minimum-cost paths, including endpoints.</td>
+</tr>
+<tr class="even">
+<td>Failure</td>
+<td>fail(message)</td>
+<td>Abort at the call; may occur in any result-type context.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="9-failure-and-diagnostics">9. Failure and diagnostics</h2>
+<p>A static error prevents execution. The first dynamic error ends the run. Programs have no exception recovery. Host cancellation and resource exhaustion are distinct host outcomes; neither may produce a successful partial result.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Field</th>
+<th>Requirement</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>phase</td>
+<td><code>compile</code> or <code>run</code></td>
+</tr>
+<tr class="even">
+<td>code</td>
+<td>Stable category: <code>syntax</code>, <code>module</code>, <code>type</code>, <code>effect</code>, <code>resource</code>, <code>parse</code>, <code>match</code>, <code>bounds</code>, <code>key</code>, <code>arithmetic</code>, <code>grammar</code>, or <code>requirement</code></td>
+</tr>
+<tr class="odd">
+<td>source</td>
+<td>Logical module path and half-open source span of the failing operation</td>
+</tr>
+<tr class="even">
+<td>message</td>
+<td>Human-readable violated requirement, including relevant key, bounds, divisor, subject or expected input</td>
+</tr>
+<tr class="odd">
+<td>data</td>
+<td>For source-backed input mismatches: logical resource path, half-open data span, excerpt, and expected items. For a missing resource include its logical path in the message.</td>
+</tr>
+<tr class="even">
+<td>coordinates</td>
+<td>1-based line and scalar column, including an empty span at EOF. CRLF counts as one line break. At a mismatch underline the first unexpected scalar (or the maximal remaining suffix for an end check). Native and Wasm agree on source and data positions.</td>
+</tr>
+</tbody>
+</table>
+<p>A debugger must be able to associate a stop with a module and source span and inspect bound locals and captures. Bytecode, optimization strategy, debug protocol, diagnostic wording, and memory representation are implementation choices.</p>
+<h2 id="10-required-webassembly-target">10. Required WebAssembly target</h2>
+<p><strong>Release gate:</strong> ship a native toolchain, the Ravel compiler running inside a browser WebAssembly module, and the ability to compile an arbitrary valid project bundle to an executable WebAssembly module. Both compilers accept the same UTF-8 sources, imports and standard library. The browser must compile and run offline after its assets are loaded. A server compiler or a native-only executable does not satisfy this gate.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Interface</th>
+<th>Required behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Compile</td>
+<td>Given entry, project sources and trusted standard-library sources, return diagnostics or bytes that pass WebAssembly validation. Resources are supplied later.</td>
+</tr>
+<tr class="even">
+<td>Executable</td>
+<td>A standalone WebAssembly core module with unshared 32-bit linear memory. Runtime support may be linked into the artifact. No WASI, filesystem, networking, shared memory or JavaScript evaluation dependency.</td>
+</tr>
+<tr class="odd">
+<td>Host</td>
+<td>A thin JS adapter may instantiate modules, move bytes, display diagnostics and cancel execution by terminating a worker. Language-level typing, parsing and execution must work in Wasm.</td>
+</tr>
+<tr class="even">
+<td>Equivalence</td>
+<td>Native and Wasm must produce the same ordered part values, or the same error phase, category, and relevant spans. Never pass a Ravel Int through a lossy JS Number conversion.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Executable ABI v1.</strong> One fresh instance per run, with an empty import object. The module exports <code>memory</code>, <code>ravel_alloc(i32) → i32</code>, <code>ravel_run(i32, i32) → i32</code>, and <code>ravel_result_len() → i32</code>. Offsets and lengths are unsigned byte counts. The host allocates and copies the UTF-8 request into memory, calls run with its offset and length, then copies exactly result_len bytes from the returned offset. Reacquire memory views after calls that may grow memory. The result remains valid until the host drops the instance. Input-dependent language failures must return diagnostics through this interface. An invalid ABI request is a host error.</p>
+<p><strong>Request:</strong> JSON object <code>{"resources":{"relative/path":"text"}}</code> using canonical bundle paths. Empty input uses <code>{"resources":{}}</code>. Sources and resource names and contents must be valid Unicode text.</p>
+<p><strong>Success:</strong> JSON object <code>{"parts":[{"label":"1","value":{"Int":"9223372036854775808"}}]}</code>. Labels and Int values use canonical signed decimal strings (no leading zeros or plus, zero spelled <code>0</code>). <strong>Failure:</strong> <code>{"error":{...}}</code> with §9 fields. A span is <code>{"path":"main.rl","start":[line,column],"end":[line,column]}</code>; data adds <code>excerpt</code> and an array <code>expected</code>. JSON object member order carries no meaning.</p>
+<p>The JSON below specifies the executable boundary only. Browser compiler packaging may have its own byte-level ABI; its public adapter must accept an entry path and two path-to-source maps (project and trusted library) and return either Uint8Array module bytes or compile diagnostics. The native compiler must expose the same compile operation for offline builds.</p>
+<p>Part expressions must produce printable data. Each encoded value is a one-key object using exactly these tags: Unit, Bool, Int, Char, Text, Tuple, List, Set, Map, Grid, Record, Variant or Range. Unit carries null; Bool carries a JSON boolean; Text and Char carry strings. Tuple, List and Set carry arrays of encoded values in iteration order. Map carries an array of encoded [key,value] pairs. Grid carries an array of encoded rows (each row an array of encoded cells). A Record carries <code>{"type":null,"fields":{...}}</code> for an anonymous record or the declaring module path plus <code>::Name</code> as its type for a nominal record. A Variant carries <code>{"type":"module.rl::Name","tag":"Tag","args":[...]}</code>. Fields and args are recursively encoded; canonical type identifiers denote declarations independent of generic arguments. Range carries a pair of decimal strings for its start and exclusive end. Functions, grammars and opaque search/graph handles cannot be returned as parts; reject such result types statically.</p>
+<h2 id="11-conformance">11. Conformance</h2>
+<p>Run the same source and resource bundles on native, browser-hosted compilation, and the emitted module ABI. For a negative case assert its phase, category, and indicated source/data location. Diagnostic wording is free. Host limits are excluded from semantic comparisons.</p>
+<table>
+<thead>
+<tr class="header">
+<th>ID</th>
+<th>Probe</th>
+<th>Required observation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>C01</td>
+<td>examples/depths</td>
+<td>Parts 1, 2 equal 2, 1</td>
+</tr>
+<tr class="even">
+<td>C02</td>
+<td>examples/assembly (two modules)</td>
+<td>Part 1 equals 6</td>
+</tr>
+<tr class="odd">
+<td>C03</td>
+<td>examples/maze (tied routes)</td>
+<td>Parts 1, 2 equal 3006, 13</td>
+</tr>
+<tr class="even">
+<td>C04</td>
+<td>Arithmetic: 9223372036854775807 + 1; -1 div 5; -1 % 5</td>
+<td>Exact results 9223372036854775808, -1, 4</td>
+</tr>
+<tr class="odd">
+<td>C05</td>
+<td>Point grammar on 01,2; 1.2oops; 1,2oops</td>
+<td>Fields 1 and 2; parse errors at columns 2 and 4</td>
+</tr>
+<tr class="even">
+<td>C06</td>
+<td>0,0 matches two arms; no arm matches invalid input</td>
+<td>First arm alone executes; match error on unmatched subject</td>
+</tr>
+<tr class="odd">
+<td>C07</td>
+<td>Pattern helper mutates a captured variable</td>
+<td>Compile/effect error</td>
+</tr>
+<tr class="even">
+<td>C08</td>
+<td>Named Point vs anonymous record; same anonymous fields in reversed order</td>
+<td>Compile/type error; true</td>
+</tr>
+<tr class="odd">
+<td>C09</td>
+<td>Box&lt;Grid&lt;Grid<Int>&gt;&gt;; Box&lt;Int,Text&gt; for unary Box</td>
+<td>Valid nested lookup; compile/type error on wrong arity</td>
+</tr>
+<tr class="even">
+<td>C10</td>
+<td>Copy nested grid then mutate copy; read captured var after reassignment</td>
+<td>Snapshot retains old value; closure sees new one</td>
+</tr>
+<tr class="odd">
+<td>C11</td>
+<td>Missing dictionary key; defaulted hit with failing fallback</td>
+<td>Run/key error; fallback never runs</td>
+</tr>
+<tr class="even">
+<td>C12</td>
+<td>Defaulted read on missing key then compound update from zero</td>
+<td>Map remains empty after read; update inserts one</td>
+</tr>
+<tr class="odd">
+<td>C13</td>
+<td>Diamond import; import cycle; missing import</td>
+<td>Shared module initializes once; both invalid bundles fail before execution</td>
+</tr>
+<tr class="even">
+<td>C14</td>
+<td>Compile once, instantiate twice with different resource text</td>
+<td>Same artifact returns fresh independent answers</td>
+</tr>
+<tr class="odd">
+<td>C15</td>
+<td>CRLF data and multibyte scalar before error</td>
+<td>Native and Wasm agree on scalar column and logical resource span</td>
+</tr>
+<tr class="even">
+<td>C16</td>
+<td>Whole recognition vs nested prefix choice (§7)</td>
+<td>Whole <code>ab</code> selects second clause; prefix use commits to first</td>
+</tr>
+<tr class="odd">
+<td>C17</td>
+<td>Inspect and instantiate emitted bytes offline</td>
+<td>Valid Wasm, zero imports, required exports; C01–C03 run through ABI v1</td>
+</tr>
+</tbody>
+</table>
+<p>A documentation build or a transcript of expected results does not establish target conformance. Run the executable ABI probes with <code>node scripts/check-wasm.mjs &lt;artifact-directory&gt;</code>. The directory contains depths.wasm, assembly.wasm and maze.wasm built from the matching examples. Record compiler version, standard-library version, host, and observed results for a release.</p>
+</main></html>

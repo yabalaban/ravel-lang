@@ -1,0 +1,104 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Examples · Ravel</title><style>body{margin:0;background:#f7f5ee;color:#19291f;font:18px/1.62 system-ui}nav,main{max-width:54rem;margin:auto;padding:1.3rem}nav{display:flex;gap:1.4rem;flex-wrap:wrap;border-bottom:1px solid #bdc8b9}a{color:#216443}nav a[aria-current]{font-weight:bold}h1,h2{font-family:Georgia,serif;line-height:1.15}h1{font-size:clamp(2.7rem,7vw,4.2rem)}h2{margin-top:2.7rem}pre{background:#162b21;color:#e3f5d6;padding:1.1rem;overflow:auto;border-radius:.4rem}td,th{padding:.45rem;text-align:left;border-bottom:1px solid #c9d1c6}table{display:block;overflow:auto}code{font-size:.9em}</style><nav><a href="index.html">Ravel</a> <a href="guide.html">Getting started</a> <a href="examples.html" aria-current="page">Examples</a> <a href="spec.html">Specification</a></nav><main><h1 id="worked-examples">Worked examples</h1>
+<h2 id="assembly">Assembly</h2>
+<h3 id="expectedtxt">expected.txt</h3>
+<pre class="text"><code>6</code></pre>
+<h3 id="instructionsrl">instructions.rl</h3>
+<pre class="rl"><code>export type Operand = Literal(Int) | Register(Text)
+export type Instruction = SetReg(Text, Operand) | Add(Text, Operand) | Jnz(Operand, Operand)
+
+let operand = grammar {
+    n=int =&gt; Literal(n);
+    r=ident =&gt; Register(r);
+}
+
+export let instruction = grammar {
+    &quot;set &quot; dst=ident &quot; &quot; src=operand =&gt; SetReg(dst, src);
+    &quot;add &quot; dst=ident &quot; &quot; src=operand =&gt; Add(dst, src);
+    &quot;jnz &quot; test=operand &quot; &quot; off=operand =&gt; Jnz(test, off);
+}</code></pre>
+<h3 id="mainrl">main.rl</h3>
+<pre class="rl"><code>import { Operand, Instruction, instruction } from &quot;./instructions.rl&quot;
+
+let program = #resource(&quot;program.txt&quot;).parse { lines { instruction } }
+var regs: Map&lt;Text, Int&gt; = {}
+var pc = 0
+let read = match {
+    Literal(n) =&gt; n;
+    Register(r) =&gt; regs[r, default: 0];
+}
+
+while pc in program.indices() {
+    var advance = 1
+    match program[pc] {
+        SetReg(dst, read(n)) =&gt; regs[dst] = n;
+        Add(dst, read(n)) =&gt; regs[dst, default: 0] += n;
+        Jnz(read(0), _) =&gt; advance = 1;
+        Jnz(_, read(n)) =&gt; advance = n;
+    }
+    pc += advance
+}
+
+part 1 = regs[&quot;answer&quot;]</code></pre>
+<h3 id="programtxt">program.txt</h3>
+<pre class="text"><code>set x 3
+add answer x
+add x -1
+jnz x -2</code></pre>
+<h2 id="depths">Depths</h2>
+<h3 id="depthstxt">depths.txt</h3>
+<pre class="text"><code>3
+1
+4
+2
+7</code></pre>
+<h3 id="expectedtxt-1">expected.txt</h3>
+<pre class="text"><code>2
+1</code></pre>
+<h3 id="mainrl-1">main.rl</h3>
+<pre class="rl"><code>let depths = #resource(&quot;depths.txt&quot;).parse { lines { int } }
+let rises = xs =&gt; count (a, b) in xs.adjacent_pairs() where a &lt; b
+part 1 = rises(depths)
+part 2 = rises(depths.windows(3).map(sum))</code></pre>
+<h2 id="integers">Integers</h2>
+<h3 id="expectedtxt-2">expected.txt</h3>
+<pre class="text"><code>9223372036854775808
+-18446744073709551616</code></pre>
+<h3 id="mainrl-2">main.rl</h3>
+<pre class="rl"><code>// Exact integers in the native runner and browser
+let limit = 9_223_372_036_854_775_807
+part 1 = limit + 1
+part 2 = -(limit + 1) * 2</code></pre>
+<h2 id="maze">Maze</h2>
+<h3 id="expectedtxt-3">expected.txt</h3>
+<pre class="text"><code>3006
+13</code></pre>
+<h3 id="mainrl-3">main.rl</h3>
+<pre class="rl"><code>type Tile = Wall | Floor | Start | Exit
+let tile = grammar {
+    &quot;#&quot; =&gt; Wall;
+    &quot;.&quot; =&gt; Floor;
+    &quot;S&quot; =&gt; Start;
+    &quot;E&quot; =&gt; Exit;
+}
+let maze = #resource(&quot;maze.txt&quot;).parse { lines { many { tile } } }.grid()
+let start = maze.only_position(Start)
+let exit = maze.only_position(Exit)
+let moves = match {
+    (pos, facing) =&gt; collect {
+        yield edge((pos, facing.left()), cost: 1000)
+        yield edge((pos, facing.right()), cost: 1000)
+        let ahead = pos + facing.step()
+        if maze.contains_pos(ahead) and maze[ahead] != Wall {
+            yield edge((ahead, facing), cost: 1)
+        }
+    };
+}
+let at_exit = match { (pos, _) =&gt; pos == exit; }
+let routes = dijkstra((start, East), moves, goal: at_exit)
+part 1 = routes.cost
+part 2 = routes.states_on_any_best_path().count_distinct_by { (pos, _) =&gt; pos }</code></pre>
+<h3 id="mazetxt">maze.txt</h3>
+<pre class="text"><code>.....
+S.#.E
+.....</code></pre>
+</main></html>
