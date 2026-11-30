@@ -5,6 +5,7 @@ cargo test --locked --workspace
 cargo build --locked --bin ravel
 scripts/build-site.sh
 node scripts/check-bootstrap.mjs
+node scripts/check-completion.mjs
 artifacts=$(mktemp -d)
 trap 'rm -rf "$artifacts"' EXIT
 for example in depths assembly maze; do

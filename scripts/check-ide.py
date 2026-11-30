@@ -10,6 +10,32 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_completion(page, editor):
+    options = page.get_by_role("listbox", name="Completions")
+    editor.fill("let xs = [1, 2]\npart 1 = xs")
+    editor.press("End")
+    editor.press_sequentially(".wi")
+    windows = options.get_by_role("option", name="windows", exact=True)
+    expect(windows).to_have_text(re.compile(r"windows\(k\)"))
+    editor.press("Tab")
+    expect(editor).to_have_value("let xs = [1, 2]\npart 1 = xs.windows()")
+    editor.press_sequentially("2")
+    expect(editor).to_have_value("let xs = [1, 2]\npart 1 = xs.windows(2)")
+
+    editor.fill('let input = #resource("in")')
+    editor.press("End")
+    editor.press("ArrowLeft")
+    editor.press("ArrowLeft")
+    page.get_by_role("button", name="Suggest", exact=True).click()
+    options.get_by_role("option", name="input.txt", exact=True).click()
+    expect(editor).to_have_value('let input = #resource("input.txt")')
+
+    editor.fill("// ignore words in comments")
+    editor.press("End")
+    editor.press("Control+Space")
+    expect(options).to_be_hidden()
+
+
 def check_ide(page, base):
     page.goto(base + "ide.html")
     editor = page.locator(".editor-input")
@@ -42,6 +68,8 @@ def check_ide(page, base):
     expect(files.get_by_role("option", name="grammar", exact=True)).to_be_visible()
     editor.press("Tab")
     expect(editor).to_have_value("grammar")
+
+    check_completion(page, editor)
 
     main = ('import { twice } from "./math.rl"\n'
             'let raw = #resource("input.txt").parse { int }\npart 1 = twice(raw)')
@@ -102,6 +130,64 @@ def check_ide(page, base):
     expect(output).to_have_text("Part 1: 7")
 
 
+def check_resizing(page):
+    # Keep a marker inside the official-site fixture: even reparenting an iframe
+    # under the same URL can reload it. Resizing must also preserve a paused run.
+    puzzle = page.locator('[data-pane="puzzle"]')
+    source = page.locator('[data-pane="editor"]')
+    editor = source.locator(".editor-input")
+    frame_heading = page.frame_locator("#aoc-frame").locator("h1")
+    frame_heading.evaluate('node => node.dataset.session = "original"')
+    program = "let amount = 3\npart 1 = amount + 7"
+    editor.fill(program)
+    breakpoint = source.locator('.editor-line[data-line="2"]')
+    breakpoint.click()
+    page.locator("#ide-debug").click()
+    expect(page.locator("#ide-status")).to_have_text("Paused")
+    page.locator("#ide-continue").click()
+    expect(page.locator("#ide-location")).to_have_text(re.compile(r"main\.rl:2:"))
+
+    # Grow the puzzle split with the keyboard, then drag its divider over the iframe.
+    vertical = page.locator('[role="separator"][aria-orientation="vertical"]').first
+    expect(vertical).to_be_visible()
+    original_width = puzzle.bounding_box()["width"]
+    vertical.press("ArrowRight")
+    page.wait_for_function("w => document.querySelector('[data-pane=puzzle]').getBoundingClientRect().width > w + 1", arg=original_width)
+    ridge = vertical.bounding_box()
+    x, y = ridge["x"] + ridge["width"] / 2, ridge["y"] + ridge["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 100, y, steps=8)
+    page.mouse.up()
+    page.wait_for_function("w => document.querySelector('[data-pane=puzzle]').getBoundingClientRect().width < w - 10", arg=original_width)
+    resized_width = puzzle.bounding_box()["width"]
+
+    horizontal = page.locator('[role="separator"][aria-orientation="horizontal"]').first
+    original_height = source.bounding_box()["height"]
+    horizontal.press("ArrowUp")
+    page.wait_for_function("h => document.querySelector('[data-pane=editor]').getBoundingClientRect().height < h - 1", arg=original_height)
+    resized_height = source.bounding_box()["height"]
+    expect(frame_heading).to_have_attribute("data-session", "original")
+    expect(editor).to_have_value(program)
+    expect(breakpoint).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#ide-status")).to_have_text("Paused")
+    expect(page.locator("#ide-locals .binding-name", has_text="amount")).to_be_visible()
+    page.locator("#ide-continue").click()
+    expect(page.locator("#ide-output")).to_have_text("Part 1: 10")
+
+    # Restoring the site retains both split ratios and the project independently.
+    page.reload()
+    expect(page.locator("#ide-run")).to_be_enabled()
+    expect(editor).to_have_value(program)
+    assert abs(puzzle.bounding_box()["width"] - resized_width) < 2
+    assert abs(source.bounding_box()["height"] - resized_height) < 2
+    vertical.dblclick()
+    assert abs(puzzle.bounding_box()["width"] - original_width) < 2
+    assert abs(source.bounding_box()["height"] - resized_height) < 2
+    page.locator("#dock-reset").click()
+    assert abs(source.bounding_box()["height"] - original_height) < 2
+
+
 def check_aoc(page, base):
     # Render a cross-origin document without making CI depend on AoC's availability or content.
     page.route("https://adventofcode.com/**", lambda route: route.fulfill(
@@ -124,6 +210,7 @@ def check_aoc(page, base):
     puzzle(1)
     left, right = frame.bounding_box(), editor.bounding_box()
     assert left["x"] + left["width"] <= right["x"]
+    check_resizing(page)
     editor.fill("part 1 = 111")
     select_day(2)
     expect(editor).not_to_have_value("part 1 = 111")
@@ -142,6 +229,14 @@ def check_aoc(page, base):
     expect(page.locator("#ide-output")).to_have_text("Part 1: 111")
 
     page.set_viewport_size({"width": 390, "height": 844})
+    picker = page.get_by_role("combobox", name="Visible pane")
+    picker.select_option("locals")
+    expect(page.locator("#ide-locals")).to_be_visible()
+    expect(editor).to_be_hidden()
+    picker.select_option("output")
+    expect(page.locator("#ide-output")).to_have_text("Part 1: 111")
+    expect(page.locator("#ide-output")).to_be_visible()
+    picker.select_option("editor")
     expect(editor).to_be_visible()
     expect(frame).to_be_hidden()
     page.locator("#aoc-switch").click()
@@ -180,4 +275,4 @@ if __name__ == "__main__":
         finally:
             server.shutdown()
             thread.join()
-    print("IDE editing, persisted breakpoints, debugger steps and AoC workspaces passed.")
+    print("IDE completion, editing, debugger, resizable panes and AoC workspaces passed.")

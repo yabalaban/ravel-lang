@@ -31,8 +31,10 @@ def module_asset(path, dependencies):
 shared = {name: write_asset(name, (ROOT / "web" / name).read_text())
           for name in ("format.mjs", "toolchain.mjs")}
 demo_url = module_asset(ROOT / "web/demo.mjs", {**shared, "highlight.mjs": highlight_url})
-editor_url = module_asset(IDE / "editor.mjs", {"highlight.mjs": highlight_url})
-workspace_url = module_asset(IDE / "workspace.mjs", {**shared, "editor.mjs": editor_url})
+completion_url = write_asset("completion.mjs", (IDE / "completion.mjs").read_text())
+editor_url = module_asset(IDE / "editor.mjs", {"highlight.mjs": highlight_url, "completion.mjs": completion_url})
+layout_url = write_asset("layout.mjs", (IDE / "layout.mjs").read_text())
+workspace_url = module_asset(IDE / "workspace.mjs", {**shared, "editor.mjs": editor_url, "layout.mjs": layout_url})
 workspace_style = write_asset("workspace.css", (IDE / "workspace.css").read_text())
 
 EXAMPLES = {

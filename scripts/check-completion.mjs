@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {completions, libraryCompletions} from '../ide/completion.mjs';
+
+const prelude = await readFile(new URL('../std/prelude.rl', import.meta.url), 'utf8');
+const library = libraryCompletions({'std/prelude.rl': prelude, 'std/other.rl': 'export fn hidden_helper() { 1 }'});
+const resources = {'input.txt': '', 'data/readings.txt': '', 'data/part"2".txt': ''};
+
+// | marks the caret in a partially written source file.
+function query(marked, options = {}) {
+    const caret = marked.indexOf('|');
+    assert.notEqual(caret, -1);
+    const source = marked.slice(0, caret) + marked.slice(caret + 1);
+    return completions({source, caret, path: 'main.rl', resources, library, explicit: true, ...options});
+}
+function names(marked, options) { return query(marked, options)?.items.map(item => item.name) ?? []; }
+function insert(marked, name, options) {
+    const result = query(marked, options);
+    const item = result.items.find(item => item.name === name);
+    assert.ok(item, `Missing ${name} at ${marked}`);
+    const source = marked.replace('|', '');
+    const edited = source.slice(0, result.from) + item.insert + source.slice(result.to);
+    const pos = result.from + item.cursor;
+    return edited.slice(0, pos) + '|' + edited.slice(pos);
+}
+
+const windows = query('xs.wi|', {explicit: false}).items[0];
+assert.equal(windows.label, 'windows(k)');
+assert.equal(windows.kind, 'method');
+assert.equal(insert('xs.wi| + 1', 'windows'), 'xs.windows(|) + 1');
+assert.equal(insert('xs.wi|nd(3) + 2', 'windows'), 'xs.windows|(3) + 2');
+assert.equal(insert('xs.le|', 'len'), 'xs.len()|');
+assert.equal(insert('raw.par|', 'parse'), 'raw.parse { | }');
+assert.equal(insert('xs.ma| { x => x }', 'map'), 'xs.map| { x => x }');
+assert.ok(names('xs.|', {explicit: false}).includes('filter'));
+assert.ok(!names('xs.|').includes('dijkstra'));
+assert.ok(!names('ear|').includes('earlier')); // private fn in prelude
+assert.ok(!names('hidden_|').includes('hidden_helper'));
+const plainMap = query('ma|').items.find(item => item.name === 'map');
+assert.equal(plainMap.label, 'map()');
+assert.equal(plainMap.kind, 'function');
+assert.equal(query('xs.ma|').items[0].label, 'map(transform)');
+
+assert.equal(insert('#resource("in|', 'input.txt'), '#resource("input.txt")|');
+assert.equal(insert('#resource("in|").parse { int }', 'input.txt'), '#resource("input.txt|").parse { int }');
+assert.equal(insert('#resource("in|) + 1', 'input.txt'), '#resource("input.txt"|) + 1');
+assert.equal(insert('#resource("./da|")', 'data/readings.txt'), '#resource("./data/readings.txt|")');
+assert.equal(insert('#resource("|")', '../input.txt', {path:'lib/read.rl'}), '#resource("../input.txt|")');
+assert.equal(insert('#resource("da|")', 'data/part"2".txt'), '#resource("data/part\\"2\\".txt|")');
+
+assert.deepEqual(names('// #resource("in|'), []);
+assert.deepEqual(names('let unused = "some // win|'), []);
+assert.deepEqual(names('let c = \'w|\''), []);
+assert.deepEqual(names('let s = "\\"grammar\\" wi|'), []);
+
+const locals = 'import { score } from "./score.rl"\nlet readings = [1]\nfn count(start: Int) {\nfor item in readings {\nlet tmp = item\n}\n';
+assert.ok(names(locals + 'sc|').includes('score'));
+assert.ok(names(locals + 'st|').includes('start'));
+assert.ok(!names(locals + 'tm|').includes('tmp'));
+assert.ok(!names(locals + 'it|').includes('item'));
+assert.ok(!names(locals + '}\nst|').includes('start'));
+assert.ok(names('for case Some(value) in values { va|').includes('value'));
+assert.ok(names('let grammophone = 2\nlet g = grammar { li|').includes('lines'));
+assert.ok(!names('let g = grammar { di|').includes('dijkstra'));
+
+const capture = 'let point = grammar { x=int "," y=int; }\nlet p = "01,2".parse { point }\n';
+assert.deepEqual(names(capture+'p.|', {explicit:false}), ['x','y']);
+assert.deepEqual(names(capture+'p.pu|', {explicit:false}), []);
+assert.ok(names(capture+'p.pu|', {explicit:true}).includes('push'));
+for (const name of ['x', 'y']) assert.ok(query(capture+'p.|').items.some(item => item.name === name && item.kind === 'field'));
+assert.equal(insert(capture+'p.x|', 'x'), capture+'p.x|');
+const annotated = 'type Station = { name: Text, rank: Int }\nlet station: Station = first\n';
+assert.ok(query(annotated+'station.na|').items.some(item => item.name === 'name' && item.kind === 'field'));
+const derived = capture.replace('let p =','let q =').replace('parse { point }\n', 'parse { point }.x\n');
+assert.ok(!names(derived+'q.|').includes('y'));
+assert.ok(!names('let point = grammar { n=int => n; }\nlet p = t.parse { point }\np.|').includes('n'));
+assert.ok(names('let f = x => x|').includes('x'));
+assert.ok(!names('let f = x => x + 1\npart 1 = x|').includes('x'));
+assert.ok(names('let f = (x, y) => { let a = 2\n x|').includes('x'));
+assert.ok(names('let f = grammar { value=int => va|').includes('value'));
+assert.ok(names(capture+'let f = match { point(pos) => pos.|').includes('x'));
+assert.ok(!names('let f = match { Some(secret) => secret; _ => se|').includes('secret'));
+console.log('Completion contexts, signatures, lexical scopes, resource paths, record fields and insertion ranges passed.');
