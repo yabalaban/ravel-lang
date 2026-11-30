@@ -45,6 +45,28 @@ const result = await run(bytes, {'depths.txt': '1\n3\n2\n4\n'});
 console.log(result);
 ```
 
+## Debug in a browser worker
+
+The JavaScript adapter also exports `debug(compiler, entry, sources, library, resources, command)`. Use the same compiler module and project files as for `compile`. The source interpreter stops immediately before executing a project statement. File paths are project-relative. Lines and Unicode scalar columns start at 1.
+
+```js
+import {debug} from './compiler.mjs';
+
+const step = command => debug(compiler, 'main.rl', sources, library, resources, command);
+const first = await step({mode: 'step'});
+if (first.paused) {
+    const next = await step({
+        after: first.paused.index, mode: 'continue',
+        breakpoints: [{path: 'main.rl', line: 4}]
+    });
+    if (next.paused) console.log(next.paused.source, next.paused.locals);
+}
+```
+
+A command returns `{paused}`, `{parts}`, or `{error}`. A pause includes its execution index, source span, reason, and up to 64 visible user bindings. Each binding reports its name, mutability, and a bounded display string. The closest lexical binding wins. `localsTruncated` indicates that additional bindings exist.
+
+Each command replays the project’s immutable sources and input. Pass the last index as `after` to advance and reset it to zero after editing. **Step** enters the next executable project statement, including imported function bodies. **Continue** stops at the next executable statement that starts on a requested line, at completion, or after 100,000 additional project statement visits. The latter pause has reason `limit` and accepts another command. Declarations of functions and types, imports, and standard-library internals are skipped. Run the adapter in a worker so the host can cancel long computations by terminating the worker.
+
 ## Native host
 
 The CLI treats the entry file's parent as the project root. Use `--root DIR` when an import needs a sibling directory higher in the project tree. The host resolves imports and resource directives relative to the declaring file. A custom `--stdlib DIR` names a directory containing `prelude.rl`. Source and resource filesystem lookups stay within their respective roots.

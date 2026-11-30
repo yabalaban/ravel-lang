@@ -1,0 +1,50 @@
+<div id="ravel-workspace" class="workspace {{mode}}">
+  <div class="workspace-heading">
+    <h1>{{heading}}</h1>
+    <button id="aoc-switch" type="button" data-aoc-only aria-controls="aoc-panel" aria-expanded="false">Show puzzle</button>
+  </div>
+  <noscript>This workspace needs JavaScript to edit and run programs. The <a href="guide.html#run-locally">local CLI instructions</a> also work with your own input.</noscript>
+  <div class="workspace-panes">
+    <section id="aoc-panel" class="puzzle-pane" data-aoc-only aria-labelledby="puzzle-heading">
+      <div class="puzzle-heading">
+        <h2 id="puzzle-heading">Puzzle</h2>
+        <a id="aoc-open" href="https://adventofcode.com/" target="_blank" rel="noopener noreferrer">Open on AoC <span aria-hidden="true">↗︎</span></a>
+      </div>
+      <form id="aoc-picker" class="puzzle-picker">
+        <label for="aoc-year">Year<input id="aoc-year" type="number" min="2015" inputmode="numeric" required></label>
+        <label for="aoc-day">Day<input id="aoc-day" type="number" min="1" max="25" inputmode="numeric" required></label>
+        <button id="aoc-load" type="submit">Load puzzle</button>
+      </form>
+      <iframe id="aoc-frame" title="Advent of Code puzzle" referrerpolicy="no-referrer"></iframe>
+    </section>
+    <section id="solution-panel" class="solution-pane" aria-label="Ravel editor and debugger">
+      <div class="workspace-controls">
+        <div class="workspace-toolbar" role="group" aria-label="Execution controls">
+          <button id="ide-run" class="run-action" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" title="Run (Ctrl+Enter or ⌘+Enter)" disabled><span class="play-symbol" aria-hidden="true"></span>Run</button>
+          <button id="ide-debug" type="button" disabled>Debug</button>
+          <span class="control-divider" aria-hidden="true"></span>
+          <button id="ide-step" type="button" disabled>Step</button>
+          <button id="ide-continue" type="button" disabled>Continue</button>
+          <button id="ide-stop" type="button" disabled>Stop</button>
+        </div>
+        <span id="ide-status" role="status" aria-live="polite" aria-atomic="true">Loading compiler…</span>
+      </div>
+      <p id="ide-notice" role="status" hidden></p>
+      <div id="ide-editor"></div>
+      <p class="workspace-hint"><span>Click a line number to toggle a breakpoint.</span><span class="editor-key-hint"><kbd>Ctrl</kbd> + <kbd>Space</kbd> for suggestions</span></p>
+      <div class="workspace-inspector">
+        <section class="workspace-output" aria-labelledby="output-heading">
+          <h2 id="output-heading">Output</h2>
+          <pre id="ide-output" tabindex="0" aria-label="Program output"></pre>
+        </section>
+        <section class="workspace-locals" aria-labelledby="locals-heading">
+          <div class="locals-heading">
+            <h2 id="locals-heading">Locals</h2>
+            <span id="ide-location"></span>
+          </div>
+          <div id="ide-locals">Start the debugger to inspect variables.</div>
+        </section>
+      </div>
+    </section>
+  </div>
+</div>

@@ -9,6 +9,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "_site"
 SITE = ROOT / "site"
+IDE = ROOT / "ide"
 OUT.mkdir(exist_ok=True)
 
 def write_asset(name, text):
@@ -19,8 +20,20 @@ def write_asset(name, text):
 
 css_url = write_asset("style.css", (SITE / "style.css").read_text())
 highlight_url = write_asset("highlight.mjs", (SITE / "highlight.mjs").read_text())
-demo_source = (ROOT / "web/demo.mjs").read_text().replace("'./highlight.mjs'", f"'{highlight_url}'")
-demo_url = write_asset("demo.mjs", demo_source)
+
+def module_asset(path, dependencies):
+    source = path.read_text()
+    for name, asset_url in dependencies.items():
+        source = source.replace(f"'./{name}'", f"'{asset_url}'")
+    return write_asset(path.name, source)
+
+
+shared = {name: write_asset(name, (ROOT / "web" / name).read_text())
+          for name in ("format.mjs", "toolchain.mjs")}
+demo_url = module_asset(ROOT / "web/demo.mjs", {**shared, "highlight.mjs": highlight_url})
+editor_url = module_asset(IDE / "editor.mjs", {"highlight.mjs": highlight_url})
+workspace_url = module_asset(IDE / "workspace.mjs", {**shared, "editor.mjs": editor_url})
+workspace_style = write_asset("workspace.css", (IDE / "workspace.css").read_text())
 
 EXAMPLES = {
     "depths": ("Depth readings", "Count rises between adjacent readings, then compare three-reading windows."),
@@ -56,7 +69,7 @@ OLD_IDS = {
         "find-every-tile-on-a-shortest-path": "choose-a-graph-search",
     },
 }
-NAV = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification"}
+NAV = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
 
 
 def markdown(text):
@@ -111,7 +124,11 @@ def page(slug, body):
     links = "".join(page_link(key, label) for key, label in NAV.items())
     heading = re.search(r"<h1[^>]*>(.*?)</h1>", body, re.DOTALL)[1]
     title = " ".join(unescape(re.sub(r"<[^>]+>", "", heading.replace("<br>", " "))).split())
-    if slug != "index":
+    extra_style = ""
+    if slug in ("ide", "aoc"):
+        extra_style = f'<link rel="stylesheet" href="{workspace_style}">'
+        body += f'<script type="module" src="{workspace_url}"></script>'
+    elif slug != "index":
         contents = toc(body)
         for current, previous in OLD_IDS.get(slug, {}).items():
             body = body.replace(f'id="{current}">', f'id="{current}"><span id="{previous}"></span>', 1)
@@ -124,10 +141,10 @@ def page(slug, body):
     doc = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f2e9"><title>{escape(title)} · Ravel</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="{css_url}"></head><body>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="{css_url}">{extra_style}</head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header><div class="container mast"><a class="brand" href="index.html" aria-label="Ravel home"><i aria-hidden="true"></i>ravel</a>
-<nav aria-label="Documentation">{links}</nav><a class="github" href="https://github.com/yabalaban/ravel-lang">GitHub <span aria-hidden="true">→</span></a></div></header>
+<nav aria-label="Main">{links}</nav><a class="github" href="https://github.com/yabalaban/ravel-lang">GitHub <span aria-hidden="true">→</span></a></div></header>
 <main id="main" class="container">{highlight_examples(body)}</main>
 <footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a>{page_link("embedding", "Embedding Ravel")}{page_link("release", "Release notes")}<a href="https://github.com/yabalaban/ravel-lang/tree/main/evolution">Evolution</a>{page_link("spec", "Specification v0.1.0")}</div></footer>
 </body></html>"""
@@ -202,3 +219,16 @@ release = re.sub(r"\.\./\.\./examples/([\w-]+)/", r"examples.html#\1", release)
 release = release.replace("https://yabalaban.github.io/ravel-lang/guide.html", "guide.html").replace("../embedding.md","embedding.html")
 release = release.replace("../../ROADMAP.md", "https://github.com/yabalaban/ravel-lang/blob/main/ROADMAP.md")
 page("release", markdown(release))
+
+seed = {
+    "ide": {"entry": "main.rl",
+            "sources": {"main.rl": (IDE / "starter.rl").read_text()},
+            "resources": {"input.txt": "2\n3\n5\n"}},
+    "depths": {"entry": "main.rl", "sources": examples["depths"]["sources"],
+               "resources": examples["depths"]["resources"]},
+}
+seed_json = json.dumps(seed).replace("<", r"\u003c")
+workspace = (IDE / "workspace.html").read_text()
+for slug, heading, mode in [("ide", "Ravel IDE", ""), ("aoc", "Advent of Code", "is-aoc")]:
+    body = workspace.replace("{{heading}}", heading).replace("{{mode}}", mode)
+    page(slug, body + f'<script id="workspace-seed" type="application/json">{seed_json}</script>')

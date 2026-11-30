@@ -23,6 +23,7 @@ pub struct Env(Rc<Frame>);
 struct Frame {
     lifetime: lifetime::Lifetime,
     fixed: std::cell::Cell<bool>,
+    prelude_exports: std::cell::Cell<bool>,
     pending: RefCell<BTreeMap<String, Binding>>,
     parent: Option<Env>,
     names: RefCell<BTreeMap<String, Binding>>,
@@ -178,6 +179,7 @@ pub enum Value {
 }
 pub enum Signal {
     Fault(Diagnostic),
+    DebugStop(Json),
     Return(Value),
     Break,
     Continue,
@@ -189,11 +191,16 @@ impl From<Diagnostic> for Signal {
 }
 pub type EvalResult<T> = Result<T, Signal>;
 
+enum Observer<'a> {
+    Native(&'a dyn Fn(&crate::Span, &Env)),
+    Debug(debug::Cursor<'a>),
+}
+
 pub struct Context<'a> {
     pub program: &'a Program,
     pub path: String,
     resource: &'a dyn Fn(&str) -> Option<String>,
-    observer: Option<&'a dyn Fn(&crate::Span, &Env)>,
+    observer: Option<Observer<'a>>,
     yields: Vec<Vec<Value>>,
     parts: Vec<Json>,
 }
@@ -210,6 +217,14 @@ pub fn run_observed<'a>(
     program: &'a Program,
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<&'a dyn Fn(&crate::Span, &Env)>,
+) -> Result<Json, Diagnostic> {
+    run_inner(program, resource, observer.map(Observer::Native))
+}
+
+fn run_inner<'a>(
+    program: &'a Program,
+    resource: &'a dyn Fn(&str) -> Option<String>,
+    observer: Option<Observer<'a>>,
 ) -> Result<Json, Diagnostic> {
     let heap = Rc::new(lifetime::ScopeHeap::default());
     let mut ctx = Context {
@@ -249,12 +264,14 @@ pub fn run_observed<'a>(
             }
         }
         if let Err(signal) = ctx.block(&module.body, &env) {
-            return Err(match signal {
-                Signal::Fault(d) => d,
-                _ => ctx.error([0, 0], "requirement", "control escaped its enclosing block"),
-            });
+            return match signal {
+                Signal::Fault(d) => Err(d),
+                Signal::DebugStop(stop) => Ok(json!({"paused": stop})),
+                _ => Err(ctx.error([0, 0], "requirement", "control escaped its enclosing block")),
+            };
         }
         let published = Env::root(&heap);
+        published.0.prelude_exports.set(path == crate::PRELUDE_PATH);
         for stmt in &module.body {
             if let S::Export(inner) = &stmt.kind {
                 match &inner.kind {
@@ -401,13 +418,24 @@ impl<'a> Context<'a> {
             }
         }
     }
-    fn stmt(&mut self, s: &Stmt, env: &Env) -> EvalResult<Value> {
-        if let Some(observer) = self.observer {
-            observer(
+    fn observe(&mut self, s: &Stmt, env: &Env) -> EvalResult<()> {
+        match self.observer.as_mut() {
+            Some(Observer::Native(callback)) => callback(
                 &crate::Span::new(&self.path, &self.program.sources[&self.path], s.span),
                 env,
-            );
+            ),
+            Some(Observer::Debug(cursor)) => {
+                if let Some(stop) = cursor.before_statement(&self.path, s, env) {
+                    return Err(Signal::DebugStop(stop));
+                }
+            }
+            None => {}
         }
+        Ok(())
+    }
+
+    fn stmt(&mut self, s: &Stmt, env: &Env) -> EvalResult<Value> {
+        self.observe(s, env)?;
         match &s.kind {
             S::Export(s) => return self.stmt(s, env),
             S::Type(..) | S::Fn { .. } => {}
@@ -438,10 +466,14 @@ impl<'a> Context<'a> {
                 }
                 match self.scoped(body, &env.child()) {
                     Err(Signal::Break) => break,
-                    Err(Signal::Continue) => continue,
+                    Err(Signal::Continue) => {}
                     result => {
                         result?;
                     }
+                }
+                // The loop condition is executable even when its body is empty.
+                if matches!(self.observer, Some(Observer::Debug(_))) {
+                    self.observe(s, env)?;
                 }
             },
             S::For {
@@ -451,7 +483,14 @@ impl<'a> Context<'a> {
                 body,
             } => {
                 let vals = self.eval(domain, env)?;
+                let mut first = true;
                 for v in self.iter(&vals, domain.span)? {
+                    if matches!(self.observer, Some(Observer::Debug(_))) {
+                        if !first {
+                            self.observe(s, env)?;
+                        }
+                        first = false;
+                    }
                     let scope = env.child();
                     if !self.bind_pattern(pat, &v, &scope)? {
                         if *skip {
