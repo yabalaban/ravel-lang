@@ -1,0 +1,23 @@
+[package]
+name = "ravel-lang"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "ravel"
+path = "src/main.rs"
+
+[dependencies]
+num-bigint = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-encoder = { version = "0.226", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

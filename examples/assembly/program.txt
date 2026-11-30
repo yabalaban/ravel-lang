@@ -1,0 +1,4 @@
+set x 3
+add answer x
+add x -1
+jnz x -2
