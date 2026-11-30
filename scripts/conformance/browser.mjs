@@ -117,12 +117,19 @@ export async function offlineBrowser(compilerPath) {
     const exited = once(chrome, 'exit').catch(() => {});
     let cdp;
     async function close() {
-        cdp?.close();
-        chrome.kill();
-        await exited;
+        // Let Chromium flush its profile and stop its children before removal.
+        const forceExit = setTimeout(() => chrome.kill('SIGKILL'), 4000);
+        try {
+            if (cdp) await cdp.send('Browser.close').catch(() => {});
+            else chrome.kill();
+            await exited;
+        } finally {
+            clearTimeout(forceExit);
+            cdp?.close();
+        }
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));
-        await rm(profile, {recursive:true, force:true});
+        await rm(profile, {recursive:true, force:true, maxRetries:8, retryDelay:150});
     }
     try {
         cdp = await connectDebugger(chrome);
