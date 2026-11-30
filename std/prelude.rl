@@ -29,6 +29,12 @@ export extension fn filter(self, keep) {
     collect { for item in self { if keep(item) { yield item } } }
 }
 
+export extension fn fold(self, seed, step) {
+    var state = seed
+    for item in self { state = step(state, item) }
+    state
+}
+
 fn prefix(xs, size: Int) {
     collect {
         var remaining = size

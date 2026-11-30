@@ -27,6 +27,7 @@ function insert(marked, name, options) {
 const windows = query('xs.wi|', {explicit: false}).items[0];
 assert.equal(windows.label, 'windows(k)');
 assert.equal(windows.kind, 'method');
+assert.equal(query('turns.fo|', {explicit: false}).items[0].label, 'fold(seed, step)');
 assert.equal(insert('xs.wi| + 1', 'windows'), 'xs.windows(|) + 1');
 assert.equal(insert('xs.wi|nd(3) + 2', 'windows'), 'xs.windows|(3) + 2');
 assert.equal(insert('xs.le|', 'len'), 'xs.len()|');
