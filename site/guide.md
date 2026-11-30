@@ -16,11 +16,23 @@ With the sample readings `3, 1, 4, 2, 7` on separate lines, **Run** gives **2** 
 
 Open the [IDE](ide.html) and press **Debug**. It pauses before the first executable statement in a project file. **Step** advances to the next executed statement, including one inside a called function. Click a line number to add a breakpoint, then press **Continue**. The editor opens the file where execution stops, and **Locals** shows values in scope at that point. **Stop** ends the session and unlocks editing.
 
-Use **New file** for another module or input file. Select an input tab and use **Load input…** to replace its text. Press **Ctrl+Space** in source for suggestions and **Tab** to insert one. This browser saves files and breakpoints locally. **Ctrl+Enter** or **⌘+Enter** runs the current project.
+Use **New file** for another module or input file. Select an input tab and use **Load input…** to replace its text. This browser saves files and breakpoints locally. **Ctrl+Enter** or **⌘+Enter** runs the current project.
+
+## Complete a name or file path
+
+In the [IDE](ide.html), type `readings.wi` in the starter program. Choose `windows(k)` with **Tab** or **Enter**, then type the window size between the parentheses. Inside `#resource("`, suggestions come from input files in your project. **Ctrl+Space** or the **Suggest** button opens suggestions on demand. Use the arrow keys to choose an item and **Escape** to dismiss the list.
+
+For a Ravel-specific example, define `let point = grammar { x=int "," y=int; }` and `let p = "3,5".parse { point }`. Typing `p.` offers the captured fields `x` and `y`. Method signatures come from the project’s standard library. The compiler checks the receiver and arguments when you run.
+
+## Resize the workspace
+
+Drag the divider between two panes to give the puzzle, editor, output or locals more room. You can also focus a divider with **Tab** and adjust it with the arrow keys. Double-click a divider to restore its original position. The IDE and AoC remember their own sizes across visits.
+
+Use a pane’s **Focus** button for a full-width view and **Escape** to return to the split. **Reset sizes** restores the default sizes and keeps your files and breakpoints.
 
 ## Solve an Advent of Code day
 
-Open the [AoC workspace](aoc.html). The official puzzle appears on the left and the IDE on the right. On narrow screens, **Show puzzle** and **Show editor** switch between them. The first visit opens 2021 day 1 alongside the Depth readings program and a small sample input. Open **depths.txt** and load your own readings to solve it.
+Open the [AoC workspace](aoc.html). The official puzzle appears on the left and the IDE on the right. On narrow screens, the pane selector switches between **Editor**, **Puzzle**, **Output** and **Locals**. Your desktop arrangement is restored when the screen widens. The first visit opens 2021 day 1 alongside the Depth readings program and a small sample input. Open **depths.txt** and load your own readings to solve it.
 
 Choose a year and day and click **Load puzzle**. Each day has its own saved files and breakpoints. Other days start with `main.rl` and an empty `input.txt`. Use **Open on AoC** to sign in, get your personal input, or submit an answer on the official site.
 

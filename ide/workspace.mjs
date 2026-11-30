@@ -1,10 +1,12 @@
 import {createEditor} from './editor.mjs';
+import {initLayout} from './layout.mjs';
 import {display, diagnostic} from './format.mjs';
 import {asset, loadToolchain} from './toolchain.mjs';
 
 const get = id => document.getElementById(id);
 const workspace = get('ravel-workspace');
 const aoc = workspace.classList.contains('is-aoc');
+const layout = initLayout(workspace, {aoc});
 const starter = JSON.parse(get('workspace-seed').textContent);
 let toolchain, library, worker, paused, year, day;
 let phase = 'Loading compiler…';
@@ -80,6 +82,7 @@ function failure(error) {
         }
     }
     setPhase('Failed');
+    layout.showPane('output');
 }
 
 function receive(event) {
@@ -94,6 +97,7 @@ function receive(event) {
         get('ide-locals').textContent = 'Pause to inspect bindings.';
         get('ide-output').textContent = result.parts.map(p => `Part ${p.label}: ${display(p.value)}`).join('\n') || 'No parts declared.';
         setPhase('Complete');
+        layout.showPane('output');
     } catch (error) {
         failure(error.message);
     }
@@ -127,7 +131,10 @@ function execute(mode) {
 }
 
 get('ide-run').addEventListener('click', () => execute('run'));
-get('ide-debug').addEventListener('click', () => execute('step'));
+get('ide-debug').addEventListener('click', () => {
+    layout.showPane('editor');
+    execute('step');
+});
 get('ide-step').addEventListener('click', () => execute('step'));
 get('ide-continue').addEventListener('click', () => execute('continue'));
 get('ide-stop').addEventListener('click', () => {
@@ -197,12 +204,7 @@ if (aoc) {
         openDayFromURL();
     });
     window.addEventListener('popstate', openDayFromURL);
-    get('aoc-switch').addEventListener('click', event => {
-        const show = workspace.classList.toggle('show-puzzle');
-        const button = event.currentTarget;
-        button.setAttribute('aria-expanded', String(show));
-        button.textContent = show ? 'Show editor' : 'Show puzzle';
-    });
+
 } else {
     editor.open('ide', starter.ide);
 }

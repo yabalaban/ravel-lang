@@ -1,12 +1,7 @@
 import {highlight} from './highlight.mjs';
 
-const syntax = (
-    '#resource import from export type let var fn extension part return if else while for case in ' +
-    'break continue yield collect match grammar expect and or not div where count any all graph ' +
-    'digraph default true false Int Bool Text Char Unit List Set Map Grid Option None Some ' +
-    'int ident hspace rest chars parse scan many line lines section sections words sep'
-).split(' ');
-const commonExports = 'sum map set grid len contains indices windows adjacent_pairs filter zip bfs dijkstra edge'.split(' ');
+import {completions, libraryCompletions} from './completion.mjs';
+
 const storagePrefix = 'ravel.ide.draft.v1:';
 const highlightLimit = 160_000;
 let nextEditor = 0;
@@ -78,7 +73,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
     root.innerHTML = `
         <div class="editor-toolbar">
           <div class="editor-files" role="group" aria-label="Project files"></div>
-          <div class="editor-actions"><button type="button" data-new>New file</button><button type="button" data-upload>Load input…</button><input type="file" hidden></div>
+          <div class="editor-actions"><button type="button" data-suggest title="Show completions (Ctrl+Space)" aria-keyshortcuts="Control+Space">Suggest</button><button type="button" data-new>New file</button><button type="button" data-upload>Load input…</button><input type="file" hidden></div>
         </div>
         <form class="editor-new-file" hidden>
           <input aria-label="File path" placeholder="geometry.rl or inputs/map.txt" required autocapitalize="off" autocomplete="off" spellcheck="false">
@@ -97,12 +92,13 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
     const tabs = find('.editor-files'), gutter = find('.editor-gutter'), ink = find('.editor-highlight');
     const editor = find('.editor-input'), surface = find('.editor-surface'), marker = find('.editor-current-line');
     const newButton = find('[data-new]'), uploadButton = find('[data-upload]'), fileInput = find('[type=file]');
+    const suggestButton = find('[data-suggest]');
     const form = find('form'), pathInput = form.querySelector('input'), suggestions = find('.editor-suggestions');
     suggestions.id = 'ravel-completions-' + ++nextEditor;
     editor.setAttribute('aria-controls', suggestions.id);
     const unsaved = new Map();
     let id, project, path, points = {}, pause, locked = false, offsets = [0];
-    let revision = 0, dirty = false, timer, gutterSignature, words = commonExports;
+    let revision = 0, dirty = false, timer, gutterSignature, library = [];
     let offered = [], active = 0, prefixStart = 0, prefixEnd = 0;
     const measure = document.createElement('canvas').getContext('2d');
 
@@ -141,6 +137,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
     function showFile(name) {
         if (!Object.hasOwn(project.sources, name) && !Object.hasOwn(project.resources, name)) return;
         path = name;
+        suggestButton.disabled = locked || !isSource();
         for (const tab of tabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.path === name));
         const selected = tabs.querySelector('[aria-pressed=true]');
         if (selected && (selected.offsetLeft < tabs.scrollLeft || selected.offsetLeft + selected.offsetWidth > tabs.scrollLeft + tabs.clientWidth)) {
@@ -214,6 +211,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
             gutterSignature = signature;
         }
         for (const node of gutter.children) node.style.top = (top + (Number(node.dataset.line) - 1) * height) + 'px';
+        if (!suggestions.hidden) positionSuggestions();
     }
     gutter.addEventListener('click', event => {
         const button = event.target.closest('button[data-line]');
@@ -229,19 +227,34 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
     editor.addEventListener('scroll', syncScroll);
     new ResizeObserver(syncScroll).observe(editor);
 
-    function accept(word) {
-        editor.setRangeText(word, prefixStart, prefixEnd, 'end');
-        closeSuggestions();
-        editor.dispatchEvent(new InputEvent('input', {inputType:'insertReplacementText'}));
+    function accept(item) {
+        const caret = prefixStart + item.cursor;
         editor.focus({preventScroll:true});
+        editor.setSelectionRange(prefixStart, prefixEnd);
+        // Use a native text edit when available so the completion is one undoable change.
+        if (!document.execCommand('insertText', false, item.insert)) {
+            editor.setRangeText(item.insert, prefixStart, prefixEnd, 'end');
+            editor.dispatchEvent(new InputEvent('input', {inputType:'insertReplacementText'}));
+        }
+        editor.setSelectionRange(caret, caret);
+        closeSuggestions();
     }
 
     function markChoice() {
         for (const [i, option] of [...suggestions.children].entries()) option.setAttribute('aria-selected', String(i === active));
-        editor.setAttribute('aria-activedescendant', suggestions.children[active].id);
+        const selected = suggestions.children[active];
+        editor.setAttribute('aria-activedescendant', selected.id);
+        const y = selected.offsetTop;
+        if (y < suggestions.scrollTop) suggestions.scrollTop = y;
+        else if (y + selected.offsetHeight > suggestions.scrollTop + suggestions.clientHeight) {
+            suggestions.scrollTop = y + selected.offsetHeight - suggestions.clientHeight;
+        }
     }
 
-    function positionSuggestions(line, lineIndex) {
+    function positionSuggestions() {
+        const start = editor.value.lastIndexOf('\n', prefixStart - 1) + 1;
+        const line = editor.value.slice(start, prefixStart);
+        const lineIndex = offsets.indexOf(start);
         const style = getComputedStyle(editor);
         const height = parseFloat(style.lineHeight);
         measure.font = style.fontSize + ' ' + style.fontFamily;
@@ -263,40 +276,48 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
     function complete(explicit) {
         closeSuggestions();
         if (locked || !isSource() || editor.value.length > highlightLimit || editor.selectionStart !== editor.selectionEnd) return;
-        const caret = editor.selectionStart;
-        const left = editor.value.slice(0, caret);
-        const lineStart = left.lastIndexOf('\n') + 1;
-        const line = left.slice(lineStart);
-        for (const token of line.matchAll(/"(?:\\.|[^"\\])*("|$)|'(?:\\.|[^'\\])*('|$)|\/\/.*$/g)) {
-            if (!token[1] && !token[2]) return;
-        }
-        const prefix = left.match(/#?[a-zA-Z_][a-zA-Z0-9_]*$|#$/)?.[0] ?? '';
-        if (!explicit && prefix.length < 2) return;
-        const locals = new Set();
-        for (const source of Object.values(project.sources)) {
-            for (const match of source.slice(0, highlightLimit).matchAll(/\b(?:let|var|fn|type|for)\s+([a-zA-Z_]\w*)/g)) locals.add(match[1]);
-        }
-        offered = [...new Set([...locals, ...words, ...syntax])].filter(word => word.startsWith(prefix) && word !== prefix).slice(0, 8);
-        if (!offered.length) return;
-        prefixStart = caret - prefix.length;
-        const suffix = editor.value.slice(caret).match(/^[a-zA-Z0-9_]*/)[0];
-        prefixEnd = caret + suffix.length;
+        const matches = completions({
+            source: editor.value, caret: editor.selectionStart, path, resources: project.resources, library, explicit,
+        });
+        if (!matches || (!explicit && !matches.items.length)) return;
+        offered = matches.items;
+        prefixStart = matches.from;
+        prefixEnd = matches.to;
         active = 0;
-        suggestions.replaceChildren(...offered.map((word, i) => {
+        suggestions.replaceChildren(...offered.map((item, i) => {
             const option = document.createElement('button');
             option.type = 'button';
             option.tabIndex = -1;
             option.id = suggestions.id + '-' + i;
             option.setAttribute('role', 'option');
-            option.textContent = word;
-            option.addEventListener('mousedown', event => event.preventDefault());
-            option.addEventListener('click', () => accept(word));
+            option.setAttribute('aria-label', item.name);
+            option.setAttribute('aria-description', item.label + ', ' + item.kind);
+            const label = document.createElement('span'), kind = document.createElement('span');
+            label.className = 'completion-label';
+            label.textContent = item.label;
+            kind.className = 'completion-kind';
+            kind.textContent = item.kind;
+            option.append(label, kind);
+            option.addEventListener('pointerdown', event => event.preventDefault());
+            option.addEventListener('click', () => accept(item));
             return option;
         }));
+        if (!offered.length) {
+            const empty = document.createElement('span');
+            empty.className = 'completion-empty';
+            empty.textContent = 'No matching suggestions';
+            suggestions.append(empty);
+        }
         suggestions.hidden = false;
-        markChoice();
-        positionSuggestions(line.slice(0, line.length - prefix.length), offsets.indexOf(lineStart));
+        suggestions.scrollTop = 0;
+        if (offered.length) markChoice();
+        positionSuggestions();
     }
+
+    suggestButton.addEventListener('click', () => {
+        editor.focus({preventScroll:true});
+        complete(true);
+    });
 
     editor.addEventListener('input', event => {
         if (locked || !project) return;
@@ -306,7 +327,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         pause = undefined;
         drawText();
         changed(true);
-        if (!event.isComposing && event.inputType === 'insertText' && event.data?.match(/^[a-zA-Z_#]$/)) complete(false);
+        if (!event.isComposing && event.inputType === 'insertText' && event.data?.match(/^[a-zA-Z0-9_#./"-]$/)) complete(false);
         else closeSuggestions();
     });
     editor.addEventListener('click', closeSuggestions);
@@ -316,6 +337,11 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         if ((event.ctrlKey || event.metaKey) && event.code === 'Space') {
             event.preventDefault();
             complete(true);
+            return;
+        }
+        if (event.key === 'Escape' && !suggestions.hidden) {
+            event.preventDefault();
+            closeSuggestions();
             return;
         }
         if (!offered.length) return;
@@ -427,14 +453,11 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         setLocked(value) {
             locked = Boolean(value);
             editor.readOnly = newButton.disabled = uploadButton.disabled = locked;
+            suggestButton.disabled = locked || !project || !isSource();
             if (locked) { closeSuggestions(); form.hidden = true; }
         },
-        setLibrary(library) {
-            const exported = new Set();
-            for (const source of Object.values(library)) {
-                for (const match of source.matchAll(/\bexport\s+(?:extension\s+)?(?:fn|type|let)\s+(\w+)/g)) exported.add(match[1]);
-            }
-            words = [...new Set([...exported, ...commonExports])];
+        setLibrary(sources) {
+            library = libraryCompletions(sources);
         },
     };
 }

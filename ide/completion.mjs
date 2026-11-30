@@ -1,0 +1,297 @@
+// Lightweight completion for half-written source. The compiler remains authoritative for types.
+const keywords = '#resource import from export type let var fn extension part return if else while for case in break continue yield collect match grammar expect and or not div where count any all graph digraph default true false'.split(' ');
+const types = 'Int Bool Text Char Unit Range List Set Map Graph Grid Grammar'.split(' ');
+const grammarNames = 'int ident hspace rest chars many line lines section sections words sep'.split(' ');
+const word = /^[A-Za-z_]\w*$/;
+const tokenPattern = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#?\w+|=>|->|==|!=|<=|>=|\.\.|[^\s]/g;
+const entry = (name, kind, params) => ({name, kind, params});
+
+function lex(source) {
+    return [...source.matchAll(tokenPattern)].map(m => ({text: m[0], at: m.index}));
+}
+
+// Returns top-level pieces of a balanced comma-separated parameter or name list.
+function group(tokens, open) {
+    const pieces = [];
+    let start = open + 1, depth = 0;
+    for (let i = start; i < tokens.length; i++) {
+        const t = tokens[i].text;
+        if ([')', '}', ']'].includes(t) && depth === 0) {
+            if (i > start) pieces.push(tokens.slice(start, i));
+            return {end: i, pieces};
+        }
+        if (t === ',' && depth === 0) {
+            pieces.push(tokens.slice(start, i));
+            start = i + 1;
+        } else if (['(', '{', '[', '<'].includes(t)) depth++;
+        else if ([')', '}', ']', '>'].includes(t)) depth--;
+    }
+    return null;
+}
+
+function functionAt(tokens, i, kind) {
+    const name = tokens[i + 1]?.text;
+    if (!word.test(name ?? '') || tokens[i + 2]?.text !== '(') return null;
+    const args = group(tokens, i + 2);
+    if (!args) return null;
+    const params = args.pieces.map(piece => {
+        const annotation = piece.findIndex(t => t.text === ':');
+        const pattern = annotation < 0 ? piece : piece.slice(0, annotation);
+        return pattern.map(t => t.text).join('');
+    });
+    return {item: entry(name, kind, kind === 'method' ? params.slice(1) : params), end: args.end};
+}
+
+export function libraryCompletions(library) {
+    const items = [];
+    const source = library['std/prelude.rl'] ?? '';
+    const tokens = lex(source).filter(t => !t.text.startsWith('//'));
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].text !== 'export') continue;
+        const ext = tokens[i + 1]?.text === 'extension';
+        const k = i + (ext ? 2 : 1);
+        if (tokens[k]?.text === 'fn') {
+            const declaration = functionAt(tokens, k, ext ? 'method' : 'function');
+            if (declaration) items.push(declaration.item);
+        } else if (['type', 'let'].includes(tokens[k]?.text) && tokens[k + 1]) {
+            items.push(entry(tokens[k + 1].text, tokens[k].text === 'type' ? 'type' : 'binding'));
+            // Variant constructors are exported with their type.
+            if (tokens[k].text === 'type') {
+                const line = source.slice(tokens[k + 1].at).split(/[\r\n]/, 1)[0];
+                for (const m of line.matchAll(/(?:=|\|)\s*([A-Z]\w*)/g)) items.push(entry(m[1], 'constructor'));
+            }
+        }
+    }
+    return items;
+}
+
+function recordFields(tokens, open) {
+    const fields = group(tokens, open)?.pieces;
+    if (fields?.length && fields.every(part => word.test(part[0]?.text ?? '') && part[1]?.text === ':')) {
+        return fields.map(part => part[0].text);
+    }
+}
+
+// Only claim a capture record for a single rule with direct, named captures and no projection.
+function captureFields(tokens, open) {
+    const result = [];
+    for (let i = open + 1; i < tokens.length; i++) {
+        const t = tokens[i].text;
+        if (t === ';') return tokens[i + 1]?.text === '}' && result.length ? result : undefined;
+        if (word.test(t) && tokens[i + 1]?.text === '=') {
+            result.push(t);
+            i++;
+        } else if (t.startsWith('"')) continue;
+        else if (!(word.test(t) && tokens[i - 1]?.text === '=')) return undefined;
+    }
+}
+
+function bindingFields(tokens, i, lookup) {
+    const at = n => tokens[n]?.text;
+    // An explicit record annotation or literal has usable fields even while the RHS is incomplete.
+    if (at(i + 2) === ':') return at(i + 3) === '{' ? recordFields(tokens, i + 3) : lookup(at(i + 3))?.fields;
+    if (at(i + 2) !== '=') return;
+    const rhs = i + 3;
+    if (at(rhs) === 'grammar' && at(rhs + 1) === '{') return captureFields(tokens, rhs + 1);
+    if (at(rhs) === '{') return recordFields(tokens, rhs);
+    if (/^[A-Z]/.test(at(rhs) ?? '') && at(rhs + 1) === '{') return recordFields(tokens, rhs + 1);
+    // The common direct parse of a text literal, a resource, or a local text binding.
+    let dot = rhs + 1;
+    if (at(rhs) === '#resource' && at(rhs + 1) === '(') dot = (group(tokens, rhs + 1)?.end ?? -1) + 1;
+    if (at(dot) === '.' && at(dot + 1) === 'parse' && at(dot + 2) === '{' && at(dot + 4) === '}') {
+        const tail = at(dot + 5);
+        if (['.', '[', '(', '!', '+', '-', '*', '==', '!=', 'and', 'or'].includes(tail)) return;
+        const parser = lookup(at(dot + 3));
+        if (parser?.kind === 'grammar') return parser.fields;
+    }
+}
+
+function arrowBindings(tokens, arrow, scope, lookup) {
+    if (scope.grammar && !scope.projection) {
+        const rule = tokens.slice(scope.armStart, arrow);
+        return rule.filter((t, i) => word.test(t.text) && rule[i + 1]?.text === '=').map(t => entry(t.text, 'binding'));
+    }
+    const end = arrow - 1, close = tokens[end]?.text;
+    if (word.test(close ?? '') && close !== '_') return [entry(close, 'binding')];
+    if (close !== ')' && close !== ']') return [];
+    const open = close === ')' ? '(' : '[';
+    let start = end, depth = 1;
+    while (start > 0 && depth) {
+        const t = tokens[--start].text;
+        if (t === open) depth--;
+        else if (t === close) depth++;
+    }
+    const pattern = tokens.slice(start + 1, end);
+    const fields = pattern.length === 1 ? lookup(tokens[start - 1]?.text)?.fields : undefined;
+    return pattern.filter((t, i) => /^[a-z]\w*$/.test(t.text) && pattern[i + 1]?.text !== '(' && !keywords.includes(t.text))
+        .map(t => ({...entry(t.text, 'binding'), fields}));
+}
+
+function scopeAt(tokens, source, caret) {
+    const scope = (grammar = false, armStart = 0) => ({names: new Map(), grammar, armStart, depth: 0, projection: false});
+    const stack = [scope()], bodyNames = new Map();
+    const lookup = name => {
+        for (let i = stack.length - 1; i >= 0; i--) {
+            if (stack[i].names.has(name)) return stack[i].names.get(name);
+        }
+    };
+    for (let i = 0; i < tokens.length; i++) {
+        const current = stack.at(-1), text = tokens[i].text, next = tokens[i + 1]?.text;
+        const prev = tokens[i - 1];
+        if (current.expression && current.expression.depth === current.depth &&
+            ([',', ')', ']', ';'].includes(text) ||
+             (prev?.text !== '=>' && source.slice(prev.at + prev.text.length, tokens[i].at).includes('\n')))) {
+            current.expression = null;
+        }
+        if (text === '(' || text === '[') current.depth++;
+        else if (text === ')' || text === ']') current.depth--;
+        const add = (name, kind, fields) => {
+            if (word.test(name ?? '') && name !== '_') current.names.set(name, {...entry(name, kind), fields});
+        };
+        if (text === 'import' && next === '{') {
+            const names = group(tokens, i + 1);
+            if (names) {
+                for (const list of names.pieces) add(list[0]?.text, 'import');
+                i = names.end;
+            }
+        } else if (text === 'let' || text === 'var' || text === 'expect') {
+            if (['(', '{', '['].includes(next)) {
+                const pattern = group(tokens, i + 1);
+                for (const piece of pattern?.pieces ?? []) {
+                    for (const t of piece) if (/^[a-z_]\w*$/.test(t.text)) add(t.text, 'binding');
+                }
+            } else add(next, tokens[i + 3]?.text === 'grammar' ? 'grammar' : 'binding', bindingFields(tokens, i, lookup));
+        } else if (text === 'type') {
+            const fields = tokens[i + 2]?.text === '=' && tokens[i + 3]?.text === '{' ? recordFields(tokens, i + 3) : undefined;
+            add(next, 'type', fields);
+        } else if (text === 'fn') {
+            const fn = functionAt(tokens, i, 'function');
+            if (!fn) continue;
+            current.names.set(fn.item.name, fn.item);
+            let body = fn.end + 1;
+            while (body < tokens.length && tokens[body].text !== '{') body++;
+            bodyNames.set(body, fn.item.params.flatMap(p => (p.match(/\b[a-z_]\w*/g) ?? []).map(name => entry(name, 'binding'))));
+        } else if (text === 'for') {
+            const bindings = [];
+            let j = i + 1;
+            if (next === 'case') j++;
+            while (j < tokens.length && tokens[j].text !== 'in') {
+                if (/^[a-z_]\w*$/.test(tokens[j].text)) bindings.push(tokens[j].text);
+                if (!/^[\w()[\]{},.]+$/.test(tokens[j].text)) break;
+                j++;
+            }
+            if (tokens[j]?.text === 'in') {
+                for (j++; j < tokens.length; j++) {
+                    if (tokens[j].text === '{') { bodyNames.set(j, bindings.map(name => entry(name, 'binding'))); break; }
+                    if (['}', ';', 'let', 'var', 'part', 'where'].includes(tokens[j].text)) break;
+                }
+            }
+        } else if (text === '{') {
+            const grammar = ['grammar', 'parse', 'scan'].includes(tokens[i - 1]?.text) || (current.grammar && !current.projection);
+            const inner = scope(grammar, i + 1);
+            for (const item of bodyNames.get(i) ?? []) if (item.name !== '_') inner.names.set(item.name, item);
+            stack.push(inner);
+        } else if (text === '}' && stack.length > 1) stack.pop();
+        else if (text === '=>') {
+            const names = arrowBindings(tokens, i, current, lookup);
+            if (next === '{') bodyNames.set(i + 1, names);
+            else current.expression = {names, depth: current.depth};
+            if (current.grammar) current.projection = true;
+        } else if (text === ';') {
+            current.projection = false;
+            current.armStart = i + 1;
+        }
+    }
+    const inner = stack.at(-1);
+    const last = tokens.at(-1);
+    if (last && last.text !== '=>' && source.slice(last.at + last.text.length, caret).includes('\n')) inner.expression = null;
+    return {names: stack.reverse().flatMap(s => [...(s.expression?.names ?? []), ...s.names.values()]),
+            grammar: inner.grammar && !inner.projection};
+}
+
+function relativePath(module, resource) {
+    const base = module.split('/').slice(0, -1);
+    const target = resource.split('/');
+    let shared = 0;
+    while (shared < base.length && shared < target.length - 1 && base[shared] === target[shared]) shared++;
+    return '../'.repeat(base.length - shared) + target.slice(shared).join('/');
+}
+
+function resourceOptions(source, caret, token, path, resources) {
+    const from = token.at + 1;
+    const escaped = source.slice(from, caret);
+    const prefix = escaped.startsWith('./') ? escaped.slice(2) : escaped;
+    const right = source.slice(caret);
+    const quotedTail = right.match(/^(?:\\[^\r\n]|[^"\\\r\n])*"/)?.[0];
+    // With an unfinished string, leave following call delimiters and expressions in place.
+    const tail = quotedTail ? quotedTail.slice(0, -1) : right.match(/^[\w./-]*/)[0];
+    const to = caret + tail.length;
+    const hasQuote = Boolean(quotedTail);
+    const items = [];
+    for (const file of Object.keys(resources).sort()) {
+        const name = relativePath(path, file), quoted = JSON.stringify(name).slice(1, -1);
+        if (!quoted.startsWith(prefix)) continue;
+        let insert = (escaped.startsWith('./') ? './' : '') + quoted;
+        if (!hasQuote) insert += /^\s*\)/.test(source.slice(to)) ? '"' : '")';
+        items.push({...entry(name, 'resource'), insert, cursor: insert.length, label: name});
+    }
+    return {from, to, items};
+}
+
+function insertion(item, following) {
+    const {name, params} = item;
+    const label = params ? name + '(' + params.join(', ') + ')' : name;
+    let insert = name, cursor = name.length;
+    if (item.kind === 'method' && !/^\s*[({]/.test(following)) {
+        insert += '()';
+        cursor += params.length ? 1 : 2;
+    } else if (item.kind === 'recognizer' && !/^\s*\{/.test(following)) {
+        insert += ' {  }';
+        cursor += 3;
+    }
+    return {...item, insert, cursor, label};
+}
+
+export function completions({source, caret, path, resources, library, explicit = false}) {
+    const left = source.slice(0, caret);
+    const tokens = lex(left);
+    const last = tokens.at(-1);
+    if (last && last.at + last.text.length === caret) {
+        if (last.text.startsWith('//')) return null;
+        if (/^["']/.test(last.text)) {
+            const closed = /^"(?:\\.|[^"\\])*"$|^'(?:\\.|[^'\\])*'$/.test(last.text);
+            if (!closed && last.text[0] === '"' && tokens.at(-2)?.text === '(' && tokens.at(-3)?.text === '#resource') {
+                return resourceOptions(source, caret, last, path, resources);
+            }
+            if (!closed) return null;
+        }
+    }
+    const prefix = left.match(/#?[A-Za-z_]\w*$|#$/)?.[0] ?? '';
+    const from = caret - prefix.length;
+    const to = caret + source.slice(caret).match(/^\w*/)[0].length;
+    const before = tokens.filter(t => t.at < from && !t.text.startsWith('//'));
+    const member = before.at(-1)?.text === '.';
+    if (!explicit && !member && prefix.length < 2 && prefix !== '#') return null;
+    const context = scopeAt(before, source, from);
+    let candidates;
+    if (member) {
+        const receiver = before.at(-3)?.text === '.' ? null : context.names.find(n => n.name === before.at(-2)?.text);
+        const fields = receiver?.kind === 'binding' ? (receiver.fields ?? []).map(name => entry(name, 'field')) : [];
+        candidates = fields.length && !explicit ? fields : [
+            ...fields, ...library.filter(item => item.kind === 'method'), entry('parse', 'recognizer'), entry('scan', 'recognizer'),
+        ];
+    } else {
+        const grammar = grammarNames.map(n => entry(n, 'grammar'));
+        candidates = context.grammar ?
+            [...context.names.filter(n => n.kind === 'grammar' || n.kind === 'import' || n.kind === 'binding'), ...grammar] :
+            [...context.names, ...library.filter(n => n.kind !== 'method'), ...keywords.map(n => entry(n, 'keyword')),
+             ...types.map(n => entry(n, 'type')), ...grammar];
+    }
+    const seen = new Set(), items = [];
+    for (const candidate of candidates) {
+        if (seen.has(candidate.name) || !candidate.name.startsWith(prefix)) continue;
+        seen.add(candidate.name);
+        items.push(insertion(candidate, source.slice(to)));
+    }
+    return {from, to, items};
+}
