@@ -1,15 +1,26 @@
 """Build a static documentation site and the source bundles used by its playground."""
-from html import escape
+from hashlib import sha256
+from html import escape, unescape
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "_site"
 SITE = ROOT / "site"
 OUT.mkdir(exist_ok=True)
+
+def write_asset(name, text):
+    data = text.encode("utf-8")
+    (OUT / name).write_bytes(data)
+    return f"./{name}?v={sha256(data).hexdigest()[:12]}"
+
+
+css_url = write_asset("style.css", (SITE / "style.css").read_text())
+highlight_url = write_asset("highlight.mjs", (SITE / "highlight.mjs").read_text())
+demo_source = (ROOT / "web/demo.mjs").read_text().replace("'./highlight.mjs'", f"'{highlight_url}'")
+demo_url = write_asset("demo.mjs", demo_source)
 
 EXAMPLES = {
     "depths": ("Depth readings", "Count rises between adjacent readings, then compare three-reading windows."),
@@ -29,7 +40,7 @@ def markdown(text):
 
 
 def code(text, language=""):
-    return f'<pre><code class="{escape(language)}">{escape(text)}</code></pre>'
+    return f'<pre class="{escape(language)}"><code>{escape(text)}</code></pre>'
 
 
 def link_example(name):
@@ -51,6 +62,20 @@ def toc(body):
     return '<aside class="contents"><h2>On this page</h2><ul>' + ''.join(items) + '</ul></aside>'
 
 
+def highlight_examples(body):
+    # Both Pandoc fences and the fixture renderer emit this pre/code structure.
+    blocks = re.compile(r'(<pre class="(rl|ebnf)"><code>)(.*?)(</code></pre>)', re.DOTALL)
+    snippets = [(m[2], unescape(m[3])) for m in blocks.finditer(body)]
+    if not snippets:
+        return body
+    rendered = subprocess.run(
+        ["node", SITE / "render-code.mjs"], input=json.dumps(snippets),
+        text=True, capture_output=True, check=True,
+    )
+    colors = iter(json.loads(rendered.stdout))
+    return blocks.sub(lambda m: m[1] + next(colors) + m[4], body)
+
+
 def page(slug, title, body):
     links = "".join(
         f'<a href="{key}.html"' + (' aria-current="page"' if key == slug else '') + f'>{label}</a>'
@@ -59,17 +84,17 @@ def page(slug, title, body):
     if slug != "index":
         body = f'<div class="doc-layout">{toc(body)}<article>{body}</article></div>'
     else:
-        body += '<script type="module" src="./demo.mjs"></script>'
+        body += f'<script type="module" src="{demo_url}"></script>'
     doc = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f2e9"><title>{escape(title)} · Ravel</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head><body>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="{css_url}"></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header><div class="container mast"><a class="brand" href="index.html" aria-label="Ravel home"><i aria-hidden="true"></i>ravel</a>
 <nav aria-label="Documentation">{links}</nav><a class="github" href="https://github.com/yabalaban/ravel-lang">GitHub <span aria-hidden="true">→</span></a></div></header>
-<main id="main" class="container">{body}</main>
+<main id="main" class="container">{highlight_examples(body)}</main>
 <footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a><a href="embedding.html">Embedding Ravel</a><a href="release.html">Release notes</a><a href="spec.html">Specification v0.1.0</a></div></footer>
-<script type="module" src="./highlight.mjs"></script></body></html>"""
+</body></html>"""
     (OUT / f"{slug}.html").write_text(doc)
 
 
@@ -115,5 +140,3 @@ release = re.sub(r"\.\./\.\./examples/([\w-]+)/", r"examples.html#\1", release)
 release = release.replace("../../site/guide.md", "guide.html").replace("../embedding.md","embedding.html")
 release = release.replace("../../ROADMAP.md", "https://github.com/yabalaban/ravel-lang/blob/main/ROADMAP.md")
 page("release", "Release notes", markdown(release))
-for asset in ["style.css", "highlight.mjs"]:
-    shutil.copyfile(SITE / asset, OUT / asset)

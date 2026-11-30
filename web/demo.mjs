@@ -5,6 +5,20 @@ const editor = element('program'), ink = element('ink'), picker = element('examp
 const runButton = element('run'), stopButton = element('stop'), uploadButton = element('upload');
 let worker, bundle, runtime, fileName, example, working = new Map(), pending = false;
 let workerURL, adapterURL;
+let runNumber = 0, revision = 0, currentRun;
+const runStatus = element('run-status');
+
+function edited() {
+    revision++;
+    if (currentRun && !pending) runStatus.textContent = 'Edited · run again';
+}
+
+function finished(outcome) {
+    const duration = Math.round(performance.now() - currentRun.start);
+    const changed = revision !== currentRun.revision ? ' · edited since run' : '';
+    runStatus.textContent = `Run ${currentRun.number} ${outcome} · ${duration} ms${changed}`;
+    busy(false);
+}
 
 function output(message, error = false) {
     element('result').textContent = message;
@@ -14,6 +28,10 @@ function output(message, error = false) {
 function redraw() {
     if (fileName?.endsWith('.rl')) ink.innerHTML = highlight(editor.value) + '\n';
     else ink.textContent = editor.value + '\n';
+    syncScroll();
+}
+
+function syncScroll() {
     ink.scrollTop = editor.scrollTop;
     ink.scrollLeft = editor.scrollLeft;
 }
@@ -23,7 +41,7 @@ function showFile(name) {
     fileName = name;
     editor.value = doc.sources[name] ?? doc.resources[name];
     const lines = editor.value.split('\n').length;
-    element('playground').style.setProperty('--file-height', (2 + Math.min(16, lines) * 1.39) + 'rem');
+    element('playground').style.setProperty('--file-height', (2 + Math.min(22, lines) * 1.39) + 'rem');
     editor.readOnly = false;
     editor.setAttribute('aria-label', `Edit ${name}`);
     editor.scrollTop = editor.scrollLeft = 0;
@@ -48,7 +66,10 @@ function selectExample(name) {
     picker.value = name;
     if (!working.has(name)) working.set(name, structuredClone(bundle.examples[name]));
     showFile('main.rl');
-    output('Ready to run.');
+    runStatus.textContent = '';
+    currentRun = undefined;
+    revision = 0;
+    output('Click Run to see the answers.');
 }
 
 function busy(value) {
@@ -62,6 +83,7 @@ function stop() {
     worker?.terminate();
     worker = undefined;
     busy(false);
+    if (currentRun) runStatus.textContent = `Run ${currentRun.number} stopped`;
     output('Stopped.');
 }
 
@@ -69,26 +91,32 @@ async function runExample() {
     if (!runtime || pending) return;
     const doc = working.get(example);
     try {
+        currentRun = {number: ++runNumber, revision, start: performance.now()};
         busy(true);
+        runStatus.textContent = `Run ${runNumber} in progress`;
         output('Running…');
         if (!worker) {
             worker = new Worker(workerURL, {type: 'module'});
             worker.addEventListener('message', ({currentTarget, data}) => {
                 if (currentTarget !== worker) return;
-                busy(false);
+                finished(data.error || data.hostError ? 'failed' : 'complete');
                 if (data.error) output(diagnostic(data.error), true);
                 else if (data.hostError) output(data.hostError, true);
                 else output(data.parts.map(p => `Part ${p.label}: ${display(p.value)}`).join('\n') || 'No parts declared.');
             });
             worker.addEventListener('error', error => {
                 if (error.currentTarget !== worker) return;
-                stop();
+                worker.terminate();
+                worker = undefined;
+                finished('failed');
                 output(error.message || 'The compiler worker stopped.', true);
             });
         }
         worker.postMessage({adapterURL, compiler: runtime, entry: 'main.rl', sources: doc.sources, resources: doc.resources, library: bundle.library});
     } catch (error) {
-        stop();
+        worker?.terminate();
+        worker = undefined;
+        finished('failed');
         output(error.message, true);
     }
 }
@@ -147,18 +175,18 @@ async function initialize() {
         const requested = new URLSearchParams(location.search).get('example');
         selectExample(Object.hasOwn(bundle.examples, requested) ? requested : 'depths');
         picker.disabled = runButton.disabled = uploadButton.disabled = false;
-        runExample();
     } catch (error) {
-        output(error.message, true);
+        output(`Could not start the playground. ${error.message}`, true);
     }
 }
 editor.addEventListener('input', () => {
     const doc = working.get(example);
     const files = Object.hasOwn(doc.sources, fileName) ? doc.sources : doc.resources;
     files[fileName] = editor.value;
+    edited();
     redraw();
 });
-editor.addEventListener('scroll', redraw);
+editor.addEventListener('scroll', syncScroll);
 editor.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
@@ -180,6 +208,7 @@ element('file').addEventListener('change', async event => {
         doc.resources[target] = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
         if (doc === working.get(example)) {
             showFile(target);
+            edited();
             output(`Loaded ${file.name} as ${target}.`);
         }
     } catch (error) { output(error.message, true); }
