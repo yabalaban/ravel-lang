@@ -203,6 +203,10 @@ The compiler supplies scalar operations, checked storage access, grammar cursors
 | Routes | routes.cost, states_on_any_best_path() | Fail if no goal is reachable. Return exact minimum cost or the union of states on all minimum-cost paths, including endpoints. |
 | Failure | fail(message) | Abort at the call; may occur in any result-type context. |
 
+### Current prelude additions since v0.1.0
+
+`xs.fold(seed, step)` is a seeded left fold over any receiver that supports `for` iteration (§5). Given an item type `T` and seed type `S`, the callback has type `fn(S, T) -> S` and the result has type `S`. Evaluate the receiver, seed and callback once in call order. Start with the seed and call `step(state, item)` once per item in the receiver’s iteration order, passing each result to the next call. For an empty receiver return the seed without calling the callback. Callback failures abort the run at the failing operation.
+
 ## 9. Failure and diagnostics
 
 A static error prevents execution. The first dynamic error ends the run. Programs have no exception recovery. Host cancellation and resource exhaustion are distinct host outcomes; neither may produce a successful partial result.

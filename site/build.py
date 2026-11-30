@@ -39,6 +39,7 @@ workspace_style = write_asset("workspace.css", (IDE / "workspace.css").read_text
 
 EXAMPLES = {
     "depths": ("Depth readings", "Count rises between adjacent readings, then compare three-reading windows."),
+    "dial-rotations": ("Dial rotations", "Fold left and right turns into a dial position and two counts. Track stops at zero and every click that reaches zero along the way."),
     "beacon-tape": ("Beacon tape", "Scan a noisy transmission for pulses and switches, then total the readings heard while the receiver was listening."),
     "paper-folds": ("Paper folds", "Recognize dots and crease instructions, reflect the coordinates and count the marks that survive each fold."),
     "signal-marker": ("Signal marker", "Find the first window of four distinct characters, then tune the receiver to seven."),

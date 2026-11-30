@@ -99,6 +99,26 @@ Start a mutable map and increment the count for each stop. A new key starts at z
 
 The answers are **2** and **0**. Reading `"west"` with a default leaves the map unchanged. The update inside the loop inserts a missing key. Append another `"north"` to the list and the first answer becomes **3**.
 
+## Count events along a path
+
+In [Dial rotations](index.html?example=dial-rotations#playground), the grammar reads each instruction as a direction (−1 or 1) and a distance. The example uses `fold` to keep only the current position and two totals. To inspect each turn, keep its landing position and its zero-click count with `collect`. Replace the example from `fn advance` onward with these lines.
+
+```rl
+let visits = collect {
+    var pos = 50
+    for (dir, n) in turns {
+        let travel = (dir * pos) % 100 + n
+        pos = (pos + dir * n) % 100
+        yield { pos: pos, clicks: travel div 100 }
+    }
+}
+
+part 1 = count {pos} in visits where pos == 0
+part 2 = sum clicks for {clicks} in visits
+```
+
+The dial has 100 positions. From 2, three left clicks run through 1, 0 and 99. Measured in the direction of travel, that turn starts at 98 and finishes at 101. Dividing 101 by 100 counts one visit to zero. For the four turns in the playground, three turns end at zero and five clicks reach it.
+
 ## Split a program into files
 
 Put a reusable grammar in `geometry.rl` and export its name.

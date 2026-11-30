@@ -57,12 +57,15 @@ export extension fn map(self, transform) {
 | Operation | Behavior | See it in use |
 |---|---|---|
 | `xs.adjacent_pairs()` | Pairs each element with its successor | [Depth readings](examples.html#depths) |
+| `xs.fold(seed, step)` | Carries a state through the items in order. Empty input returns the seed. | [Dial rotations](examples.html#dial-rotations) |
 | `xs.map(f)`, `sum(xs)` | Transforms a sequence in order, or sums its values | [Beacon tape](examples.html#beacon-tape) |
 | `xs.to_set()` | Collapses equal elements | [Paper folds](examples.html#paper-folds) |
 | `counts[key, default: 0] += 1` | Increments a count, inserting a missing key | [How-to · Count repeated values](guide.html#count-repeated-values) |
 | `xs.windows(k)` | Produces complete consecutive windows eagerly | [Signal marker](examples.html#signal-marker) |
 
-[Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Prelude source](https://github.com/yabalaban/ravel-lang/blob/v0.1.0/std/prelude.rl)
+The current playground and source prelude include `fold`. For example, `[1, 2, 3].fold(0, (acc, digit) => acc * 10 + digit)` gives **123**. In [Dial rotations](index.html?example=dial-rotations#playground), the items are turns and the seed is a tuple. Each step returns the next position and two running counts. To use this addition with the v0.1.0 CLI, pass `--stdlib std` from a checkout of the current repository.
+
+[Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Prelude source](https://github.com/yabalaban/ravel-lang/blob/main/std/prelude.rl)
 
 ## Graph search
 

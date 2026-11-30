@@ -48,6 +48,10 @@ export async function projects() {
             run(errRun('requirement'), {'signal.txt': 'aaaaaaa\n'})),
         await example('Docs04', 'tide-crossing',
             run(answers(int(4), int(4)), {'causeway.txt': '..~..\n'})),
+        await example('Docs05', 'dial-rotations',
+            run(answers(int(0), int(0)), input('')),
+            run(answers(int(4), int(22)), input('L50\nL1000\nR1000\nL1\nR1\n')),
+            run(answers(int(2), int(2)), input('R50\r\nL0\r\nR101\r\n'))),
         project('C04', 'floor division and exact integers', `part 1 = 9223372036854775807 + 1
 part 2 = -1 div 5
 part 3 = -1 % 5
@@ -227,5 +231,33 @@ fn f() {
 }
 part 1 = f()`, run(answers(int(2)))),
         staticCase('E32', 'inapplicable library operation points to caller', 'part 1 = 1.len()', 'type', at(1)),
+        project('E33', 'seeded fold visits the snapshot in order and returns the final state', `var calls = 0
+var digits = [1, 2, 3]
+fn append_digit(state, digit) {
+    calls += 1
+    digits.push(9)
+    state * 10 + digit
+}
+let empty: List<Int> = []
+part 1 = empty.fold(7, append_digit)
+part 2 = calls
+part 3 = digits.fold(4, append_digit)
+part 4 = calls
+part 5 = digits.len()
+part 6 = (5..8).fold(0, (s, n) => s * 10 + n)
+part 7 = "aλa".fold(0, (s, ch) => s + (if ch == 'λ' { 1 } else { 0 }))
+part 8 = set([3, 1, 3, 2]).fold(0, (s, n) => s * 10 + n)
+var pairs: Map<Text, Int> = {}
+pairs["b"] = 7
+pairs["a"] = 4
+fn append_value(state, (_, value)) { state * 10 + value }
+part 9 = pairs.fold(0, append_value)`, run(answers(...[7, 0, 4123, 3, 6, 567, 1, 312, 74].map(int)))),
+        project('E34', 'fold propagates the first callback failure', `fn step(s, x) {
+    if x == 0 { fail("reached a later item") }
+    s div (2 - x)
+}
+part 1 = [1, 2, 0].fold(12, step)`, run(errRun('arithmetic', at(3)))),
+        staticCase('E35', 'fold callback result must match the seed', 'part 1 = [1].fold(0, (s, x) => true)', 'type', at(1)),
+        staticCase('E36', 'fold callback takes two arguments', 'part 1 = [1].fold(0, s => s)', 'type', at(1)),
     ];
 }
