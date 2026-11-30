@@ -59,6 +59,28 @@ with site() as base, sync_playwright() as playwright:
     context.set_offline(False)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # A new visitor can run the visible starter with one click, even on a cold load.
+    held = []
+    page.route("**/ravelc.wasm", lambda route: held.append(route))
+    with page.expect_request("**/ravelc.wasm"):
+        page.goto(base, wait_until="domcontentloaded")
+    hero_run = page.get_by_role("button", name="Run the example")
+    expect(hero_run).to_be_enabled()
+    assert hero_run.bounding_box()["y"] + hero_run.bounding_box()["height"] <= 844
+    assert "pulse(?)" in editor.input_value()
+    hero_run.click()
+    assert len(held) == 1
+    held[0].continue_()
+    page.unroute("**/ravelc.wasm")
+    expect(status).to_contain_text("Run 1 complete")
+    expect(output).to_have_text("Part 1: 3\nPart 2: 10")
+    expect(page.locator("#starter-hint")).to_be_visible()
+    editor.fill(editor.input_value().replace("pulse(?)", "pulse(5)"))
+    run.click()
+    expect(output).to_have_text("Part 1: 3\nPart 2: 15")
+    expect(page.locator("#starter-hint")).to_be_hidden()
+    expect(page.get_by_role("link", name="Evolution", exact=True)).to_have_attribute(
+        "href", "https://github.com/yabalaban/ravel-lang/tree/main/evolution")
     # A tall viewport has spare space below the short home example.
     page.set_viewport_size({"width": 2560, "height": 1600})
     page.goto(base)

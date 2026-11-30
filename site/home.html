@@ -1,25 +1,28 @@
 <div class="hero">
   <div class="hero-copy">
     <h1>A language for <br>programming<br><em>puzzles.</em></h1>
-    <p>Ravel pairs text grammars with pattern matching and graph search. Write a solution once and run it on the command line or in your browser.</p>
-    <a class="guide-link" href="tour.html">Take the tour <span aria-hidden="true">→</span></a>
+    <p id="example-intro">Write the pulse format once. Use the same grammar to read a single pulse or find every valid reading in a noisy radio transmission.</p>
+    <div class="hero-actions">
+      <button type="button" class="try-example" id="try-example" disabled>Run the example <span aria-hidden="true">▸</span></button>
+      <a class="tour-link" href="tour.html">Take the tour <span aria-hidden="true">→</span></a>
+    </div>
   </div>
-  <section class="playground" id="playground" aria-labelledby="play-heading">
+  <section class="playground" id="playground" data-starter="{{starter-key}}" aria-labelledby="play-heading">
     <div class="play-toolbar">
       <h2 id="play-heading">Playground</h2>
-      <label><span class="sr-only">Choose an example</span><select id="example" disabled><option>Depth readings</option></select></label>
+      <label><span class="sr-only">Choose an example</span><select id="example" disabled><option>{{starter-title}}</option></select></label>
     </div>
     <div id="files" class="file-tabs" aria-label="Project files"></div>
     <div class="editor-wrap">
-      <pre id="ink" class="editor-ink" aria-hidden="true"></pre>
-      <textarea id="program" aria-label="File contents" spellcheck="false" autocorrect="off" autocapitalize="off" wrap="off" readonly></textarea>
+      <pre id="ink" class="editor-ink" aria-hidden="true">{{starter-source}}</pre>
+      <textarea id="program" aria-label="main.rl" spellcheck="false" autocorrect="off" autocapitalize="off" wrap="off" readonly>{{starter-source}}</textarea>
     </div>
     <div class="action-row">
       <button class="run-button" id="run" disabled><span aria-hidden="true">▸</span> Run</button>
       <button id="stop" hidden>Stop</button>
       <button id="upload" disabled>Load input…</button><input id="file" type="file" hidden>
     </div>
-    <div class="output"><div class="output-heading"><h3>Output</h3><span id="run-status" role="status"></span></div><pre id="result" aria-live="polite">Loading compiler…</pre></div>
+    <div class="output"><div class="output-heading"><h3>Output</h3><span id="run-status" role="status"></span></div><pre id="result" aria-live="polite" tabindex="-1">Loading compiler…</pre><p id="starter-hint" hidden>The scan found 7 and 3. Change <code>pulse(?)</code> in the tape to <code>pulse(5)</code> and run again. What happens to part 2?</p></div>
     <noscript>The playground requires JavaScript and WebAssembly. The guide and examples are available below.</noscript>
   </section>
 </div>

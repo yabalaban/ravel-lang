@@ -35,5 +35,6 @@ Each fixture directory contains source, input, and expected answers. The assembl
 - [Quick start and language guide](site/guide.md)
 - [Specification and conformance requirements](SPEC.md)
 - [Release verification](ROADMAP.md)
+- [Ravel Evolution · proposals and decisions](evolution/README.md)
 
 The project welcomes small programs that expose a difference between a language rule and an implementation. Include the source, input, expected result or diagnostic, and the target you used.

@@ -7,8 +7,13 @@ let worker, bundle, runtime, fileName, example, working = new Map(), pending = f
 let workerURL, adapterURL;
 let runNumber = 0, revision = 0, currentRun;
 const runStatus = element('run-status');
+const heroRun = element('try-example'), starterHint = element('starter-hint');
+const starterKey = element('playground').dataset.starter;
+const exampleIntro = element('example-intro');
+const starterIntro = exampleIntro.textContent;
 
 function edited() {
+    starterHint.hidden = true;
     revision++;
     if (currentRun && !pending) runStatus.textContent = 'Edited · run again';
 }
@@ -63,6 +68,9 @@ function showFile(name) {
 function selectExample(name) {
     if (pending) stop();
     example = name;
+    exampleIntro.textContent = name === starterKey ? starterIntro :
+        (bundle.examples[name].description ?? 'Follow this tour example in the editor. Change a value and run it again to see what it does.');
+    starterHint.hidden = true;
     picker.value = name;
     if (!working.has(name)) working.set(name, structuredClone(bundle.examples[name]));
     showFile('main.rl');
@@ -74,7 +82,7 @@ function selectExample(name) {
 
 function busy(value) {
     pending = value;
-    runButton.disabled = value;
+    runButton.disabled = heroRun.disabled = value;
     stopButton.hidden = !value;
     element('playground').setAttribute('aria-busy', String(value));
 }
@@ -93,6 +101,7 @@ async function runExample() {
     try {
         currentRun = {number: ++runNumber, revision, start: performance.now()};
         busy(true);
+        starterHint.hidden = true;
         runStatus.textContent = `Run ${runNumber} in progress`;
         output('Running…');
         if (!worker) {
@@ -102,7 +111,11 @@ async function runExample() {
                 finished(data.error || data.hostError ? 'failed' : 'complete');
                 if (data.error) output(diagnostic(data.error), true);
                 else if (data.hostError) output(data.hostError, true);
-                else output(data.parts.map(p => `Part ${p.label}: ${display(p.value)}`).join('\n') || 'No parts declared.');
+                else {
+                    output(data.parts.map(p => `Part ${p.label}: ${display(p.value)}`).join('\n') || 'No parts declared.');
+                    starterHint.hidden = example !== starterKey ||
+                        doc.sources['main.rl'] !== bundle.examples[starterKey].sources['main.rl'];
+                }
             });
             worker.addEventListener('error', error => {
                 if (error.currentTarget !== worker) return;
@@ -173,10 +186,13 @@ async function initialize() {
         adapterURL = script(adapterScript);
         picker.replaceChildren(...Object.entries(bundle.examples).map(([key, entry]) => new Option(entry.title, key)));
         const requested = new URLSearchParams(location.search).get('example');
-        selectExample(Object.hasOwn(bundle.examples, requested) ? requested : 'depths');
+        selectExample(Object.hasOwn(bundle.examples, requested) ? requested : starterKey);
         picker.disabled = runButton.disabled = uploadButton.disabled = false;
+        return true;
     } catch (error) {
+        heroRun.disabled = true;
         output(`Could not start the playground. ${error.message}`, true);
+        return false;
     }
 }
 editor.addEventListener('input', () => {
@@ -214,4 +230,13 @@ element('file').addEventListener('change', async event => {
     } catch (error) { output(error.message, true); }
     event.target.value = '';
 });
-initialize();
+// The hero can accept the first click while the compiler is still loading.
+const ready = initialize();
+heroRun.disabled = false;
+heroRun.addEventListener('click', async () => {
+    heroRun.disabled = true;
+    const result = element('result');
+    result.focus({preventScroll: true});
+    result.scrollIntoView({block: 'nearest'});
+    if (await ready) runExample();
+});

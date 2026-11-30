@@ -103,21 +103,21 @@ def page(slug, title, body):
 <header><div class="container mast"><a class="brand" href="index.html" aria-label="Ravel home"><i aria-hidden="true"></i>ravel</a>
 <nav aria-label="Documentation">{links}</nav><a class="github" href="https://github.com/yabalaban/ravel-lang">GitHub <span aria-hidden="true">→</span></a></div></header>
 <main id="main" class="container">{highlight_examples(body)}</main>
-<footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a><a href="embedding.html">Embedding Ravel</a><a href="release.html">Release notes</a><a href="spec.html">Specification v0.1.0</a></div></footer>
+<footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a><a href="embedding.html">Embedding Ravel</a><a href="release.html">Release notes</a><a href="https://github.com/yabalaban/ravel-lang/tree/main/evolution">Evolution</a><a href="spec.html">Specification v0.1.0</a></div></footer>
 </body></html>"""
     (OUT / f"{slug}.html").write_text(doc)
 
 
 def collect_bundle():
     examples = {}
-    for key, (title, _) in EXAMPLES.items():
+    for key, (title, description) in EXAMPLES.items():
         base = ROOT / "examples" / key
         sources, resources = {}, {}
         for file in sorted(base.rglob("*")):
             if file.is_file() and file.name != "expected.txt":
                 group = sources if file.suffix == ".rl" else resources
                 group[file.relative_to(base).as_posix()] = file.read_bytes().decode()
-        examples[key] = dict(title=title, sources=sources, resources=resources)
+        examples[key] = dict(title=title, description=description, sources=sources, resources=resources)
     for name, title in TOUR_LESSONS.items():
         source = (SITE / "tour" / f"{name}.rl").read_text()
         examples[f"tour-{name}"] = dict(title=f"Tour · {title}", sources={"main.rl": source}, resources={})
@@ -156,7 +156,11 @@ def tour_page(examples):
 examples = collect_bundle()
 page("tour", "A tour of Ravel", tour_page(examples))
 page("features", "Language features", markdown((SITE / "features.md").read_text()))
-page("index", "A language for programming puzzles", (SITE / "home.html").read_text().replace("{{examples}}", cards()))
+starter_key = "tour-recognition"
+starter = examples[starter_key]
+home = (SITE / "home.html").read_text().replace("{{examples}}", cards())
+home = home.replace("{{starter-key}}", starter_key).replace("{{starter-title}}", escape(starter["title"]))
+page("index", "A language for programming puzzles", home.replace("{{starter-source}}", escape(starter["sources"]["main.rl"])))
 page("guide", "Getting started", markdown((SITE / "guide.md").read_text()))
 page("examples", "Worked examples", examples_page(examples))
 page("spec", "Language specification", markdown((ROOT / "SPEC.md").read_text()))

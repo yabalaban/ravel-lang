@@ -6,7 +6,7 @@ For a hands-on introduction, [take the tour](tour.html). To look up grammars, pa
 
 ## Run your first puzzle
 
-Open **Depth readings** in the playground and click **Run**. Part 1 counts the rises in `3, 1, 4, 2, 7`. Compare each reading to the previous one and you get two rises, from 1 to 4 and from 2 to 7. Part 2 sums each window of three readings and counts one rise, from 7 to 13.
+Open [Depth readings in the playground](index.html?example=depths#playground) and click **Run**. Part 1 counts the rises in `3, 1, 4, 2, 7`. Compare each reading to the previous one and you get two rises, from 1 to 4 and from 2 to 7. Part 2 sums each window of three readings and counts one rise, from 7 to 13.
 
 ```rl
 let depths = #resource("depths.txt").parse { lines { int } }
@@ -19,7 +19,9 @@ Select the `depths.txt` tab, replace the sample with your own newline-separated 
 
 ## Run locally
 
-Clone the repository and install the Rust WebAssembly target. The build uses that target to link the standalone runtime included in compiled programs.
+For a ready-to-run CLI, download the archive for your operating system from [Ravel releases](https://github.com/yabalaban/ravel-lang/releases/latest). Extract it, save your Ravel code as `main.rl`, and put any input files it reads beside it. From the directory containing the executable and your program, run `./ravel run main.rl` on macOS or Linux, or `.\ravel.exe run main.rl` in Windows PowerShell.
+
+To build from source and run the sample programs in the repository, install the Rust WebAssembly target. The build uses that target to link the standalone runtime included in compiled programs.
 
 ```sh
 git clone https://github.com/yabalaban/ravel-lang.git
