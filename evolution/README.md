@@ -9,6 +9,7 @@ The [language specification](../SPEC.md) describes current behavior. A proposal 
 | ID | Title | Status | Release |
 |---|---|---|---|
 | RE-0001 | [Reusable text grammars in match patterns](proposals/0001-grammar-patterns.md) | Implemented | [v0.1.0](https://github.com/yabalaban/ravel-lang/releases/tag/v0.1.0) |
+| RE-0002 | [Debugger commands for browser hosts](proposals/0002-browser-debugger.md) | Draft | Pending |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

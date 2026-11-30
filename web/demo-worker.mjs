@@ -1,18 +1,23 @@
 // The browser sends an in-memory adapter URL and a compiled WebAssembly.Module.
 // An input edit reuses the existing executable; each run gets a fresh instance.
-let previousSources, previousLibrary, executable;
+let previousEntry, previousSources, previousLibrary, executable;
 self.onmessage = async ({data}) => {
     try {
-        const {compile, run} = await import(data.adapterURL);
+        const {compile, run, debug} = await import(data.adapterURL);
+        if (data.debug) {
+            self.postMessage(await debug(data.compiler, data.entry, data.sources, data.library, data.resources, data.debug));
+            return;
+        }
         const sources = JSON.stringify(data.sources);
         const library = JSON.stringify(data.library);
-        if (!executable || sources !== previousSources || library !== previousLibrary) {
+        if (!executable || data.entry !== previousEntry || sources !== previousSources || library !== previousLibrary) {
             const result = await compile(data.compiler, data.entry, data.sources, data.library);
             if (result.error) {
                 self.postMessage({error: result.error});
                 return;
             }
             executable = await WebAssembly.compile(result.module);
+            previousEntry = data.entry;
             previousSources = sources;
             previousLibrary = library;
         }

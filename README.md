@@ -2,7 +2,7 @@
 
 Ravel is a small language for programming puzzles. Describe an input format once, use it to recognize text in a match arm, and solve the puzzle with exact integers, collections, or graph search. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
 
-**[Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md)**
+**[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [AoC workspace](https://yabalaban.github.io/ravel-lang/aoc.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md)**
 
 ```rl
 let depths = #resource("depths.txt").parse { lines { int } }

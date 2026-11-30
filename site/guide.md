@@ -12,6 +12,18 @@ let depths = #resource("depths.txt").parse { lines { int } }
 
 With the sample readings `3, 1, 4, 2, 7` on separate lines, **Run** gives **2** rises between adjacent readings and **1** rise between three-reading windows. Replace the input with one reading per line for `5, 4, 3` and both answers become **0**. Press **Ctrl+Enter** or **⌘+Enter** to run from the editor. **Stop** ends the current run.
 
+## Debug a solution
+
+Open the [IDE](ide.html) and press **Debug**. It pauses before the first executable statement in a project file. **Step** advances to the next executed statement, including one inside a called function. Click a line number to add a breakpoint, then press **Continue**. The editor opens the file where execution stops, and **Locals** shows values in scope at that point. **Stop** ends the session and unlocks editing.
+
+Use **New file** for another module or input file. Select an input tab and use **Load input…** to replace its text. Press **Ctrl+Space** in source for suggestions and **Tab** to insert one. This browser saves files and breakpoints locally. **Ctrl+Enter** or **⌘+Enter** runs the current project.
+
+## Solve an Advent of Code day
+
+Open the [AoC workspace](aoc.html). The official puzzle appears on the left and the IDE on the right. On narrow screens, **Show puzzle** and **Show editor** switch between them. The first visit opens 2021 day 1 alongside the Depth readings program and a small sample input. Open **depths.txt** and load your own readings to solve it.
+
+Choose a year and day and click **Load puzzle**. Each day has its own saved files and breakpoints. Other days start with `main.rl` and an empty `input.txt`. Use **Open on AoC** to sign in, get your personal input, or submit an answer on the official site.
+
 ## Run locally
 
 Download the CLI archive for your operating system from [Ravel releases](https://github.com/yabalaban/ravel-lang/releases/latest). Extract it, save your program as `main.rl`, and put any input it reads beside it. With the executable and program in the current directory, use the command for your platform.

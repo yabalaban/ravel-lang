@@ -1,3 +1,5 @@
+import {display, diagnostic} from './format.mjs';
+import {asset, loadToolchain} from './toolchain.mjs';
 import {highlight} from './highlight.mjs';
 
 const element = id => document.getElementById(id);
@@ -134,56 +136,15 @@ async function runExample() {
     }
 }
 
-function display(value) {
-    const [type, item] = Object.entries(value)[0];
-    switch (type) {
-        case 'Unit': return '()';
-        case 'Int': case 'Bool': case 'Char': case 'Text': return String(item);
-        case 'List': case 'Set': return '[' + item.map(display).join(', ') + ']';
-        case 'Tuple': return '(' + item.map(display).join(', ') + ')';
-        case 'Grid': return item.map(row => row.map(display).join(' ')).join('\n');
-        case 'Record': return (item.type?.split('::').pop() ?? '') + '{' +
-            Object.entries(item.fields).map(([k,v]) => k + ': ' + display(v)).join(', ') + '}';
-        case 'Map': return '{' + item.map(([k,v]) => display(k) + ': ' + display(v)).join(', ') + '}';
-        case 'Range': return item.join('..');
-        case 'Variant': return item.tag + (item.args.length ? '(' + item.args.map(display).join(', ') + ')' : '');
-        default: return JSON.stringify(value);
-    }
-}
-
-function diagnostic({source, data, phase, code, message}) {
-    const location = s => s.path + ':' + s.start.join(':');
-    let text = `${location(source)}  [${phase}/${code}] ${message}`;
-    if (data) {
-        const indent = Math.max(0, data.start[1] - 1);
-        const sameLine = data.end[0] === data.start[0];
-        const width = sameLine ? Math.max(1, data.end[1] - data.start[1]) : 1;
-        text += `\n${location(data)}\n${data.excerpt}\n${' '.repeat(indent)}${'^'.repeat(width)}`;
-    }
-    return text;
-}
-
-async function asset(path) {
-    const response = await fetch(path);
-    if (!response.ok) throw Error(`Could not load ${path} (HTTP ${response.status}).`);
-    return response;
-}
-
 async function initialize() {
     try {
         // Keep the modules in memory so stopping a worker can be followed by a
         // fresh offline build, even when the browser cannot fetch scripts.
-        const [data, wasm, workerScript, adapterScript] = await Promise.all([
-            asset('./bundle.json').then(r => r.json()),
-            asset('./ravelc.wasm').then(r => r.arrayBuffer()).then(WebAssembly.compile),
-            asset('./demo-worker.mjs').then(r => r.text()),
-            asset('./compiler.mjs').then(r => r.text()),
-        ]);
+        const [data, tools] = await Promise.all([asset('./bundle.json').then(r => r.json()), loadToolchain()]);
         bundle = data;
-        runtime = wasm;
-        const script = source => URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
-        workerURL = script(workerScript);
-        adapterURL = script(adapterScript);
+        runtime = tools.compiler;
+        workerURL = tools.workerURL;
+        adapterURL = tools.adapterURL;
         picker.replaceChildren(...Object.entries(bundle.examples).map(([key, entry]) => new Option(entry.title, key)));
         const requested = new URLSearchParams(location.search).get('example');
         selectExample(Object.hasOwn(bundle.examples, requested) ? requested : starterKey);

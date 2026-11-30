@@ -30,19 +30,19 @@ def site():
 
 
 def check_docs(docs, base):
-    nav = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification"}
+    nav = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
     page_ids, links = {}, []
     examples = docs.request.get(urljoin(base, "bundle.json")).json()["examples"]
     for slug in ("index", *nav, "embedding", "release"):
         url = urljoin(base, f"{slug}.html")
         docs.goto(url)
-        menu = docs.get_by_role("navigation", name="Documentation")
+        menu = docs.get_by_role("navigation", name="Main")
         expect(menu.get_by_role("link")).to_have_text(list(nav.values()))
         assert menu.get_by_role("link").evaluate_all("nodes => nodes.map(n => n.getAttribute('href'))") == [f"{key}.html" for key in nav]
         expect(docs.locator("h1")).to_have_count(1)
         if slug in nav:
             expect(menu.locator('[aria-current="page"]')).to_have_text(nav[slug])
-        if slug != "index":
+        if slug not in ("index", "ide", "aoc"):
             title = docs.locator("h1")
             expect(docs).to_have_title(f"{title.inner_text()} · Ravel")
             assert title.bounding_box()["y"] < docs.locator(".contents").bounding_box()["y"]
@@ -128,7 +128,7 @@ with site() as base, sync_playwright() as playwright:
     expect(run).to_be_enabled()
     footer = page.locator("footer").bounding_box()
     assert abs(footer["y"] + footer["height"] - 1600) <= 1
-    page.get_by_role("navigation", name="Documentation").get_by_role("link", name="Tour", exact=True).click()
+    page.get_by_role("navigation", name="Main").get_by_role("link", name="Tour", exact=True).click()
     expect(page.get_by_role("heading", name="Tour", level=1)).to_be_visible()
 
     # Follow the same lesson links a reader uses and edit the programs they open.
@@ -154,7 +154,7 @@ with site() as base, sync_playwright() as playwright:
     editor.fill(editor.input_value().replace("quiet()", "listen()", 1))
     run.click()
     expect(output).to_have_text("Part 1: 98\nPart 2: 98")
-    page.get_by_role("navigation", name="Documentation").get_by_role("link", name="Features", exact=True).click()
+    page.get_by_role("navigation", name="Main").get_by_role("link", name="Features", exact=True).click()
     expect(page.get_by_role("heading", name="Features", level=1)).to_be_visible()
     for key in ("beacon-tape", "paper-folds", "signal-marker", "tide-crossing"):
         expect(page.locator(f'article a[href="index.html?example={key}#playground"]').first).to_be_attached()
@@ -176,6 +176,10 @@ with site() as base, sync_playwright() as playwright:
             run.click()
             expect(output).to_have_text("Part 1: 3\nPart 2: 0")
         page.go_back()
+    # Keep the expanded navigation inside tablet viewports as well as phone widths.
+    page.set_viewport_size({"width": 704, "height": 900})
+    github_link = page.locator("header .github").bounding_box()
+    assert github_link["x"] + github_link["width"] <= 704
     # Documentation colors are present even when page scripts are disabled.
     docs = browser.new_context(java_script_enabled=False, viewport={"width": 1920, "height": 1080}).new_page()
     for path, selector in [("guide.html", ".tok-builtin"), ("examples.html", ".tok-directive"), ("tour.html", ".tok-builtin"), ("features.html", ".tok-function"), ("spec.html", "pre.ebnf .tok-function")]:

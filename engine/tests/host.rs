@@ -61,3 +61,94 @@ fn debug_stop_inspects_captures_and_parameters() {
     );
     assert_eq!(stops[0]["n"], json!({"mutable":false,"value":{"Int":"3"}}));
 }
+
+#[test]
+fn replay_stops_in_imports_and_repeated_lines_with_live_values() {
+    let project = files(&[
+        ("main.rl", "import { add } from \"./math.rl\"\nvar total = 0\nfor n in [1, 2] {\n    total += add(n)\n}\npart 1 = total"),
+        ("math.rl", "let base = 4\nexport fn add(n: Int) {\n    base + n\n}"),
+    ]);
+    let program = compile_bundle(
+        "main.rl",
+        &project,
+        &files(&[(PRELUDE_PATH, "export let library_value = 90")]),
+    )
+    .unwrap();
+    let resources = Files::new();
+    let issue = |command| {
+        eval::debug::run(
+            &program,
+            &resources,
+            serde_json::from_value(command).unwrap(),
+        )
+        .unwrap()
+    };
+    let first = issue(json!({}));
+    assert_eq!(first["paused"]["index"], 1);
+    assert_eq!(first["paused"]["source"]["path"], "math.rl");
+    assert_eq!(
+        first["paused"]["locals"],
+        json!([{"name":"add","value":"<function>","mutable":false}])
+    );
+    let run_to = |index, line, path| {
+        issue(json!({"after":index, "mode":"continue","breakpoints":[{"path":path,"line":line}]}))
+    };
+    let mut index = 0;
+    for expected in ["1", "2"] {
+        let stopped = run_to(index, 3, "math.rl");
+        let pause = &stopped["paused"];
+        assert_eq!(pause["reason"], "breakpoint");
+        assert_eq!(pause["source"]["start"], json!([3, 5]));
+        let scope = pause["locals"].as_array().unwrap();
+        assert!(scope
+            .iter()
+            .any(|v| v["name"] == "n" && v["value"] == expected));
+        assert!(scope
+            .iter()
+            .any(|v| v["name"] == "base" && v["value"] == "4"));
+        assert!(scope.iter().all(|v| v["name"] != "library_value"));
+        index = pause["index"].as_u64().unwrap();
+    }
+    let final_stop = run_to(index, 6, "main.rl");
+    assert!(final_stop["paused"]["locals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["name"] == "total" && v["mutable"] == true && v["value"] == "11"));
+    let result = issue(json!({"mode":"step","after":final_stop["paused"]["index"]}));
+    assert_eq!(result, eval::run(&program, &resources).unwrap());
+}
+
+#[test]
+fn stepping_stops_before_failure_and_limits_long_runs_and_previews() {
+    let module = |source: &str| {
+        compile_bundle(
+            "main.rl",
+            &files(&[("main.rl", source)]),
+            &files(&[(PRELUDE_PATH, "")]),
+        )
+        .unwrap()
+    };
+    let program = module("let input = #resource(\"input.txt\")\npart 1 = 7 div 0");
+    let resources = files(&[("input.txt", &"🌲".repeat(20_000))]);
+    let issue = |command| {
+        eval::debug::run(
+            &program,
+            &resources,
+            serde_json::from_value(command).unwrap(),
+        )
+    };
+    let stopped = issue(json!({"after":1})).unwrap();
+    let text = stopped["paused"]["locals"][0]["value"].as_str().unwrap();
+    assert!(text.contains("…") && text.chars().count() < 100);
+    assert_eq!(issue(json!({"after":2})).unwrap_err().code, "arithmetic");
+    let endless = module("while true {}");
+    let pause = eval::debug::run(
+        &endless,
+        &resources,
+        serde_json::from_value(json!({"mode":"continue"})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pause["paused"]["reason"], "limit");
+    assert_eq!(pause["paused"]["source"]["start"], json!([1, 1]));
+}
