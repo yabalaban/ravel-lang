@@ -182,7 +182,7 @@ function openDayFromURL() {
         try { last = JSON.parse(localStorage.getItem('ravel:aoc:last-day')); } catch {}
         [y, d] = Array.isArray(last) && validDay(...last) ? last : [2021, 1];
     }
-    selectDay(y, d);
+    if (year !== y || day !== d) selectDay(y, d);
     const url = new URL(location.href);
     url.searchParams.set('year', y);
     url.searchParams.set('day', d);

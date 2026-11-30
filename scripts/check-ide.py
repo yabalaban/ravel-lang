@@ -167,6 +167,20 @@ def check_resizing(page):
     horizontal.press("ArrowUp")
     page.wait_for_function("h => document.querySelector('[data-pane=editor]').getBoundingClientRect().height < h - 1", arg=original_height)
     resized_height = source.bounding_box()["height"]
+    # Rotate through a phone-width viewport in the middle of this same session.
+    page.set_viewport_size({"width": 390, "height": 844})
+    check_stack(page, ["puzzle", "editor", "output", "locals"])
+    page.get_by_role("link", name="Jump to editor").click()
+    expect(source).to_be_focused()
+    expect(page.locator("#ide-status")).to_have_text("Paused")
+    expect(breakpoint).to_have_attribute("aria-pressed", "true")
+    page.locator("[data-pane=locals]").scroll_into_view_if_needed()
+    expect(page.locator("[data-pane=locals]")).to_be_in_viewport()
+    assert page.evaluate("scrollY > 0")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(vertical).to_be_visible()
+    assert abs(puzzle.bounding_box()["width"] - resized_width) < 2
+    assert abs(source.bounding_box()["height"] - resized_height) < 2
     expect(frame_heading).to_have_attribute("data-session", "original")
     expect(editor).to_have_value(program)
     expect(breakpoint).to_have_attribute("aria-pressed", "true")
@@ -229,25 +243,26 @@ def check_aoc(page, base):
     expect(page.locator("#ide-output")).to_have_text("Part 1: 111")
 
     page.set_viewport_size({"width": 390, "height": 844})
-    picker = page.get_by_role("combobox", name="Visible pane")
-    picker.select_option("locals")
-    expect(page.locator("#ide-locals")).to_be_visible()
-    expect(editor).to_be_hidden()
-    picker.select_option("output")
+    check_stack(page, ["puzzle", "editor", "output", "locals"])
+    expect(editor).to_have_value("part 1 = 111")
     expect(page.locator("#ide-output")).to_have_text("Part 1: 111")
-    expect(page.locator("#ide-output")).to_be_visible()
-    picker.select_option("editor")
-    expect(editor).to_be_visible()
-    expect(frame).to_be_hidden()
-    page.locator("#aoc-switch").click()
-    expect(frame).to_be_visible()
-    expect(editor).to_be_hidden()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.locator("#aoc-switch").click()
-    expect(editor).to_be_visible()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.goto(base + "ide.html")
     expect(editor).to_have_value("part 1 = 7")
+    check_stack(page, ["editor", "output", "locals"])
+
+
+def check_stack(page, order):
+    panes = page.locator("#dock-surface > [data-pane]:visible")
+    expect(panes).to_have_count(len(order))
+    assert panes.evaluate_all("els => els.map(el => el.dataset.pane)") == order
+    boxes = [pane.bounding_box() for pane in panes.all()]
+    x, width = boxes[0]["x"], boxes[0]["width"]
+    for previous, current in zip(boxes, boxes[1:]):
+        assert current["y"] >= previous["y"] + previous["height"]
+        assert abs(current["x"] - x) <= 1 and abs(current["width"] - width) <= 1
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    expect(page.get_by_role("separator")).to_have_count(0)
+    expect(page.locator("#dock-reset")).to_be_hidden()
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
