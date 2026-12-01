@@ -26,7 +26,7 @@ main:has(> .workspace) { width: min(98%, 156rem); }
 .workspace button, .workspace select { color: inherit; font: inherit; }
 .workspace button { cursor: pointer; }
 .workspace button:disabled { cursor: default; }
-.workspace [hidden], .workspace:not(.is-aoc) [data-aoc-only] { display: none !important; }
+.workspace [hidden] { display: none !important; }
 .workspace :is(a, button, input, select, textarea, pre):focus-visible {
   outline: 2px solid #426c3d;
   outline-offset: 2px;
@@ -37,7 +37,7 @@ main:has(> .workspace) { width: min(98%, 156rem); }
   font: 690 clamp(1.04rem, 1.5vw, 1.3rem)/1.15 var(--sans);
   letter-spacing: -.045em;
 }
-.workspace-toolbar, .layout-controls, .pane-actions, .editor-actions, .puzzle-picker {
+.workspace-toolbar, .layout-controls, .pane-actions, .editor-actions {
   display: flex; align-items: center;
 }
 .workspace-toolbar {
@@ -47,7 +47,7 @@ main:has(> .workspace) { width: min(98%, 156rem); }
   border: 1px solid #c9c8c355;
   border-radius: .57rem;
 }
-.workspace-toolbar button, .layout-controls button, #aoc-load,
+.workspace-toolbar button, .layout-controls button,
 .workspace .editor-actions button, .workspace .editor-new-file button {
   font: 560 .78rem/1.15 var(--sans);
   white-space: nowrap;
@@ -75,7 +75,6 @@ main:has(> .workspace) { width: min(98%, 156rem); }
 #ide-status { color: #52584d; font: .76rem/1.3 var(--mono); }
 .layout-controls { margin-left: auto; gap: .25rem; }
 .layout-controls button { background: #ffffff64; border-color: #a8aaa046; }
-.jump-to-editor { display: none; }
 
 .dock-surface {
   display: grid; grid-template-columns: 62fr 38fr; grid-template-rows: 1fr 1fr;
@@ -94,15 +93,10 @@ main:has(> .workspace) { width: min(98%, 156rem); }
   box-shadow: inset 0 1px 0 #fff, 0 1px 3px #3230281b;
 }
 /* Keep the default split visible while the interactive controller loads. */
-.is-aoc .dock-surface {
-  grid-template-columns: 42fr 29fr 29fr; grid-template-rows: 2fr 1fr;
-  grid-template-areas: "puzzle editor editor" "puzzle output locals";
-}
 .dock-pane:not([style]) { position: relative; }
 .editor-pane { grid-area: editor; }
 .output-pane { grid-area: output; }
 .locals-pane { grid-area: locals; }
-.puzzle-pane { grid-area: puzzle; }
 .dock-pane[style] { grid-area: auto; }
 .dock-pane.is-active, .dock-pane.is-focused {
   background: #fff;
@@ -163,7 +157,7 @@ main:has(> .workspace) { width: min(98%, 156rem); }
   color: #495243; font-size: .74rem; padding: .3rem .42rem;
 }
 .workspace .editor-new-file { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; padding: .4rem .65rem; border-bottom: 1px solid var(--stroke); }
-.workspace .editor-new-file input, .puzzle-picker input {
+.workspace .editor-new-file input {
   min-width: 0; max-width: 100%; padding: .32rem .5rem;
   border: 1px solid #b6baaf; border-radius: .34rem;
   background: #fff; color: var(--text); font: .8rem/1.35 var(--mono);
@@ -240,14 +234,6 @@ main:has(> .workspace) { width: min(98%, 156rem); }
 #ide-locals .bindings > div { display: grid; grid-template-columns: minmax(2.8rem, .8fr) minmax(0, 1.2fr); gap: .6rem; border-bottom: 1px solid #dde2d7; padding: .2rem 0; }
 #ide-locals dt { color: #315e77; }
 #ide-locals dd { margin: 0; color: #38452e; white-space: pre-wrap; }
-#aoc-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; color: var(--secondary); }
-.puzzle-picker { flex: none; flex-wrap: wrap; gap: .32rem .6rem; padding: .45rem .7rem; border-bottom: 1px solid var(--stroke); }
-.puzzle-picker label { display: inline-flex; align-items: center; gap: .28rem; color: var(--secondary); font-size: .75rem; }
-#aoc-year { width: 4.6rem; }
-#aoc-day { width: 3.2rem; }
-#aoc-load { background: #f6f8f0; border-color: #c9cfc1; color: #3e4e37; }
-#aoc-load:hover { background: #ecf1e2; }
-#aoc-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; background: #0f0f23; }
 
 .dock-divider { position: absolute; z-index: 2; border: 0; padding: 0; border-radius: .3rem; background: transparent; touch-action: none; }
 .dock-divider[data-axis=x] { cursor: col-resize; }
@@ -259,7 +245,6 @@ main:has(> .workspace) { width: min(98%, 156rem); }
 }
 .dock-divider[data-axis=y]::after { width: 1.65rem; height: 2px; }
 .dock-divider:hover::after, .dock-divider:focus-visible::after, .dock-divider:active::after { opacity: 1; background: #475d3e; }
-.dock-surface.is-resizing iframe { pointer-events: none; }
 
 @media (max-width: 54rem), (hover: none) and (pointer: coarse) and (max-height: 32rem) and (max-width: 64rem) {
   main:has(> .workspace) { width: 97%; }
@@ -272,17 +257,15 @@ main:has(> .workspace) { width: min(98%, 156rem); }
   .workspace-toolbar { order: 2; }
   #ide-status { margin-left: auto; }
   .layout-controls, .dock-divider, .dock-pane .pane-actions { display: none; }
-  .dock-surface, .is-aoc .dock-surface {
+  .dock-surface {
     display: flex; flex-direction: column; height: auto;
   }
   .dock-surface > .dock-pane {
     position: relative; flex: none; scroll-margin-top: 5rem;
   }
-  .puzzle-pane { height: clamp(16rem, 50svh, 33rem); }
   .editor-pane { height: clamp(20rem, 59svh, 42rem); }
   .output-pane, .locals-pane { min-height: 6rem; max-height: 48svh; }
   #ide-output, #ide-locals { flex: 1 1 auto; }
-  .jump-to-editor { display: inline; margin-left: auto; font-size: .75rem; }
 }
 @media (max-width: 38rem) {
   .workspace { padding: .55rem 0; }

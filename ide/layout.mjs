@@ -1,5 +1,5 @@
-// Resizing changes pane bounds in place. The editor, iframe and debugger stay mounted.
-const labels = {editor: 'Editor', puzzle: 'Puzzle', output: 'Output', locals: 'Locals'};
+// Resizing changes pane bounds in place. The editor and debugger stay mounted.
+const labels = {editor: 'Editor', output: 'Output', locals: 'Locals'};
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const gap = 10;
 
@@ -7,14 +7,14 @@ function setBox(element, {x, y, w, h}) {
     Object.assign(element.style, {left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px'});
 }
 
-export function initLayout(workspace, {aoc}) {
+export function initLayout(workspace) {
     const surface = workspace.querySelector('#dock-surface');
-    const ids = aoc ? ['puzzle', 'editor', 'output', 'locals'] : ['editor', 'output', 'locals'];
+    const ids = ['editor', 'output', 'locals'];
     const panes = new Map(ids.map(id => [id, surface.querySelector(`[data-pane="${id}"]`)]));
     // CSS owns the breakpoint, including short landscape phone screens.
     const stacked = () => getComputedStyle(surface).display === 'flex';
-    const storageKey = 'ravel.dock.v2.' + (aoc ? 'aoc' : 'ide');
-    const defaults = aoc ? {root:.42, inspector:.66, results:.5} : {root:.62, inspector:.5};
+    const storageKey = 'ravel.dock.v2.ide';
+    const defaults = {root:.62, inspector:.5};
     const ratios = {...defaults};
     try {
         const stored = JSON.parse(localStorage.getItem(storageKey));
@@ -70,11 +70,6 @@ export function initLayout(workspace, {aoc}) {
             if (inStack) zoom = null;
             else boxes[zoom] = rect;
             for (const bar of bars.values()) bar.hidden = true;
-        } else if (aoc) {
-            let solution, results;
-            [boxes.puzzle, solution] = split(rect, 'root', 'x', 230, 330, 'Resize puzzle and solution');
-            [boxes.editor, results] = split(solution, 'inspector', 'y', 170, 90, 'Resize editor and results');
-            [boxes.output, boxes.locals] = split(results, 'results', 'x', 150, 150, 'Resize output and locals');
         } else {
             let results;
             [boxes.editor, results] = split(rect, 'root', 'x', 270, 210, 'Resize editor and results');
@@ -133,7 +128,6 @@ export function initLayout(workspace, {aoc}) {
         if (!resize) return;
         const {key, original, bar, pointer} = resize;
         resize = null;
-        surface.classList.remove('is-resizing');
         if (bar.hasPointerCapture(pointer)) bar.releasePointerCapture(pointer);
         if (!commit) { ratios[key] = original; paint(); }
         else save();
@@ -145,9 +139,7 @@ export function initLayout(workspace, {aoc}) {
         if (!m) return;
         resize = {key, pointer:event.pointerId, bar, original:ratios[key], start:m.ratio,
             origin:m.axis === 'x' ? event.clientX : event.clientY};
-        surface.classList.add('is-resizing');
         bar.focus({preventScroll:true});
-        // Capture before crossing the external puzzle iframe.
         bar.setPointerCapture(event.pointerId);
     });
     surface.addEventListener('pointermove', updatePointer);

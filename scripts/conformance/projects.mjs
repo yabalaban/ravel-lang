@@ -74,6 +74,12 @@ export async function projects() {
             run(answers(int(0), int(0)), input('')),
             run(answers(int(4), int(22)), input('L50\nL1000\nR1000\nL1\nR1\n')),
             run(answers(int(2), int(2)), input('R50\r\nL0\r\nR101\r\n'))),
+        await example('Docs06', 'metered-billing',
+            run(answers(int(272), int(112)), {'meters.txt': '0\n10\n30\n31\n'}),
+            run(errRun('requirement'), {'meters.txt': '-1\n'})),
+        await example('Docs07', 'packet-stream',
+            run(answers(int(8), int(8)), {'packets.txt': '0x7\n2x4\n'}),
+            run(errRun('requirement'), {'packets.txt': '-1x3\n'})),
         project('C04', 'floor division and exact integers', `part 1 = 9223372036854775807 + 1
 part 2 = -1 div 5
 part 3 = -1 % 5

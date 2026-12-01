@@ -1,4 +1,4 @@
-"""Exercise the built IDE and AoC workspace through Chromium, including the Wasm debugger."""
+"""Exercise the browser IDE, resizable panes, and Wasm debugger in Chromium."""
 import os
 import re
 import shutil
@@ -155,47 +155,42 @@ def check_ide(page, base):
 
 
 def check_resizing(page):
-    # Keep a marker inside the official-site fixture: even reparenting an iframe
-    # under the same URL can reload it. Resizing must also preserve a paused run.
-    puzzle = page.locator('[data-pane="puzzle"]')
     source = page.locator('[data-pane="editor"]')
+    output = page.locator('[data-pane="output"]')
     editor = source.locator(".editor-input")
-    frame_heading = page.frame_locator("#aoc-frame").locator("h1")
-    frame_heading.evaluate('node => node.dataset.session = "original"')
     program = "let amount = 3\npart 1 = amount + 7"
     editor.fill(program)
     breakpoint = source.locator('.editor-line[data-line="2"]')
-    breakpoint.click()
+    if breakpoint.get_attribute("aria-pressed") != "true":
+        breakpoint.click()
     page.locator("#ide-debug").click()
     expect(page.locator("#ide-status")).to_have_text("Paused")
     page.locator("#ide-continue").click()
     expect(page.locator("#ide-location")).to_have_text(re.compile(r"main\.rl:2:"))
 
-    # Grow the puzzle split with the keyboard, then drag its divider over the iframe.
+    # Resize the editor by keyboard and pointer while execution is paused.
     vertical = page.locator('[role="separator"][aria-orientation="vertical"]').first
     expect(vertical).to_be_visible()
-    original_width = puzzle.bounding_box()["width"]
+    original_width = source.bounding_box()["width"]
     vertical.press("ArrowRight")
-    page.wait_for_function("w => document.querySelector('[data-pane=puzzle]').getBoundingClientRect().width > w + 1", arg=original_width)
+    page.wait_for_function("w => document.querySelector('[data-pane=editor]').getBoundingClientRect().width > w + 1", arg=original_width)
     ridge = vertical.bounding_box()
     x, y = ridge["x"] + ridge["width"] / 2, ridge["y"] + ridge["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x - 100, y, steps=8)
     page.mouse.up()
-    page.wait_for_function("w => document.querySelector('[data-pane=puzzle]').getBoundingClientRect().width < w - 10", arg=original_width)
-    resized_width = puzzle.bounding_box()["width"]
+    page.wait_for_function("w => document.querySelector('[data-pane=editor]').getBoundingClientRect().width < w - 10", arg=original_width)
+    resized_width = source.bounding_box()["width"]
 
     horizontal = page.locator('[role="separator"][aria-orientation="horizontal"]').first
-    original_height = source.bounding_box()["height"]
+    original_height = output.bounding_box()["height"]
     horizontal.press("ArrowUp")
-    page.wait_for_function("h => document.querySelector('[data-pane=editor]').getBoundingClientRect().height < h - 1", arg=original_height)
-    resized_height = source.bounding_box()["height"]
+    page.wait_for_function("h => document.querySelector('[data-pane=output]').getBoundingClientRect().height < h - 1", arg=original_height)
+    resized_height = output.bounding_box()["height"]
     # Rotate through a phone-width viewport in the middle of this same session.
     page.set_viewport_size({"width": 390, "height": 844})
-    check_stack(page, ["puzzle", "editor", "output", "locals"])
-    page.get_by_role("link", name="Jump to editor").click()
-    expect(source).to_be_focused()
+    check_stack(page, ["editor", "output", "locals"])
     expect(page.locator("#ide-status")).to_have_text("Paused")
     expect(breakpoint).to_have_attribute("aria-pressed", "true")
     page.locator("[data-pane=locals]").scroll_into_view_if_needed()
@@ -203,9 +198,8 @@ def check_resizing(page):
     assert page.evaluate("scrollY > 0")
     page.set_viewport_size({"width": 1440, "height": 900})
     expect(vertical).to_be_visible()
-    assert abs(puzzle.bounding_box()["width"] - resized_width) < 2
-    assert abs(source.bounding_box()["height"] - resized_height) < 2
-    expect(frame_heading).to_have_attribute("data-session", "original")
+    assert abs(source.bounding_box()["width"] - resized_width) < 2
+    assert abs(output.bounding_box()["height"] - resized_height) < 2
     expect(editor).to_have_value(program)
     expect(breakpoint).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#ide-status")).to_have_text("Paused")
@@ -217,62 +211,13 @@ def check_resizing(page):
     page.reload()
     expect(page.locator("#ide-run")).to_be_enabled()
     expect(editor).to_have_value(program)
-    assert abs(puzzle.bounding_box()["width"] - resized_width) < 2
-    assert abs(source.bounding_box()["height"] - resized_height) < 2
+    assert abs(source.bounding_box()["width"] - resized_width) < 2
+    assert abs(output.bounding_box()["height"] - resized_height) < 2
     vertical.dblclick()
-    assert abs(puzzle.bounding_box()["width"] - original_width) < 2
-    assert abs(source.bounding_box()["height"] - resized_height) < 2
+    assert abs(source.bounding_box()["width"] - original_width) < 2
+    assert abs(output.bounding_box()["height"] - resized_height) < 2
     page.locator("#dock-reset").click()
-    assert abs(source.bounding_box()["height"] - original_height) < 2
-
-
-def check_aoc(page, base):
-    # Render a cross-origin document without making CI depend on AoC's availability or content.
-    page.route("https://adventofcode.com/**", lambda route: route.fulfill(
-        content_type="text/html", body="<h1>Public puzzle fixture</h1>"))
-    page.goto(base + "aoc.html?year=2024&day=1")
-    frame = page.locator("#aoc-frame")
-    editor = page.locator(".editor-input")
-
-    def puzzle(day):
-        url = f"https://adventofcode.com/2024/day/{day}"
-        expect(frame).to_have_attribute("src", url)
-        expect(page.locator("#aoc-open")).to_have_attribute("href", url)
-        expect(page.frame_locator("#aoc-frame").get_by_role("heading", name="Public puzzle fixture")).to_be_visible()
-
-    def select_day(day):
-        page.locator("#aoc-day").fill(str(day))
-        page.locator("#aoc-load").click()
-        puzzle(day)
-
-    puzzle(1)
-    left, right = frame.bounding_box(), editor.bounding_box()
-    assert left["x"] + left["width"] <= right["x"]
-    check_resizing(page)
-    editor.fill("part 1 = 111")
-    select_day(2)
-    expect(editor).not_to_have_value("part 1 = 111")
-    editor.fill("part 1 = 222")
-    page.reload()
-    puzzle(2)
-    expect(editor).to_have_value("part 1 = 222")
-    # Leaving a paused day releases its session and restores the other day's program.
-    page.locator("#ide-debug").click()
-    expect(page.locator("#ide-status")).to_have_text("Paused")
-    select_day(1)
-    expect(editor).to_have_value("part 1 = 111")
-    expect(page.locator("#ide-step")).to_be_disabled()
-    expect(page.locator("#ide-location")).to_be_empty()
-    page.locator("#ide-run").click()
-    expect(page.locator("#ide-output")).to_have_text("Part 1: 111")
-
-    page.set_viewport_size({"width": 390, "height": 844})
-    check_stack(page, ["puzzle", "editor", "output", "locals"])
-    expect(editor).to_have_value("part 1 = 111")
-    expect(page.locator("#ide-output")).to_have_text("Part 1: 111")
-    page.goto(base + "ide.html")
-    expect(editor).to_have_value("part 1 = 7")
-    check_stack(page, ["editor", "output", "locals"])
+    assert abs(output.bounding_box()["height"] - original_height) < 2
 
 
 def check_stack(page, order):
@@ -308,10 +253,10 @@ if __name__ == "__main__":
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 base = f"http://127.0.0.1:{server.server_port}/"
                 check_ide(page, base)
-                check_aoc(page, base)
+                check_resizing(page)
                 assert not errors, errors
                 browser.close()
         finally:
             server.shutdown()
             thread.join()
-    print("IDE completion, editing, debugger, resizable panes and AoC workspaces passed.")
+    print("IDE completion, editing, debugger, and resizable panes passed.")

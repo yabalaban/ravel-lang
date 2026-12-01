@@ -80,6 +80,9 @@ footer>div{display:flex;align-items:center;gap:.7rem 1.5rem;flex-wrap:wrap}foote
 .contents a:hover{text-decoration:underline}
 .doc-intro{grid-area:intro}.doc-body{grid-area:body}.doc-intro,.doc-body{max-width:55rem;min-width:0}article h1{font-size:clamp(2.8rem,5vw,4.8rem)}
 .doc-body h2{margin:2.8rem 0 .8rem;scroll-margin-top:1rem}
+.example-index{list-style:none;padding:0;margin:1.5rem 0}
+.example-index li{padding:.55rem 0;border-top:1px solid var(--rule)}
+.example-index strong{display:block;margin-bottom:.15rem}
 article blockquote{margin:1.25rem 0;padding:.7rem 1rem;border-inline-start:3px solid #768b50;background:#ebeedf}
 article blockquote p{margin:0}
 article h3{font-size:1.1rem;margin:1.5rem 0 .4rem}

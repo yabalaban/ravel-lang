@@ -2,7 +2,7 @@
 
 Ravel is a small programming language with exact integers, composable text patterns, and a standard library written in Ravel. Use the same pattern to parse input, match a value, or select items from a collection. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
 
-**[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [AoC workspace](https://yabalaban.github.io/ravel-lang/aoc.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md) · [Library reference](https://yabalaban.github.io/ravel-lang/library.html)**
+**[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md) · [Library reference](https://yabalaban.github.io/ravel-lang/library.html)**
 
 ```rl
 let depths = #resource("depths.txt").parse { lines { int } }
@@ -31,7 +31,7 @@ target/release/ravel run examples/maze/main.rl
 target/release/ravel build examples/maze/main.rl -o maze.wasm
 ```
 
-Each fixture directory contains source, input, and expected answers. The assembly example imports its text pattern from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Read either traversal in Ravel. [Breadth-first search](std/graph/bfs.rl) · [Dijkstra’s algorithm](std/graph/dijkstra.rl)
+Each fixture directory contains source, sample data where needed, and expected answers. [Metered billing](examples/metered-billing) exports and imports its own syntax. [Run-length packets](examples/packet-stream) implements an iterator for a generic stream. The assembly example imports its text pattern from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Read either traversal in Ravel. [Breadth-first search](std/graph/bfs.rl) · [Dijkstra’s algorithm](std/graph/dijkstra.rl)
 
 `run` prints ordered, tagged JSON answers. A language failure exits with status 1 and writes a diagnostic to stderr. `build` only reads source files. A host supplies puzzle input when running the resulting module.
 
