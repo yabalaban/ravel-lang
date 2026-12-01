@@ -32,6 +32,8 @@ jobs:
           python -m pip install playwright==1.62.0
           python scripts/check-playground.py
           python scripts/check-ide.py
+      - name: Package the VS Code extension
+        run: sh scripts/package-vscode.sh _site/ravel-language.vsix
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

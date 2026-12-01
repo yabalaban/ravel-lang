@@ -1,0 +1,20 @@
+{
+  "name": "Ravel",
+  "scopeName": "source.ravel",
+  "patterns": [
+    { "name": "comment.line.double-slash.ravel", "match": "//.*$" },
+    { "name": "string.quoted.double.ravel", "begin": "\"", "end": "\"|$", "patterns": [{ "include": "#escape" }] },
+    { "name": "string.quoted.single.ravel", "begin": "'", "end": "'|$", "patterns": [{ "include": "#escape" }] },
+    { "name": "keyword.control.directive.ravel", "match": "#resource\\b" },
+    { "name": "constant.language.ravel", "match": "\\b(?:true|false)\\b" },
+    { "name": "constant.numeric.integer.ravel", "match": "\\b[0-9](?:_?[0-9])*\\b" },
+    { "name": "keyword.control.ravel", "match": "\\b(?:import|from|export|type|let|var|fn|extension|part|return|if|else|while|for|case|in|break|continue|yield|collect|match|grammar|expect|and|or|not|div|where|count|sum|any|all|graph|digraph|default)\\b" },
+    { "name": "support.function.ravel", "match": "\\b(?:int|ident|hspace|rest|chars|parse|scan|many|line|lines|section|sections|words|sep)\\b" },
+    { "name": "entity.name.type.ravel", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
+    { "name": "entity.name.function.ravel", "match": "\\b[a-z_][A-Za-z0-9_]*(?=[ \\t]*\\()" },
+    { "name": "keyword.operator.ravel", "match": "=>|->|--|\\.\\.|==|!=|<=|>=|\\+=|-=|[=+*%!<>|-]" }
+  ],
+  "repository": {
+    "escape": { "name": "constant.character.escape.ravel", "match": "\\\\(?:u\\{[0-9a-fA-F]{1,6}\\}|.)" }
+  }
+}
