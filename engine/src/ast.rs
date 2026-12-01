@@ -44,6 +44,9 @@ pub struct Arm(
 pub type Rule = (Seq, Option<Expr>);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Module {
+    // Parse-time exports for checking selective imports; absent from checked images.
+    #[serde(skip)]
+    pub(crate) fragments: std::collections::BTreeSet<String>,
     pub imports: Vec<Node<Import>>,
     pub body: Block,
 }
@@ -63,6 +66,9 @@ pub enum T {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum TypeDef {
+    Alias(Ty),
+    Opaque,
+    OpaqueRecord(Vec<(String, Ty)>),
     Record(Vec<(String, Ty)>),
     Variant(Vec<(String, Vec<Ty>)>),
 }

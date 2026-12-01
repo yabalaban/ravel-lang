@@ -364,7 +364,7 @@ impl Machine<'_, '_> {
                     )),
                     "chars" => Ok((
                         limit,
-                        Some(Value::List(Rc::new(
+                        Some(Value::Array(Rc::new(
                             text.chars().map(Value::Char).collect(),
                         ))),
                     )),

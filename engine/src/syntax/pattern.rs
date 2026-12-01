@@ -97,7 +97,7 @@ impl Parser {
                 self.at = next + 1;
                 self.lines();
                 G::Bind(name, Box::new(self.term(false)?))
-            } else if self.forms.get(&name).is_some_and(|form| {
+            } else if self.forms.rules.get(&name).is_some_and(|form| {
                 (!form.receiver && word == "{")
                     || (form.receiver
                         && word == "("

@@ -75,7 +75,7 @@ impl Cx<'_> {
                     self.error(imp.span, "module", format!("missing import {path}"))
                 })?;
             for n in &imp.kind.names {
-                let mut found = false;
+                let mut found = self.p.modules[&path].fragments.contains(n);
                 if let Some(def) = exports.constraints.get(n) {
                     if self.scope().types.contains_key(n) {
                         return Err(self.error(
@@ -159,6 +159,15 @@ impl Cx<'_> {
                     if imp.kind.exported {
                         published.methods.insert(method.clone(), v.clone());
                     }
+                    if method.contains('#')
+                        && self
+                            .scope()
+                            .methods
+                            .get(method)
+                            .is_some_and(|present| present.method_target == v.method_target)
+                    {
+                        continue;
+                    }
                     if self
                         .scope()
                         .methods
@@ -185,7 +194,7 @@ impl Cx<'_> {
         for st in &m.body {
             let host_visible = self.path == self.p.entry || matches!(st.kind, S::Export(_));
             let st = unexport(st);
-            if let S::Type(n, ps, _) = &st.kind {
+            if let S::Type(n, ps, def) = &st.kind {
                 if !upper(n)
                     || ps.iter().any(|p| !upper(p))
                     || ps.iter().collect::<Set<_>>().len() != ps.len()
@@ -198,22 +207,23 @@ impl Cx<'_> {
                 }
                 if matches!(
                     n.as_str(),
-                    "Unit"
-                        | "Int"
-                        | "Text"
-                        | "Char"
-                        | "Bool"
-                        | "Range"
-                        | "List"
-                        | "Set"
-                        | "Map"
-                        | "Graph"
-                        | "Grid"
-                        | "Grammar"
+                    "Unit" | "Int" | "Char" | "Bool" | "Array" | "OrderedMap"
                 ) {
                     return Err(self.error(st.span, "type", format!("{n} is a primitive type")));
                 }
                 let id = format!("{}::{n}", self.path);
+                if matches!(def, TypeDef::Opaque) && !self.path.starts_with("std/") {
+                    return Err(self.error(
+                        st.span,
+                        "type",
+                        "opaque representation declarations require a standard-library module",
+                    ));
+                }
+                match id.as_str() {
+                    TEXT_TYPE => self.require_opaque(&id, 0, st.span)?,
+                    crate::GRAMMAR_TYPE => self.require_opaque(&id, 1, st.span)?,
+                    _ => {}
+                }
                 self.add_type(n, id.clone(), st.span)?;
                 let vars = ps
                     .iter()
@@ -227,6 +237,9 @@ impl Cx<'_> {
                 self.decls.insert(
                     id,
                     Decl {
+                        field_owner: matches!(def, TypeDef::OpaqueRecord(_))
+                            .then(|| self.path.clone()),
+                        alias: None,
                         host_visible,
                         represented: Set::new(),
                         key_params: Set::new(),
@@ -237,6 +250,7 @@ impl Cx<'_> {
                 );
             }
         }
+        self.resolve_aliases(m)?;
         for st in &m.body {
             let st = unexport(st);
             if let S::Type(n, ps, def) = &st.kind {
@@ -248,7 +262,9 @@ impl Cx<'_> {
                     .zip(vs.iter().copied().map(Y::Var))
                     .collect();
                 match def {
-                    TypeDef::Record(fs) => {
+                    TypeDef::Opaque => {}
+                    TypeDef::Alias(_) => {}
+                    TypeDef::Record(fs) | TypeDef::OpaqueRecord(fs) => {
                         let fields = self.declared_fields(fs, Some(&params))?;
                         self.decls.get_mut(&id).unwrap().fields = Some(fields);
                     }
@@ -594,7 +610,7 @@ impl Cx<'_> {
                 let intrinsic = match (&st.kind, &e.kind) {
                     (S::Let(_, None, _), E::Name(n))
                         if top
-                            && self.path == crate::INTRINSIC_PATH
+                            && crate::runtime_module(&self.path)
                             && matches!(p.kind, P::Name(_))
                             && self.find(n).is_none()
                             && crate::builtins::primitive(n) =>

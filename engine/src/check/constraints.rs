@@ -37,6 +37,7 @@ impl Cx<'_> {
 
     fn obligation(&self, kind: Check, args: Vec<Y>, span: Range) -> Req {
         Req {
+            access: self.path.clone(),
             kind,
             args,
             span,
@@ -56,18 +57,7 @@ impl Cx<'_> {
             || self.constraint(name).is_some()
             || matches!(
                 name,
-                "Int"
-                    | "Char"
-                    | "Text"
-                    | "Unit"
-                    | "Bool"
-                    | "Range"
-                    | "List"
-                    | "Map"
-                    | "Set"
-                    | "Grammar"
-                    | "Grid"
-                    | "Graph"
+                "Int" | "Char" | "Unit" | "Bool" | "Array" | "OrderedMap"
             )
         {
             return Err(self.error(span, "type", format!("duplicate type or constraint {name}")));
@@ -235,6 +225,9 @@ impl Cx<'_> {
         }
         obligations.push(self.obligation(Check::Bound, vec![receiver], t.span));
         for mut req in def.requirements {
+            // A constraint describes a signature. The function using it gets
+            // its own module's access to the receiver's representation.
+            req.access = self.path.clone();
             req.path = self.path.clone();
             req.span = t.span;
             req.args = req.args.iter().map(|a| a.replace(&sub)).collect();
@@ -525,7 +518,7 @@ impl Cx<'_> {
             return Ok(true);
         }
         if let Some(field) = self
-            .fields(receiver)
+            .fields_from(receiver, &req.access)
             .and_then(|fs| fs.get(&op.name).cloned())
         {
             if op.labels.iter().any(Option::is_some) {

@@ -1,4 +1,4 @@
-use ravel_engine::{compile_bundle, eval::run, Diagnostic, Files};
+use ravel_engine::{compile_bundle, eval::run, Diagnostic, Files, PRELUDE_PATH};
 use serde_json::{json, Value};
 
 fn execute(source: &str) -> Result<Vec<Value>, Diagnostic> {
@@ -116,5 +116,82 @@ fn search_and_grid_requirements_fail_with_diagnostics() {
     ] {
         let err = execute(source).unwrap_err();
         assert_eq!((err.phase, err.code), ("run", code), "{source}: {err:?}");
+    }
+}
+
+#[test]
+fn grid_storage_uses_nominal_identity_and_writes_nested_values() {
+    let output = execute(
+        r#"
+let inside = [[4, 5], [6, 7]].grid()
+let original: Grid<Grid<Int>> = [[inside]].grid()
+var changed = original
+changed[(0, 0)][(1, 1)] += 5
+part 1 = original[(0, 0)][(1, 1)]
+part 2 = changed[(0, 0)]
+part 3 = inside.len()
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        vec![
+            int(7),
+            json!({"Grid": [[int(4), int(5)], [int(6), int(12)]]}),
+            int(4),
+        ]
+    );
+
+    let empty = Files::from([(PRELUDE_PATH.into(), String::new())]);
+    for ty in ["Grid", "Graph"] {
+        let sources = Files::from([("main.rl".into(), format!("fn test(_ x:{ty}<Int>) {{ 1 }}"))]);
+        let err = compile_bundle("main.rl", &sources, &empty).unwrap_err();
+        assert_eq!((err.phase, err.code), ("compile", "type"));
+        let local = Files::from([(
+            "main.rl".into(),
+            format!(
+                "type {ty}<T> = {{ value:T }}\nlet x: {ty}<Int> = {ty} {{ value: 2 }}\npart 1 = x"
+            ),
+        )]);
+        let compiled = compile_bundle("main.rl", &local, &empty).unwrap();
+        let output = run(&compiled, &Files::new()).unwrap();
+        assert_eq!(
+            output["parts"][0]["value"]["Record"]["type"],
+            format!("main.rl::{ty}")
+        );
+    }
+}
+
+#[test]
+fn graph_storage_keeps_order_and_stays_private_at_the_host_boundary() {
+    let result = execute("let g = digraph { 3; 2 -> 1; 2 -> 1; 1 -> 2; }\npart 1 = g.vertices()\npart 2 = g.neighbors(2)").unwrap();
+    assert_eq!(
+        result,
+        vec![
+            json!({"List":[int(3), int(2), int(1)]}),
+            json!({"List":[int(1)]})
+        ]
+    );
+    let err = execute("part 1 = graph { 1 -- 2; }").unwrap_err();
+    assert_eq!((err.phase, err.code), ("compile", "type"));
+}
+
+#[test]
+fn source_grid_and_graph_hide_representation_outside_their_module() {
+    for source in [
+        "let bad = Grid { rows:[[1], []] }",
+        "let good = [[1]].grid()\npart 1 = good.rows",
+        "let good = [[1]].grid()\nlet {rows} = good",
+        "let good = [[1]].grid()\nlet rows_of = x => x.rows\npart 1 = rows_of(good)",
+        "var good = [[1]].grid()\ngood.rows[0] = [1,2]",
+        "var g = graph { 1 -- 2; }\ng.adjacency = g.adjacency",
+        "let g = graph { 1 -- 2; }\nlet bad = Graph { adjacency:g.adjacency }",
+    ] {
+        let error = execute(source).expect_err(source);
+        assert_eq!(
+            (error.phase, error.code),
+            ("compile", "type"),
+            "{source}: {error:?}"
+        );
     }
 }

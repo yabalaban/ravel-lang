@@ -8,9 +8,12 @@ fn project(source: &str, library: &str, more: &[(&str, &str)]) -> Result<(), Dia
         "main.rl",
         &modules,
         &Files::from([
-            (PRELUDE_PATH.into(), library.into()),
+            (PRELUDE_PATH.into(), format!("export import {{Text}} from \"std/types.rl\"\nexport import {{List,Map}} from \"std/storage.rl\"\nexport import {{Set}} from \"std/sets.rl\"\n{library}")),
+            ("std/sets.rl".into(), "export type Set<T> = { entries: OrderedMap<T,Unit> }".into()),
+            ("std/storage.rl".into(), include_str!("../../std/storage.rl").into()),
+            ("std/types.rl".into(), include_str!("../../std/types.rl").into()),
             (
-                "std/intrinsic.rl".into(),
+                "std/runtime.rl".into(),
                 "export let raise_requirement = __fail".into(),
             ),
         ]),
@@ -28,7 +31,7 @@ fn polymorphic_values_and_nominals() {
         "type Box<T> = Wrap(T)\nlet a = Wrap(1)\nlet b = Wrap(true)\npart 1 = (a,b)",
         "type Box<T> = { item:T }\nfn unbox(_ b) { b.item }\npart 1 = (unbox(Box{item:1}),unbox({item:true}))",
         "fn first(_ xs) { xs[0] }\npart 1 = (first([true]), first([42]))",
-        "type Box<T> = { value: T }\nfn box(_ x:Box<Grid<Grid<Int>>>) { x.value[(0,0)][(0,0)] }",
+        "type Box<T> = { value:T }\nfn box(_ x:Box<Box<Box<Int>>>) { x.value.value.value }",
         "part 1 = {x:1,y:true} == {y:true,x:1}",
     ]{check(good).unwrap_or_else(|e|panic!("{good}: {e:?}"));}
 }
@@ -89,7 +92,7 @@ fn forward_function_references_instantiate_independently() {
 }
 #[test]
 fn diverging_expressions_are_valid_in_any_result_context() {
-    let std = r#"import { raise_requirement } from "./intrinsic.rl"
+    let std = r#"import { raise_requirement } from "./runtime.rl"
 export fn fail(_ x: Text) { raise_requirement(x) }"#;
     for good in [
         "part 1 = fail(\"x\")",
@@ -118,7 +121,7 @@ fn import_type_with_same_spelling_as_constructor() {
 fn unused_annotations_and_nominal_types_require_hashable_keys() {
     for source in [
         "fn f(_ x: Map<List<Int>,Bool>) { 0 }",
-        "fn f(_ x: fn(Set<Grid<Int>>) -> Bool) { 0 }",
+        "type Rows<T> = { data:List<T> }\nfn f(_ x: fn(Set<Rows<Int>>) -> Bool) { 0 }",
         "type Wrapped = { fields: List<Map<{bad:List<Int>},Int>> }",
         "type V = Empty | Has(Set<List<Text>>)",
         "type Inner<K> = { values: Map<K,Int> }\ntype Outer<T> = Value(T) | Indirect(Inner<T>)\nfn f(_ x:Outer<List<Int>>) { 0 }",

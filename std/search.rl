@@ -1,3 +1,4 @@
+import { List, Map } from "./storage.rl"
 import { Option, map, set, len, add, fail } from "./collections.rl"
 import { push, pop_last, reversed } from "./list.rl"
 

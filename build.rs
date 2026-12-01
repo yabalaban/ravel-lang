@@ -4,6 +4,8 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     for path in [
         "engine/src",
+        "engine/build.rs",
+        "std",
         "engine/Cargo.toml",
         "runtime/src",
         "runtime/Cargo.toml",

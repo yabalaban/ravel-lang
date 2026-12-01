@@ -1,53 +1,68 @@
-// Used by the live editor and by the static documentation build.
+// Used by the live editors and the static documentation build.
 const keywords = new Set(
     'import from export type constraint let var fn extension readonly part return if else while for case in break continue yield collect match pattern syntax expect and or not div where count any all default'.split(' ')
 );
-const primitives = new Set('sum int ident hspace rest chars parse scan many line lines section sections words sep'.split(' '));
-const syntaxForms = new Set('graph digraph order matching select'.split(' '));
-const orderDirection = /(?<=\border\s*\{\s*)(?:ascending|descending)\b/y;
-const beforeBrace = /[ \t]*\{/y;
-const beforeColon = /[ \t]*:/y;
-const tokens = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#resource\b|[A-Za-z_][A-Za-z0-9_]*|\d[\d_]*|=>|->|--|\.\.|==|!=|<=|>=|\+=|-=|[=+*%!<>|\-]/g;
+const patternTerms = new Set('int ident hspace rest chars'.split(' '));
+const tokens = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#resource\b|[A-Za-z_][A-Za-z0-9_]*|\d[\d_]*|=>|->|--|\.\.|==|!=|<=|>=|\+=|-=|[{}();,.:=+*%!<>|\-]/g;
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-const beforeCall = /[ \t]*\(/y;
-const beforeDefinition = /[ \t]*=/y;
+const beforeCall = /\s*\(/y, beforeBrace = /\s*\{/y;
+const beforeColon = /[ \t]*:/y, beforeDefinition = /[ \t]*=/y;
 
-function category(word, source, end, language) {
-    if (word.startsWith('//')) return 'comment';
-    if (word[0] === '"' || word[0] === "'") return 'string';
-    if (/^\d/.test(word)) return 'number';
-    if (word[0] === '#') return 'directive';
-    if (!/^[A-Za-z_]/.test(word)) return 'operator';
-    if (language === 'ebnf') {
-        beforeDefinition.lastIndex = end;
-        return beforeDefinition.test(source) ? 'function' : '';
+export function highlightVocabulary(items = [], target = name => name) {
+    const forms = new Map(), functions = new Set(), patternForms = new Set();
+    for (const item of items) {
+        if (item.kind === 'syntax' || item.kind === 'receiverSyntax') {
+            forms.set(item.name, new Set(item.starters));
+            if (item.captures.some(c => target(c) === '__pattern')) patternForms.add(item.name);
+        }
+        else if (item.kind === 'function') functions.add(item.name);
     }
-    if (word === 'true' || word === 'false') return 'literal';
-    if (keywords.has(word)) return 'keyword';
-    if (word === 'ascending' || word === 'descending') {
-        orderDirection.lastIndex = end - word.length;
-        if (orderDirection.test(source)) return 'keyword';
-    }
-    beforeBrace.lastIndex = end;
-    if (primitives.has(word) || (syntaxForms.has(word) && beforeBrace.test(source))) return 'builtin';
-    beforeColon.lastIndex = end;
-    if (/^[a-z_]/.test(word) && beforeColon.test(source)) return 'parameter';
-    if (/^[A-Z]/.test(word)) return 'type';
-    beforeCall.lastIndex = end;
-    return beforeCall.test(source) ? 'function' : '';
+    return {forms, functions, patternForms};
 }
+const empty = highlightVocabulary();
 
-export function highlight(source, language = 'rl') {
-    let cursor = 0;
-    let result = '';
+export function highlight(source, language = 'rl', vocabulary = empty) {
+    let cursor = 0, result = '', prev, last, expectingBody;
+    const scopes = [];
+    let typeDeclaration = false;
     for (const match of source.matchAll(tokens)) {
-        const word = match[0];
-        const end = match.index + word.length;
-        const kind = category(word, source, end, language);
-        result += escape(source.slice(cursor, match.index));
-        const text = escape(word);
-        result += kind ? `<span class="tok-${kind}">${text}</span>` : text;
+        const token = match[0], end = match.index + token.length;
+        beforeDefinition.lastIndex = beforeCall.lastIndex = beforeBrace.lastIndex = beforeColon.lastIndex = end;
+        const scope = scopes.at(-1);
+        let kind = '';
+        if (token.startsWith('//')) kind = 'comment';
+        else if (/^["']/.test(token)) kind = 'string';
+        else if (/^\d/.test(token)) kind = 'number';
+        else if (token[0] === '#') kind = 'directive';
+        else if (/^[A-Za-z_]/.test(token)) {
+            if (language === 'ebnf') kind = beforeDefinition.test(source) ? 'function' : '';
+            else if (token === 'true' || token === 'false') kind = 'literal';
+            else if (keywords.has(token) || (token === 'fragment' && last === 'syntax' && /^\s+[a-z_]\w*\s*=/.test(source.slice(end)))) kind = 'keyword';
+            else if ((token === 'opaque' || token === 'alias') && (last === '=' || last === '>=') && typeDeclaration) kind = 'keyword';
+            else if (last === '{' && vocabulary.forms.get(prev)?.has(token)) kind = 'keyword';
+            else if (last === '=' && scope?.clause && !scope.projection) kind = 'builtin';
+            else if (patternTerms.has(token) && scope?.pattern && !scope.projection) kind = 'builtin';
+            else if ((vocabulary.forms.has(token) && (beforeBrace.test(source) || beforeCall.test(source))) ||
+                     (vocabulary.functions.has(token) && beforeCall.test(source))) kind = 'builtin';
+            else if (beforeColon.test(source) && /^[a-z_]/.test(token)) kind = 'parameter';
+            else if (/^[A-Z]/.test(token)) kind = 'type';
+            else { beforeCall.lastIndex = end; if (beforeCall.test(source)) kind = 'function'; }
+        } else if (!/^[{}();,.:]$/.test(token)) kind = 'operator';
+        result += escape(source.slice(cursor, match.index)) + (kind ? `<span class="tok-${kind}">${escape(token)}</span>` : escape(token));
         cursor = end;
+        if (kind === 'comment') continue;
+        if (last === '=' || last === '>=' || !/^(?:[A-Z]\w*|[<>,=]|>=)$/.test(token)) typeDeclaration = false;
+        if (token === 'type') typeDeclaration = true;
+        if (token === 'syntax') expectingBody = true;
+        if (token === '=' && expectingBody) expectingBody = false;
+        if (token === '{') {
+            scopes.push({clause: expectingBody || (scope?.clause && !scope.projection && prev === '='),
+                pattern: last === 'pattern' || vocabulary.patternForms.has(last) || (scope?.pattern && !scope.projection), projection:false});
+            expectingBody = false;
+        } else if (token === '}') scopes.pop();
+        else if (scope && (token === '=>' || token === ';')) scope.projection = token === '=>';
+        prev = last;
+        last = token;
     }
     return result + escape(source.slice(cursor));
 }

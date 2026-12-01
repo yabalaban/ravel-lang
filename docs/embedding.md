@@ -2,7 +2,7 @@
 
 Ravel separates compilation from a run. Compilation takes an entry path and two source maps. The host supplies a fresh resource map for each execution. All three maps use case-sensitive UTF-8 paths with slash separators. Put user modules in the project map and the trusted, versioned standard library under `std/` in the library map.
 
-Use the complete bundled standard library for the normal language surface. The prelude re-exports syntax as well as functions and types. Hosts supplying native bindings declare them in `std/intrinsic.rl` and import them into the modules that call them. Hosts providing a custom library choose which forms to expose, including graph literals, the parse and scan suffixes, and pattern terms such as `lines` and `sep`.
+Use the complete bundled standard library for the normal language surface. The prelude re-exports syntax as well as functions and types. A custom library declares raw runtime bindings in `std/runtime.rl` and parser fragment bindings in `std/syntax.rl`. The native CLI and browser bundle include the same source files. Hosts providing a custom library choose which forms to expose, including graph literals, the parse and scan suffixes, and pattern terms such as `lines` and `sep`.
 
 ## JavaScript
 

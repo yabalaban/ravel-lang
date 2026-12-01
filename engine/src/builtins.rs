@@ -2,7 +2,7 @@
 //! Higher-order functions, traversal and priority queue logic live in the source standard library.
 use crate::ast::Range;
 use crate::eval::{Context, EvalResult, Value};
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use num_bigint::BigInt;
 use std::rc::Rc;
 
@@ -15,10 +15,6 @@ pub fn primitive(name: &str) -> bool {
         name,
         "__len"
             | "__dense_len"
-            | "__grid"
-            | "__grid_shape"
-            | "__graph_storage"
-            | "__adjacency"
             | "__recognize"
             | "__pattern"
             | "__match_region"
@@ -28,7 +24,6 @@ pub fn primitive(name: &str) -> bool {
             | "__after_literal"
             | "__reject_region"
             | "__cursor"
-            | "__empty_set"
             | "__empty_map"
             | "__fail"
             | "__push"
@@ -43,14 +38,9 @@ pub fn primitive(name: &str) -> bool {
 
 fn size(value: &Value) -> Option<BigInt> {
     let length = match value {
-        Value::List(items) => items.len(),
-        Value::Set(items) => items.len(),
-        Value::Map(entries) => entries.len(),
+        Value::Array(items) => items.len(),
+        Value::OrderedMap(entries) => entries.len(),
         Value::Text(text, _) => text.chars().count(),
-        Value::Grid(rows) => {
-            return Some(BigInt::from(rows.len()) * rows.first().map_or(0, Vec::len))
-        }
-        Value::Range(start, end) => return Some((end - start).max(BigInt::from(0))),
         _ => return None,
     };
     Some(length.into())
@@ -58,15 +48,10 @@ fn size(value: &Value) -> Option<BigInt> {
 
 pub fn contains(collection: &Value, needle: &Value) -> Option<bool> {
     Some(match collection {
-        Value::List(items) => items.contains(needle),
-        Value::Set(items) => items.contains(needle),
-        Value::Map(entries) => entries.contains_key(needle),
+        Value::Array(items) => items.contains(needle),
+        Value::OrderedMap(entries) => entries.contains_key(needle),
         Value::Text(text, _) => match needle {
             Value::Char(c) => text.contains(*c),
-            _ => return None,
-        },
-        Value::Range(start, end) => match needle {
-            Value::Int(n) => n >= start && n < end,
             _ => return None,
         },
         _ => return None,
@@ -108,7 +93,7 @@ pub fn invoke(
         ("__cursor", [domain, some, none]) => {
             return ctx.storage_cursor(domain.clone(), some.clone(), none.clone(), site)
         }
-        ("__pack_chars", [V::List(chars)]) => {
+        ("__pack_chars", [V::Array(chars)]) => {
             let mut text = String::with_capacity(chars.len());
             for ch in chars.iter() {
                 let V::Char(ch) = ch else {
@@ -118,7 +103,7 @@ pub fn invoke(
             }
             return Ok(V::Text(text.into(), None));
         }
-        ("__join_text", [V::List(parts), V::Text(separator, _)]) => {
+        ("__join_text", [V::Array(parts), V::Text(separator, _)]) => {
             let mut text = String::new();
             for (i, part) in parts.iter().enumerate() {
                 let V::Text(part, _) = part else {
@@ -131,7 +116,7 @@ pub fn invoke(
             }
             return Ok(V::Text(text.into(), None));
         }
-        ("__slice_text", [V::Text(text, origin), V::Range(start, end)]) => {
+        ("__slice_text", [V::Text(text, origin), V::Int(start), V::Int(end)]) => {
             let bounds = || {
                 ctx.error(
                     site,
@@ -162,7 +147,7 @@ pub fn invoke(
                 origin.as_ref().map(|o| o.shift(lo)),
             ));
         }
-        ("__empty_map", []) => return Ok(V::Map(Rc::new(IndexMap::new()))),
+        ("__empty_map", []) => return Ok(V::OrderedMap(Rc::new(IndexMap::new()))),
         ("__fail", [V::Text(message, _)]) => {
             return Err(ctx.error(site, "requirement", message.as_ref()).into())
         }
@@ -171,44 +156,6 @@ pub fn invoke(
                 return Ok(V::Int(n));
             }
         }
-        ("__empty_set", []) => return Ok(V::Set(Rc::new(IndexSet::new()))),
-        ("__grid", [V::List(rows)]) => {
-            let mut output = Vec::with_capacity(rows.len());
-            let mut width = None;
-            for (y, row) in rows.iter().enumerate() {
-                let V::List(cells) = row else {
-                    return Err(ctx
-                        .error(site, "type", "grid requires a list of lists")
-                        .into());
-                };
-                if let Some(expected) = width {
-                    if cells.len() != expected {
-                        return Err(ctx
-                            .error(
-                                site,
-                                "requirement",
-                                format!(
-                                    "grid row {y} has width {}, expected {expected}",
-                                    cells.len()
-                                ),
-                            )
-                            .into());
-                    }
-                }
-                width = Some(cells.len());
-                output.push((**cells).clone());
-            }
-            return Ok(V::Grid(Rc::new(output)));
-        }
-        ("__grid_shape", [V::Grid(rows)]) => {
-            let width = rows.first().map_or(0, Vec::len);
-            return Ok(V::Tuple(vec![
-                V::Int(width.into()),
-                V::Int(rows.len().into()),
-            ]));
-        }
-        ("__graph_storage", [V::Map(adjacency)]) => return Ok(V::Graph(adjacency.clone())),
-        ("__adjacency", [V::Graph(adjacency)]) => return Ok(V::Map(adjacency.clone())),
         _ => {}
     }
     Err(ctx
@@ -224,17 +171,17 @@ pub fn mutate(
     site: Range,
 ) -> EvalResult<Value> {
     match (name, receiver, args.as_slice()) {
-        ("push" | "__push", Value::List(items), [value]) => {
+        ("push" | "__push", Value::Array(items), [value]) => {
             Rc::make_mut(items).push(value.clone());
             Ok(Value::Unit)
         }
-        ("pop_last" | "__pop_last", Value::List(items), []) => {
+        ("pop_last" | "__pop_last", Value::Array(items), []) => {
             Rc::make_mut(items).pop().ok_or_else(|| {
                 ctx.error(site, "bounds", "cannot pop the last item of an empty list")
                     .into()
             })
         }
-        ("remove" | "__remove", Value::Map(items), [key]) => {
+        ("remove" | "__remove", Value::OrderedMap(items), [key]) => {
             let index = items.get_index_of(key);
             Ok(Value::Bool(
                 index
@@ -242,17 +189,25 @@ pub fn mutate(
                     .is_some(),
             ))
         }
-        ("remove" | "__remove", Value::Set(items), [key]) => {
-            let index = items.get_index_of(key);
-            Ok(Value::Bool(
-                index
-                    .and_then(|i| Rc::make_mut(items).shift_remove_index(i))
-                    .is_some(),
-            ))
-        }
-        ("add" | "__add", Value::Set(items), [value]) => {
-            Rc::make_mut(items).insert(value.clone());
-            Ok(Value::Unit)
+        ("add" | "__add" | "remove" | "__remove", Value::Record(Some(id), fields), [key])
+            if id == crate::SET_TYPE =>
+        {
+            let Some(Value::OrderedMap(entries)) = fields.get_mut("entries") else {
+                return Err(ctx
+                    .error(site, "type", "invalid Set backing storage")
+                    .into());
+            };
+            if matches!(name, "add" | "__add") {
+                if !entries.contains_key(key) {
+                    Rc::make_mut(entries).insert(key.clone(), Value::Unit);
+                }
+                Ok(Value::Unit)
+            } else {
+                let index = entries.get_index_of(key);
+                Ok(Value::Bool(index.is_some_and(|i| {
+                    Rc::make_mut(entries).shift_remove_index(i).is_some()
+                })))
+            }
         }
         _ => Err(ctx
             .error(

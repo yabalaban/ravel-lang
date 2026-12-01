@@ -32,6 +32,7 @@ The [implementation plan](implementation-plan.md) tracks dependencies and accept
 | RE-0020 | [Adversarial review of the standard library](proposals/0020-stdlib-review.md) | Draft | Pending |
 | RE-0021 | [Pattern-directed control flow and lazy selection](proposals/0021-pattern-selection.md) | Draft | Pending |
 | RE-0022 | [Enumerating graph arcs](proposals/0022-graph-arcs.md) | Draft | Pending |
+| RE-0023 | [Standard-library types and the Rust boundary](proposals/0023-standard-library-boundary.md) | Accepted | On main, pending a tag |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

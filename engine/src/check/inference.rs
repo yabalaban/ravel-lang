@@ -117,6 +117,7 @@ impl Cx<'_> {
     }
     pub(super) fn require(&mut self, s: Range, k: Check, args: Vec<Y>) {
         self.pending.push(Req {
+            access: self.path.clone(),
             evidence: vec![],
             kind: k,
             path: self.path.clone(),
@@ -207,6 +208,12 @@ impl Cx<'_> {
                 }
                 self.fresh()
             }
+            // Lowering a text-pattern syntax capture creates an annotation with
+            // the unspellable qualified identity. A caller may shadow Grammar.
+            T::Named(n, args) if n == crate::GRAMMAR_TYPE => {
+                self.require_opaque(crate::GRAMMAR_TYPE, 1, t.span)?;
+                app(crate::GRAMMAR_TYPE, rec(self, args)?)
+            }
             T::Named(n, args) => {
                 if let Some(p) = params.and_then(|p| p.get(n)) {
                     if !args.is_empty() {
@@ -223,9 +230,9 @@ impl Cx<'_> {
                     (id, l)
                 } else {
                     let count = match n.as_str() {
-                        "Int" | "Bool" | "Text" | "Char" | "Unit" | "Range" => 0,
-                        "List" | "Set" | "Grid" | "Graph" | "Grammar" => 1,
-                        "Map" => 2,
+                        "Int" | "Bool" | "Char" | "Unit" => 0,
+                        "Array" => 1,
+                        "OrderedMap" => 2,
                         _ => return Err(self.error(t.span, "type", format!("unknown type {n}"))),
                     };
                     (n.clone(), count)
@@ -240,7 +247,8 @@ impl Cx<'_> {
                         ),
                     ));
                 }
-                app(&name, rec(self, args)?)
+                let args = rec(self, args)?;
+                self.apply_type(&name, args)
             }
             T::Fn(a, r) => fun(rec(self, a)?, self.translate(r, params)?),
             T::Tuple(a) => Y::Tuple(rec(self, a)?),
@@ -253,7 +261,7 @@ impl Cx<'_> {
     pub(super) fn storage_bounds(&mut self, ty: &Y, span: Range) {
         match ty {
             Y::Named(n, args) => {
-                if matches!(n.as_str(), "Map" | "Set" | "Graph") {
+                if n == "OrderedMap" {
                     self.require(span, Check::Key, vec![args[0].clone()]);
                 }
                 if let Some(decl) = self.decls.get(n) {
@@ -367,6 +375,7 @@ impl Cx<'_> {
                     .iter()
                     .flat_map(|fs| fs.values())
                     .chain(decl.variants.values().flatten())
+                    .chain(decl.alias.iter())
                     .cloned()
                     .collect::<Vec<_>>();
                 for member in &members {
@@ -394,6 +403,7 @@ impl Cx<'_> {
                 .key_params
                 .iter()
                 .map(|p| Req {
+                    access: self.path.clone(),
                     evidence: vec![],
                     kind: Check::Key,
                     args: vec![Y::Var(*p)],
@@ -426,10 +436,20 @@ impl Cx<'_> {
         Ok(m)
     }
     pub(super) fn fields(&self, t: &Y) -> Option<Map<String, Y>> {
+        self.fields_from(t, &self.path)
+    }
+    pub(super) fn fields_from(&self, t: &Y, access: &str) -> Option<Map<String, Y>> {
         match t {
             Y::Record(r) => Some(r.clone()),
             Y::Named(n, args) => {
                 let decl = self.decls.get(n)?;
+                if decl
+                    .field_owner
+                    .as_deref()
+                    .is_some_and(|owner| owner != access)
+                {
+                    return None;
+                }
                 let sub = decl
                     .vars
                     .iter()
@@ -479,7 +499,7 @@ impl Cx<'_> {
         }
         if matches!(t, Y::Var(id) if self.rigid.contains_key(id))
             || matches!(t, Y::Record(_))
-            || matches!(t, Y::Named(n, _) if self.decls.contains_key(n))
+            || matches!(t, Y::Named(n, _) if n != TEXT_TYPE && self.decls.contains_key(n))
         {
             match r.kind {
                 Check::Ord(effect) => return self.check_ordering(r, effect),
@@ -533,11 +553,10 @@ impl Cx<'_> {
             Check::Required(_) => unreachable!(),
             Check::Iter(_) | Check::StorageIter | Check::Contains(_) => {
                 let elem = match name {
-                    "List" | "Set" => Some(args[0].clone()),
-                    "Text" => Some(atom("Char")),
-                    "Range" => Some(atom("Int")),
-                    "Map" if matches!(r.kind, Check::Contains(_)) => Some(args[0].clone()),
-                    "Map" => Some(pair(args[0].clone(), args[1].clone())),
+                    "Array" => Some(args[0].clone()),
+                    TEXT_TYPE => Some(atom("Char")),
+                    "OrderedMap" if matches!(r.kind, Check::Contains(_)) => Some(args[0].clone()),
+                    "OrderedMap" => Some(pair(args[0].clone(), args[1].clone())),
                     _ => None,
                 };
                 if let Some(v) = elem {
@@ -554,10 +573,9 @@ impl Cx<'_> {
                 let defaulted = matches!(r.kind, Check::Index(true, _));
                 let writable = matches!(r.kind, Check::WritableIndex(_));
                 let v = match name {
-                    "Map" => Some((args[0].clone(), args[1].clone())),
-                    "List" if !defaulted => Some((atom("Int"), args[0].clone())),
-                    "Grid" if !defaulted => Some((pos, args[0].clone())),
-                    "Text" if !defaulted && !writable => Some((atom("Int"), atom("Char"))),
+                    "OrderedMap" => Some((args[0].clone(), args[1].clone())),
+                    "Array" if !defaulted => Some((atom("Int"), args[0].clone())),
+                    TEXT_TYPE if !defaulted && !writable => Some((atom("Int"), atom("Char"))),
                     _ => None,
                 };
                 if let Some((key, elem)) = v {
@@ -569,7 +587,10 @@ impl Cx<'_> {
                 }
             }
             Check::Field(field) => {
-                if let Some(v) = self.fields(t).and_then(|mut fs| fs.remove(field)) {
+                if let Some(v) = self
+                    .fields_from(t, &r.access)
+                    .and_then(|mut fs| fs.remove(field))
+                {
                     self.unify(s, &r.args[1], &v)?;
                     true
                 } else {
@@ -577,7 +598,10 @@ impl Cx<'_> {
                 }
             }
             Check::Member(n, b) => {
-                if let Some(field) = self.fields(t).and_then(|mut fs| fs.remove(n)) {
+                if let Some(field) = self
+                    .fields_from(t, &r.access)
+                    .and_then(|mut fs| fs.remove(n))
+                {
                     self.unify(s, &r.args[1], &field)?;
                 } else {
                     let method = self.instance(b, s);
@@ -590,8 +614,8 @@ impl Cx<'_> {
                 true
             }
             Check::Bound => unreachable!(),
-            Check::Indices => matches!(name, "List" | "Text"),
-            Check::Ord(_) => matches!(name, "Int" | "Text" | "Char"),
+            Check::Indices => matches!(name, "Array" | TEXT_TYPE),
+            Check::Ord(_) => matches!(name, "Int" | TEXT_TYPE | "Char"),
             Check::Add => {
                 if matches!(t, Y::Tuple(_)) {
                     self.unify(s, t, &pos)?;
@@ -601,14 +625,14 @@ impl Cx<'_> {
                 }
             }
             Check::KeyedStorage => {
-                if matches!(name, "Map" | "Set") {
+                if matches!(name, "OrderedMap" | crate::SET_TYPE) {
                     self.unify(s, &r.args[1], &args[0])?;
                     true
                 } else {
                     false
                 }
             }
-            Check::Size => matches!(name, "List" | "Map" | "Set" | "Text" | "Grid" | "Range"),
+            Check::Size => matches!(name, "Array" | "OrderedMap" | TEXT_TYPE),
             Check::Eq | Check::Key | Check::Print => {
                 self.data_cap(t, &r.kind, s, &mut Set::new())?;
                 true
@@ -637,14 +661,14 @@ impl Cx<'_> {
             Y::Tuple(a) => children = a.clone(),
             Y::Record(fs) => children.extend(fs.values().cloned()),
             Y::Named(n, a) => {
-                if matches!(n.as_str(), "Grammar" | "Graph" | "@pattern/input")
+                if matches!(n.as_str(), crate::GRAMMAR_TYPE | "@pattern/input")
                     || (matches!(kind, Check::Print)
                         && self.decls.get(n).is_some_and(|d| !d.host_visible))
                 {
                     return Err(self.error(s, "type", format!("{t} cannot be used for {kind:?}")));
                 }
                 if matches!(kind, Check::Key)
-                    && matches!(n.as_str(), "Range" | "Set" | "Map" | "List" | "Grid")
+                    && matches!(n.as_str(), crate::RANGE_TYPE | "OrderedMap" | "Array")
                 {
                     return Err(self.error(s, "type", format!("{t} is not hashable")));
                 }
@@ -674,11 +698,15 @@ impl Cx<'_> {
         Ok(())
     }
     pub(super) fn named_fresh(&mut self, n: &str, s: Range) -> Result<Y> {
-        let id = self
-            .typename(n)
-            .ok_or_else(|| self.error(s, "type", format!("unknown type {n}")))?;
+        let id = if n.contains("::") && self.decls.contains_key(n) {
+            n.to_owned()
+        } else {
+            self.typename(n)
+                .ok_or_else(|| self.error(s, "type", format!("unknown type {n}")))?
+        };
         let count = self.decls[&id].vars.len();
-        let ty = app(&id, (0..count).map(|_| self.fresh()).collect());
+        let args = (0..count).map(|_| self.fresh()).collect();
+        let ty = self.apply_type(&id, args);
         self.storage_bounds(&ty, s);
         Ok(ty)
     }
@@ -689,21 +717,20 @@ mod counter_tests {
     use crate::{compile_bundle, eval, Diagnostic, Files, PRELUDE_PATH};
     use serde_json::{json, Value};
 
-    const COUNTER: &str = "export type Counter<K> = { counts: Map<K, Int> }\nexport extension fn at(self: Counter<_>, _ key) { self.counts[key, default: 0] }";
+    const COUNTER: &str = "export type Counter<K> = { counts: OrderedMap<K, Int> }\nexport extension fn at(self: Counter<_>, _ key) { self.counts[key, default: 0] }";
 
     fn execute(source: &str, prelude: &str) -> Result<Value, Diagnostic> {
         let project = Files::from([("main.rl".into(), source.into())]);
-        let library = if prelude.is_empty() {
-            Files::from([(PRELUDE_PATH.into(), String::new())])
-        } else {
-            Files::from([
-                (
-                    PRELUDE_PATH.into(),
-                    r#"export import { Counter } from "./counter.rl""#.into(),
-                ),
-                ("std/counter.rl".into(), prelude.into()),
-            ])
-        };
+        let mut library = Files::from([(
+            "std/types.rl".into(),
+            include_str!("../../../std/types.rl").into(),
+        )]);
+        let mut imports = String::from("export import {Text} from \"std/types.rl\"\n");
+        if !prelude.is_empty() {
+            library.insert("std/counter.rl".into(), prelude.into());
+            imports.push_str("export import {Counter} from \"std/counter.rl\"");
+        }
+        library.insert(PRELUDE_PATH.into(), imports);
         let program = compile_bundle("main.rl", &project, &library)?;
         eval::run(&program, &Files::new())
     }
@@ -712,7 +739,7 @@ mod counter_tests {
     fn zero_default_is_specific_to_counter_and_does_not_insert() {
         let result = execute(
             r#"
-var m: Map<Text,Int> = {}
+var m: OrderedMap<Text,Int> = {}
 m["present"] = 4
 let c = Counter { counts: m }
 fn get(_ xs, _ k) { xs[k] }
@@ -726,7 +753,7 @@ part 1 = (get(c,"present"), get(c,"missing"), c.counts == m)
             json!({"Tuple":[{"Int":"4"},{"Int":"0"},{"Bool":true}]})
         );
         let error = execute(
-            "let m: Map<Text,Int> = {}\npart 1 = m[\"missing\"]",
+            "let m: OrderedMap<Text,Int> = {}\npart 1 = m[\"missing\"]",
             COUNTER,
         )
         .unwrap_err();
@@ -749,7 +776,7 @@ part 1 = (get(c,"present"), get(c,"missing"), c.counts == m)
 
     #[test]
     fn a_record_named_counter_needs_a_subscript_operation() {
-        let project_decl = r#"type Counter<K> = {counts: Map<K, Int>}
+        let project_decl = r#"type Counter<K> = {counts: OrderedMap<K, Int>}
 let c:Counter<Text> = Counter {counts: {}}
 part 1 = c["absent"]"#;
         for (src, lib) in [
@@ -760,7 +787,7 @@ part 1 = c["absent"]"#;
             ),
             (
                 "let c:Counter<Text> = Counter {counts: {}}\npart 1 = c[\"absent\"]",
-                "export type Counter<K> = {counts:Map<K,Bool>}",
+                "export type Counter<K> = {counts:OrderedMap<K,Bool>}",
             ),
             (
                 "let c = Counter {counts: 42}\npart 1 = c[\"absent\"]",

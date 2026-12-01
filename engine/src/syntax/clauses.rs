@@ -6,7 +6,38 @@ use std::{
     rc::Rc,
 };
 
-pub(crate) type Forms = BTreeMap<String, Rc<Form>>;
+#[derive(Clone, Default)]
+pub(crate) struct Forms {
+    pub(crate) rules: BTreeMap<String, Rc<Form>>,
+    pub(crate) fragments: BTreeMap<String, Capture>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Capture {
+    Expr,
+    Ident,
+    Arm,
+    Block,
+    Place,
+    Pattern,
+    BlockContents,
+    Rows,
+}
+
+impl Capture {
+    fn kernel(name: &str) -> Option<Self> {
+        Some(match name {
+            "__expr" => Self::Expr,
+            "__ident" => Self::Ident,
+            "__arm" => Self::Arm,
+            "__block" => Self::Block,
+            "__place" => Self::Place,
+            "__pattern" => Self::Pattern,
+            "__rows" => Self::Rows,
+            _ => return None,
+        })
+    }
+}
 pub(crate) struct Form {
     pub(super) receiver: bool,
     clauses: Vec<Clause>,
@@ -17,12 +48,7 @@ pub(crate) struct Clause {
 }
 enum Terminal {
     Token(String),
-    Expr,
-    Ident,
-    Arm,
-    Block,
-    Place,
-    Pattern,
+    Capture(Capture),
     Many(Vec<Clause>),
 }
 
@@ -44,8 +70,13 @@ fn positional(pattern: Pat) -> Param {
 impl Parser {
     pub(super) fn syntax_decl(&mut self, exported: bool, body: &mut Block) -> Result<()> {
         self.need("syntax")?;
+        // Contextual here so an existing form named `fragment` still parses.
+        if self.word() == "fragment" && self.word_at(self.at + 2) == "=" {
+            self.at += 1;
+            return self.fragment_decl(exported);
+        }
         let name = self.value_name()?;
-        if self.forms.contains_key(&name) {
+        if self.forms.rules.contains_key(&name) {
             return Err(self.error(format!("syntax {name} is already in scope")));
         }
         let receiver = if self.eat("(") {
@@ -68,11 +99,56 @@ impl Parser {
             receiver: receiver.is_some(),
             clauses,
         });
-        self.forms.insert(name.clone(), form.clone());
+        self.forms.rules.insert(name.clone(), form.clone());
         if exported {
-            self.published.insert(name, form);
+            self.published.rules.insert(name, form);
         }
         Ok(())
+    }
+
+    fn fragment_decl(&mut self, exported: bool) -> Result<()> {
+        let start = self.start();
+        let name = self.value_name()?;
+        if name.starts_with("__") || self.forms.fragments.contains_key(&name) {
+            return Err(Error::new(
+                [start, self.end()],
+                format!("duplicate syntax fragment {name}"),
+            ));
+        }
+        self.need("=")?;
+        let capture = if self.word() == "contents" && self.word_at(self.at + 1) == "(" {
+            self.at += 1;
+            self.need("(")?;
+            if self.fragment_kind()? != Capture::Block {
+                return Err(self.error("contents requires a block fragment"));
+            }
+            self.need(")")?;
+            Capture::BlockContents
+        } else if self.syntax_kernel && self.word().starts_with("__") {
+            let native = Capture::kernel(self.word())
+                .ok_or_else(|| self.error("unknown native syntax fragment"))?;
+            self.at += 1;
+            native
+        } else {
+            self.fragment_kind()?
+        };
+        self.forms.fragments.insert(name.clone(), capture);
+        if exported {
+            self.published.fragments.insert(name, capture);
+        }
+        Ok(())
+    }
+
+    fn fragment_kind(&mut self) -> Result<Capture> {
+        let name = self.word();
+        let capture = self
+            .forms
+            .fragments
+            .get(name)
+            .copied()
+            .ok_or_else(|| self.error(format!("unknown syntax fragment {name}")))?;
+        self.at += 1;
+        Ok(capture)
     }
 
     fn clause_list(
@@ -129,16 +205,8 @@ impl Parser {
                     }
                     let mut param = positional(Node::new(local, self.end(), P::Name(binding)));
                     self.need("=")?;
-                    if self.word() == "pattern" {
-                        let payload = Node::new(local, self.end(), T::Named("_".into(), vec![]));
-                        param.annotation = Some(Node::new(
-                            local,
-                            self.end(),
-                            T::Named("Grammar".into(), vec![payload]),
-                        ));
-                    }
-                    params.push(param);
-                    if self.eat("many") {
+                    let capture = self.fragment_kind()?;
+                    let terminal = if capture == Capture::Rows {
                         if repeated {
                             return Err(self.error(
                                 "a repeated clause cannot itself consume the remaining rows",
@@ -147,32 +215,36 @@ impl Parser {
                         let nested = format!("{owner}/{}/rows", clauses.len());
                         Terminal::Many(self.clause_list(&nested, true, None, exported, body)?)
                     } else {
-                        let category = match self.word() {
-                            "expr" => Terminal::Expr,
-                            "ident" => Terminal::Ident,
-                            "arm" => Terminal::Arm,
-                            "block" => Terminal::Block,
-                            "place" => Terminal::Place,
-                            "pattern" => Terminal::Pattern,
-                            _ => return Err(self.error(
-                                "expected expr, ident, arm, block, place, pattern or many capture",
-                            )),
-                        };
-                        self.at += 1;
-                        category
+                        Terminal::Capture(capture)
+                    };
+                    if matches!(terminal, Terminal::Capture(Capture::Pattern)) {
+                        let payload = Node::new(local, self.end(), T::Named("_".into(), vec![]));
+                        param.annotation = Some(Node::new(
+                            local,
+                            self.end(),
+                            T::Named(crate::GRAMMAR_TYPE.into(), vec![payload]),
+                        ));
                     }
+                    params.push(param);
+                    terminal
                 };
-                let consumes_rest = matches!(term, Terminal::Many(_) | Terminal::Pattern);
+                let consumes_rest = matches!(
+                    term,
+                    Terminal::Many(_)
+                        | Terminal::Capture(Capture::Pattern | Capture::BlockContents)
+                );
                 terms.push(term);
                 self.lines();
                 if consumes_rest && self.word() != "=>" {
-                    return Err(self.error("a pattern or many capture must end the clause"));
+                    return Err(
+                        self.error("a capture consuming the remaining body must end the clause")
+                    );
                 }
             }
             let prefix =
                 match terms.as_slice() {
                     [Terminal::Token(token), ..] => Some((false, token.clone())),
-                    [Terminal::Expr, Terminal::Token(token), ..] if repeated => {
+                    [Terminal::Capture(Capture::Expr), Terminal::Token(token), ..] if repeated => {
                         Some((true, token.clone()))
                     }
                     _ if repeated => return Err(self.error(
@@ -222,7 +294,7 @@ impl Parser {
         start: usize,
         receiver: Option<Expr>,
     ) -> Result<E> {
-        let form = self.forms[name].clone();
+        let form = self.forms.rules[name].clone();
         let clauses = &form.clauses;
         let head_end = self.end();
         self.need("{")?;
@@ -258,24 +330,30 @@ impl Parser {
                     self.lines();
                     continue;
                 }
-                Terminal::Expr => self.capture_expr(clause.terms.get(i + 1))?,
-                Terminal::Ident => {
+                Terminal::Capture(Capture::Expr) => self.capture_expr(clause.terms.get(i + 1))?,
+                Terminal::Capture(Capture::Ident) => {
                     let start = self.start();
                     let name = self.ident()?;
                     Node::new(start, self.end(), E::Name(name))
                 }
-                Terminal::Arm => self.capture_arm()?,
-                Terminal::Block => {
+                Terminal::Capture(Capture::Arm) => self.capture_arm()?,
+                Terminal::Capture(Capture::Block) => {
                     let start = self.start();
                     let body = self.block()?;
                     Node::new(start, self.end(), E::Lambda(vec![], body))
                 }
-                Terminal::Pattern => {
+                Terminal::Capture(Capture::BlockContents) => {
+                    let start = self.start();
+                    let body = self.block_contents()?;
+                    Node::new(start, self.start(), E::Lambda(vec![], body))
+                }
+                Terminal::Capture(Capture::Pattern) => {
                     let seq = self.seq()?;
                     Node::new(start, self.token().span[1], E::Grammar(vec![(seq, None)]))
                 }
                 Terminal::Many(rows) => self.repeated_rows(rows)?,
-                Terminal::Place => {
+                Terminal::Capture(Capture::Rows) => unreachable!("row capture carries its clauses"),
+                Terminal::Capture(Capture::Place) => {
                     let place = self.capture_expr(clause.terms.get(i + 1))?;
                     Self::capture_place(place)?
                 }
@@ -316,7 +394,7 @@ impl Parser {
             let word = self.word_at(i);
             if depth == 0 {
                 if let Some(clause) = clauses.iter().find(|clause| {
-                    matches!(clause.terms.as_slice(), [Terminal::Expr, Terminal::Token(t), ..] if t == word)
+                    matches!(clause.terms.as_slice(), [Terminal::Capture(Capture::Expr), Terminal::Token(t), ..] if t == word)
                 }) { return Some(clause); }
             }
             match word {

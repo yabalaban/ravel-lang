@@ -1,3 +1,4 @@
+import { Map } from "./storage.rl"
 import { Iterable, Hashable, map, len } from "./collections.rl"
 import { order, rank } from "./ordering.rl"
 

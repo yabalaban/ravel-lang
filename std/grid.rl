@@ -1,17 +1,45 @@
-import { make_grid, grid_shape } from "./intrinsic.rl"
-import { Option, fail } from "./collections.rl"
+import { List } from "./storage.rl"
+import { storage_len } from "./runtime.rl"
+import { Option, Range, fail } from "./collections.rl"
 export import { graph, digraph, neighbors } from "./graph.rl"
 
+export type Grid<T> = opaque { rows: List<List<T>> }
 export type Direction = North | East | South | West
 
-export extension fn grid(self) { make_grid(self) }
+fn shape(_ rows: List<List<_>>) {
+    let height = storage_len(rows)
+    let width = if height == 0 { 0 } else { storage_len(rows[0]) }
+    (width, height)
+}
+
+export extension fn grid(self: List<List<_>>) {
+    let (width, _) = shape(self)
+    for row in self {
+        if storage_len(row) != width { fail("grid rows must have equal widths") }
+    }
+    Grid { rows: self }
+}
+export extension fn len(self: Grid<_>) {
+    let (width, height) = shape(self.rows)
+    width * height
+}
+export extension fn at(self: Grid<_>, _ position: (Int, Int)) {
+    let (x,y) = position
+    self.rows[y][x]
+}
+export extension fn updated(self: Grid<_>, _ position: (Int, Int), _ value) {
+    let (x,y) = position
+    var result = self
+    result.rows[y][x] = value
+    result
+}
 export extension fn contains_pos(self: Grid<_>, _ position) {
     let (x, y) = position
-    let (width, height) = grid_shape(self)
+    let (width, height) = shape(self.rows)
     x in 0..width and y in 0..height
 }
 export extension fn only_position(self: Grid<_>, _ value) {
-    let (width, height) = grid_shape(self)
+    let (width, height) = shape(self.rows)
     var found = None
     for y in 0..height {
         for x in 0..width {

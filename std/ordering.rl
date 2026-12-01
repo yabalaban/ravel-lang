@@ -1,3 +1,4 @@
+import { expr } from "./syntax.rl"
 import { Option, Iterable, fail, len } from "./collections.rl"
 import { push } from "./list.rl"
 

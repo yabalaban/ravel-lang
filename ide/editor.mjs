@@ -1,6 +1,6 @@
-import {highlight} from './highlight.mjs';
+import {highlight, highlightVocabulary} from './highlight.mjs';
 
-import {completions, libraryCompletions} from './completion.mjs';
+import {completions, fragmentTargets, libraryCompletions} from './completion.mjs';
 
 const storagePrefix = 'ravel.ide.draft.v1:';
 const highlightLimit = 160_000;
@@ -98,7 +98,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
     editor.setAttribute('aria-controls', suggestions.id);
     const unsaved = new Map();
     let id, project, path, points = {}, pause, locked = false, offsets = [0];
-    let revision = 0, dirty = false, timer, gutterSignature, library = [];
+    let revision = 0, dirty = false, timer, gutterSignature, library = [], vocabulary = highlightVocabulary();
     let offered = [], active = 0, prefixStart = 0, prefixEnd = 0;
     const measure = document.createElement('canvas').getContext('2d');
 
@@ -169,7 +169,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         const plain = !isSource() || editor.value.length > highlightLimit;
         surface.dataset.plain = String(plain);
         if (plain) ink.textContent = '';
-        else ink.innerHTML = highlight(editor.value) + '\n';
+        else ink.innerHTML = highlight(editor.value, 'rl', vocabulary) + '\n';
         gutterSignature = undefined;
         syncScroll();
     }
@@ -277,7 +277,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         closeSuggestions();
         if (locked || !isSource() || editor.value.length > highlightLimit || editor.selectionStart !== editor.selectionEnd) return;
         const matches = completions({
-            source: editor.value, caret: editor.selectionStart, path, resources: project.resources, library, explicit,
+            source: editor.value, caret: editor.selectionStart, path, resources: project.resources, sources: project.sources, library, explicit,
         });
         if (!matches || (!explicit && !matches.items.length)) return;
         offered = matches.items;
@@ -458,6 +458,8 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         },
         setLibrary(sources) {
             library = libraryCompletions(sources);
+            vocabulary = highlightVocabulary(library, fragmentTargets(library));
+            if (project) drawText();
         },
     };
 }

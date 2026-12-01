@@ -11,6 +11,12 @@ pub(super) fn statement(span: Range, kind: S) -> Stmt {
 }
 
 pub(super) fn infix(op: String, left: Expr, right: Expr) -> E {
+    if op == ".." {
+        return E::Record(
+            Some(crate::RANGE_TYPE.into()),
+            vec![("start".into(), left), ("end".into(), right)],
+        );
+    }
     if op != "and" && op != "or" {
         return E::Binary(op, Box::new(left), Box::new(right));
     }
