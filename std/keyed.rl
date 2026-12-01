@@ -1,5 +1,6 @@
-import { empty_set, keyed_remove } from "./intrinsic.rl"
-import { Option, add } from "./collections.rl"
+import { Map } from "./storage.rl"
+import { keyed_remove } from "./runtime.rl"
+import { Option, Set, set, add } from "./collections.rl"
 
 export extension fn lookup(self: Map<_, _>, _ key) {
     if key in self { Some(self[key]) } else { None }
@@ -20,7 +21,7 @@ export extension fn union(self: Set<_>, _ other: Set<_>) {
 }
 
 export extension fn intersection(self: Set<_>, _ other: Set<_>) {
-    var result = empty_set()
+    var result = set([])
     for item in self { if item in other { result.add(item) } }
     result
 }

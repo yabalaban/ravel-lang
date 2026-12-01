@@ -33,6 +33,7 @@ pub(crate) struct Parser {
     at: usize,
     forms: Forms,
     published: Forms,
+    pub(crate) syntax_kernel: bool,
 }
 const RESERVED: &[&str] = &[
     "import",
@@ -219,13 +220,20 @@ impl Parser {
         Ok(Self {
             tokens: lexer::lex(source)?,
             at: 0,
-            forms: Forms::new(),
-            published: Forms::new(),
+            forms: Forms::default(),
+            published: Forms::default(),
+            syntax_kernel: false,
         })
     }
     fn finish_local(mut self) -> Result<Module> {
         let imports = self.imports()?;
-        Ok(self.module(imports, Forms::new(), Forms::new())?.0)
+        // Standalone parsing uses the shipped dialect. Bundle compilation always
+        // gets its vocabulary through that bundle's actual module imports.
+        let mut kernel = Parser::new(include_str!("../../std/syntax.rl"))?;
+        kernel.syntax_kernel = true;
+        let imports_kernel = kernel.imports()?;
+        let (_, vocabulary) = kernel.module(imports_kernel, Forms::default(), Forms::default())?;
+        Ok(self.module(imports, vocabulary, Forms::default())?.0)
     }
     pub(crate) fn imports(&mut self) -> Result<Vec<Node<Import>>> {
         self.lines();
@@ -273,7 +281,15 @@ impl Parser {
             let stmt = self.statement(true)?;
             body.push(self.finish_statement(stmt)?);
         }
-        Ok((Module { imports, body }, self.published))
+        let fragments = self.published.fragments.keys().cloned().collect();
+        Ok((
+            Module {
+                imports,
+                body,
+                fragments,
+            },
+            self.published,
+        ))
     }
     fn separator(&mut self) -> Result<bool> {
         let semi = self.eat(";");
@@ -452,9 +468,15 @@ impl Parser {
     }
     fn block(&mut self) -> Result<Block> {
         self.need("{")?;
+        let body = self.block_contents()?;
+        self.need("}")?;
+        Ok(body)
+    }
+    // The enclosing block or syntax invocation owns the closing brace.
+    fn block_contents(&mut self) -> Result<Block> {
         self.lines();
         let mut block = vec![];
-        while !self.eat("}") {
+        while self.word() != "}" {
             if self.eof() {
                 return Err(self.error("expected } to close block"));
             }
@@ -619,8 +641,16 @@ impl Parser {
         };
         self.need("=")?;
         self.lines();
-        let def = if self.eat("{") {
+        let def = if self.eat("opaque") {
+            if self.eat("{") {
+                TypeDef::OpaqueRecord(self.nonempty_csv("}", Self::type_field)?)
+            } else {
+                TypeDef::Opaque
+            }
+        } else if self.eat("{") {
             TypeDef::Record(self.nonempty_csv("}", Self::type_field)?)
+        } else if self.eat("alias") {
+            TypeDef::Alias(self.ty()?)
         } else {
             let mut ctors = vec![];
             loop {

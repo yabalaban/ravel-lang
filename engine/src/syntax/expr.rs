@@ -104,7 +104,11 @@ impl Parser {
                     self.at += 1;
                     self.lines();
                     let name = self.ident()?;
-                    if self.forms.get(&name).is_some_and(|form| form.receiver)
+                    if self
+                        .forms
+                        .rules
+                        .get(&name)
+                        .is_some_and(|form| form.receiver)
                         && self.syntax_brace(header)
                     {
                         self.syntax_call(&name, start, Some(expr))?
@@ -241,7 +245,11 @@ impl Parser {
                 }
                 _ => {
                     let name = self.ident()?;
-                    if self.forms.get(&name).is_some_and(|form| !form.receiver)
+                    if self
+                        .forms
+                        .rules
+                        .get(&name)
+                        .is_some_and(|form| !form.receiver)
                         && self.syntax_brace(header)
                     {
                         self.syntax_call(&name, start, None)?

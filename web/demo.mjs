@@ -1,12 +1,13 @@
 import {display, diagnostic} from './format.mjs';
 import {asset, loadToolchain} from './toolchain.mjs';
-import {highlight} from './highlight.mjs';
+import {highlight, highlightVocabulary} from './highlight.mjs';
+import {fragmentTargets, libraryCompletions} from './completion.mjs';
 
 const element = id => document.getElementById(id);
 const editor = element('program'), ink = element('ink'), picker = element('example');
 const runButton = element('run'), stopButton = element('stop'), uploadButton = element('upload');
 let worker, bundle, runtime, fileName, example, working = new Map(), pending = false;
-let workerURL, adapterURL;
+let workerURL, adapterURL, vocabulary;
 let runNumber = 0, revision = 0, currentRun;
 const runStatus = element('run-status');
 const heroRun = element('try-example'), starterHint = element('starter-hint');
@@ -33,7 +34,7 @@ function output(message, error = false) {
 }
 
 function redraw() {
-    if (fileName?.endsWith('.rl')) ink.innerHTML = highlight(editor.value) + '\n';
+    if (fileName?.endsWith('.rl')) ink.innerHTML = highlight(editor.value, 'rl', vocabulary) + '\n';
     else ink.textContent = editor.value + '\n';
     syncScroll();
 }
@@ -142,6 +143,8 @@ async function initialize() {
         // fresh offline build, even when the browser cannot fetch scripts.
         const [data, tools] = await Promise.all([asset('./bundle.json').then(r => r.json()), loadToolchain()]);
         bundle = data;
+        const declarations = libraryCompletions(bundle.library);
+        vocabulary = highlightVocabulary(declarations, fragmentTargets(declarations));
         runtime = tools.compiler;
         workerURL = tools.workerURL;
         adapterURL = tools.adapterURL;

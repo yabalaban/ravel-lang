@@ -24,7 +24,6 @@ impl Env {
                             | Value::Primitive(..)
                             | Value::Ctor(..) => "function",
                             Value::Grammar(..) => "grammar",
-                            Value::Graph(..) => "graph",
                             _ => "opaque",
                         };
                         json!({"opaque":kind})
@@ -209,14 +208,26 @@ fn sample(items: impl Iterator<Item = String>, len: usize, depth: usize) -> Stri
 
 fn preview(value: &Value, depth: usize) -> String {
     use Value::*;
+    if let Some((lo, hi)) = value.range_bounds() {
+        return format!("{}..{}", integer(lo), integer(hi));
+    }
+    if let Some(entries) = value.set_members() {
+        return format!(
+            "Set {{{}}}",
+            sample(
+                entries.keys().map(|k| preview(k, depth + 1)),
+                entries.len(),
+                depth
+            )
+        );
+    }
     match value {
         Unit => "()".into(),
         Bool(x) => x.to_string(),
         Int(n) => integer(n),
         Char(c) => format!("{c:?}"),
         Text(text, _) => format!("{:?}", clipped(text, 80)),
-        Range(lo, hi) => format!("{}..{}", integer(lo), integer(hi)),
-        List(xs) => format!(
+        Array(xs) => format!(
             "[{}]",
             sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
         ),
@@ -224,11 +235,7 @@ fn preview(value: &Value, depth: usize) -> String {
             "({})",
             sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
         ),
-        Set(xs) => format!(
-            "Set {{{}}}",
-            sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
-        ),
-        Map(xs) => format!(
+        OrderedMap(xs) => format!(
             "Map {{{}}}",
             sample(
                 xs.iter().map(|(k, v)| format!(
@@ -240,12 +247,6 @@ fn preview(value: &Value, depth: usize) -> String {
                 depth
             )
         ),
-        Grid(rows) => format!(
-            "Grid({} × {})",
-            rows.first().map_or(0, Vec::len),
-            rows.len()
-        ),
-        Graph(edges) => format!("Graph({} vertices)", edges.len()),
         Record(name, fields) => format!(
             "{}{{{}}}",
             name.as_deref()

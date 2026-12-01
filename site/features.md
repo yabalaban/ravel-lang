@@ -77,6 +77,21 @@ For one optional value, use `if case Some(n) = value { … }`. To pull successiv
 
 [Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Prelude source](https://github.com/yabalaban/ravel-lang/blob/main/std/prelude.rl)
 
+## Type declarations
+
+Use `alias` when two names should identify the same type. Here a row of scores goes directly into a grid. The value at column 1, row 0 is 4.
+
+```rl
+type Scores = alias Array<Int>
+let row: Scores = [2, 4]
+let board: Grid<Int> = [row].grid()
+part 1 = board[(1, 0)]
+```
+
+The standard library uses this same syntax for `List<T>` and `Map<K,V>`. A declaration such as `type Grid<T> = opaque { rows: List<List<T>> }` instead gives the type its own identity. Only the grid module can construct that record or access its rows directly. Its public constructor checks that every row has the same width.
+
+[Storage aliases](https://github.com/yabalaban/ravel-lang/blob/main/std/storage.rl) · [Grid declaration](https://github.com/yabalaban/ravel-lang/blob/main/std/grid.rl) · [Specification · Types and bindings](spec.html#4-types-and-bindings)
+
 ## Function arguments
 
 A bare parameter name is the call-site label. Write `_ local` for a positional argument or `label local` for a different external name. This function takes the reading positionally and names the threshold at the call site.

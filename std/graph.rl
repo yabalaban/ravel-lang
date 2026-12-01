@@ -1,6 +1,16 @@
-import { graph_storage, adjacency_map } from "./intrinsic.rl"
+import { Map } from "./storage.rl"
+import { expr, many } from "./syntax.rl"
 import { keys } from "./keyed.rl"
-import { Option, Iterable, map, set, add } from "./collections.rl"
+import { Set, Option, Iterable, map, set, add } from "./collections.rl"
+
+// Keep the adjacency representation private at the host boundary.
+type Adjacency<V> = Outgoing(Map<V, Set<V>>)
+export type Graph<V> = opaque { adjacency: Adjacency<V> }
+
+fn outgoing(_ graph: Graph<_>) {
+    let Outgoing(adjacency) = graph.adjacency
+    adjacency
+}
 
 fn build_graph(_ directed, _ populate) {
     var adjacency = map()
@@ -14,7 +24,7 @@ fn build_graph(_ directed, _ populate) {
         if not directed { adjacency[b].add(a) }
     }
     populate(vertex, link)
-    graph_storage(adjacency)
+    Graph { adjacency: Outgoing(adjacency) }
 }
 
 fn from_rows(_ rows, _ directed) {
@@ -48,25 +58,25 @@ export syntax digraph {
     } => from_rows(rows, true);
 }
 export extension fn neighbors(self: Graph<_>, _ vertex) {
-    let adjacency = adjacency_map(self)
+    let adjacency = outgoing(self)
     collect { for other in adjacency[vertex] { yield other } }
 }
 
 export extension fn vertices(self: Graph<_>) {
-    adjacency_map(self).keys()
+    outgoing(self).keys()
 }
 
 export extension fn arcs(self: Graph<_>) {
     collect {
-        for (start, neighbors) in adjacency_map(self) {
+        for (start, neighbors) in outgoing(self) {
             for end in neighbors { yield (start, end) }
         }
     }
 }
 
-export extension fn has_vertex(self: Graph<_>, _ vertex) { vertex in adjacency_map(self) }
+export extension fn has_vertex(self: Graph<_>, _ vertex) { vertex in outgoing(self) }
 
 export extension fn has_edge(self: Graph<_>, _ a, _ b) {
-    let adjacency = adjacency_map(self)
+    let adjacency = outgoing(self)
     a in adjacency and b in adjacency[a]
 }

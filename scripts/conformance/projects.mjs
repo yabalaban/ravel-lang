@@ -701,7 +701,7 @@ part 1 = pairs { tick():tick(); tick(); }
 let empty: List<(Int,Int)> = pairs {}
 part 2 = empty`, run(answers(intPairs([1,2],[3,3]),list()))),
         project('Syntax16', 'a project receiver form accepts a pattern and keeps its lexical captures',
-            `syntax matches(text) { rule=pattern => match text { rule(_) => true; _ => false; }; }
+            `syntax matches(text) { rule=text_pattern => match text { rule(_) => true; _ => false; }; }
 let digits = pattern { int; }
 part 1 = ("23".matches { digits }, "x".matches { digits })
 part 2 = "🙂30🙂41".scan { "🙂" int }`, run(answers(tuple(bool(true),bool(false)),ints(30,41)))),
@@ -710,10 +710,10 @@ part 2 = "🙂30🙂41".scan { "🙂" int }`, run(answers(tuple(bool(true),bool(
         {
             id: 'PatternTerm01', title: 'imported syntax composes with bundled pattern terms and lexical receiver expressions',
             files: {
-                'rows.rl': 'export syntax row(delimiter) { field=pattern => pattern { sep(delimiter) { field }; }; }',
+                'rows.rl': 'export syntax row(delimiter) { field=text_pattern => pattern { sep(delimiter) { field }; }; }',
                 'api.rl': 'export import { row } from "./rows.rl"',
                 'main.rl': `import { row } from "./api.rl"
-syntax table { field=pattern => pattern { lines { row(",") { field } }; }; }
+syntax table { field=text_pattern => pattern { lines { row(",") { field } }; }; }
 part 1 = "1,2\\r\\n3".parse { table { int } }
 part 2 = "\\r\\n\\n".parse { sections { int } }`,
             }, runs: [run(answers(list(ints(1,2),ints(3)),list()))],
@@ -724,7 +724,7 @@ part 1 = "a,".parse { rows }`, run(answers(int(2)))),
         project('PatternTerm03', 'recursion through a source pattern driver shares the active cursor',
             'let g = pattern { many { g } => 0; }\npart 1 = "x".parse { g }', run(errRun('grammar', at(1)))),
         staticCase('PatternTerm04', 'effectful pattern factories are checked even in an unused rule',
-            'var n=0\nsyntax dirty { r=pattern => { n += 1\n r }; }\nlet g=pattern { dirty { int }; }', 'effect'),
+            'var n=0\nsyntax dirty { r=text_pattern => { n += 1\n r }; }\nlet g=pattern { dirty { int }; }', 'effect'),
         staticCase('PatternTerm05', 'a syntax projection used in a recognition sequence must produce Grammar',
             'syntax twice { n=expr => n+n; }\nlet g=pattern { twice { 3 }; }','type',at(2)),
         project('PatternTerm06', 'an empty computed separator reports the invoking term',
@@ -761,8 +761,62 @@ part 3 = (u.vertices() == literal.vertices(), u.neighbors(1), u.has_edge(1,3))
 part 4 = bfs(3, d.neighbors).path_to(4)!`, run(answers(tuple(ints(8,9,3,1,4),ints(1,4),ints()),tuple(bool(true),bool(false),bool(true),bool(false),bool(false)),tuple(bool(true),ints(3,1,4),bool(true)),ints(3,1,4)))),
         staticCase('Graph05', 'edge endpoints and explicit vertices must have the same type',
             'let g = graph(vertices:[1], edges:[("a","b")])','type',at(1)),
+        project('Boundary01', 'a source-defined statement fragment captures one lexical block lazily',
+            `syntax later { body=statements => body; }
+var tally = 0
+let job = later {
+    let n = 4
+    if true { tally += n }
+    tally
+}
+let before = tally
+part 1 = (before, job(), job())`, run(answers(tuple(int(0),int(4),int(8))))),
+        project('Boundary02', 'empty statement bodies and existing braced block captures',
+            `syntax wrap { body=block => body; }
+syntax delay { action=statements => action; }
+let a=wrap { { 9 } }
+let b=delay { }
+part 1=(a(), b())`, run(answers(tuple(int(9),{Unit:null})))),
+        {
+            id:'Boundary03', title:'a host supplies its capture vocabulary in Ravel source',
+            files:{'main.rl':'import { saved } from "./helpers.rl"\nsyntax identity { x=saved => x; }\npart 1=identity { 42 }',
+                'helpers.rl':'export import { saved } from "std/prelude.rl"'},
+            library:{'std/syntax.rl':'export syntax fragment expression = __expr',
+                     'std/prelude.rl':'import { expression } from "./syntax.rl"\nexport syntax fragment saved = expression'},
+            runs:[run(answers(int(42)))],
+        },
+        {
+            id:'Boundary04', title:'capture spellings are supplied by the selected prelude',
+            files:{'main.rl':'syntax id { x=expr => x; }'},
+            library:{'std/prelude.rl':''}, invalid:err('compile','syntax',at(1)),
+        },
+        staticCase('Boundary05','project code cannot bind a raw parser capture',
+            'syntax fragment forged = __expr','syntax',at(1)),
+        staticCase('Boundary06','a remaining-statements capture must end its clause',
+            'syntax bad { body=statements "end" => body; }','syntax',at(1)),
+        staticCase('Boundary07','captured statements are not an inline outer loop',
+            'syntax later { body=statements => body; }\nwhile true { let f = later { break } }','type',at(2)),
+        staticCase('Boundary08','only a block fragment can be stripped of its outer braces',
+            'syntax fragment bad = contents(expr)','syntax',at(1)),
+        project('Boundary09', 'six native data names and the source type vocabulary work together',
+            `type Scores = alias Array<Int>
+let label:Text = "01"
+let token:Grammar<Int> = pattern { int; }
+let path:Range = 1..4
+let scores:Scores = [1,2,3]
+let cells:Grid<Int> = [scores].grid()
+let edges:Graph<Int> = graph { 1 -- 2; 3; }
+let keys:Set<Int> = set([2,2,3])
+var table:OrderedMap<Int,Int> = {}
+table[1] = cells[(1,0)]
+let same:Map<Int,Int> = table
+part 1 = (label.parse { token }, path.len(), same[1])
+part 2 = (edges.has_edge(2,1), keys.len())`,
+            run(answers(tuple(int(1),int(3),int(2)),tuple(bool(true),int(2))))),
+        staticCase('Boundary10','project modules cannot bypass the runtime binding boundary',
+            'part 1 = __len([1,2])','type',at(1)),
         staticCase('Intrinsic01', 'project files cannot import the private intrinsic module',
-            'import { storage_len } from "std/intrinsic.rl"','module',at(1)),
+            'import { storage_len } from "std/runtime.rl"','module',at(1)),
         {
             id:'Intrinsic02', title:'custom library modules must explicitly bind native operations',
             files:{'main.rl':'part 1 = f()'}, library:{'std/prelude.rl':'export fn f() { __len([1]) }'},
@@ -771,8 +825,9 @@ part 4 = bfs(3, d.neighbors).path_to(4)!`, run(answers(tuple(ints(8,9,3,1,4),int
         {
             id:'Intrinsic03', title:'imported pattern driver bindings check the callback effect',
             files:{'main.rl':'part 1 = 1'}, library:{
-                'std/intrinsic.rl':'export let driver = __pattern',
-                'std/prelude.rl':'import { driver } from "./intrinsic.rl"\nvar n = 0\nlet bad = driver((input,start,end) => { n += 1\n (end, n) })',
+                'std/types.rl':'export type Text = opaque\nexport type Grammar<T> = opaque',
+                'std/runtime.rl':'import { Text, Grammar } from "./types.rl"\nexport let driver = __pattern',
+                'std/prelude.rl':'import { driver } from "./runtime.rl"\nvar n = 0\nlet bad = driver((input,start,end) => { n += 1\n (end, n) })',
             }, invalid:err('compile','effect'),
         },
         project('Order20', 'plain sort keeps provably read-only callbacks in pattern projections',

@@ -11,32 +11,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Files = BTreeMap<String, String>;
-pub(crate) const INTRINSIC_PATH: &str = "std/intrinsic.rl";
+pub(crate) fn runtime_module(path: &str) -> bool {
+    path == "std/runtime.rl"
+}
+pub(crate) const SET_TYPE: &str = "std/collections.rl::Set";
+pub(crate) const RANGE_TYPE: &str = "std/collections.rl::Range";
 pub const PRELUDE_PATH: &str = "std/prelude.rl";
+pub(crate) const TEXT_TYPE: &str = "std/types.rl::Text";
+pub(crate) const GRAMMAR_TYPE: &str = "std/types.rl::Grammar";
 
 pub fn standard_library() -> Files {
-    macro_rules! sources {
-        ($($file:literal),*) => {
-            Files::from([$((
-                concat!("std/", $file, ".rl").into(),
-                include_str!(concat!("../../std/", $file, ".rl")).into(),
-            )),*])
-        };
-    }
-    sources!(
-        "prelude",
-        "collections",
-        "list",
-        "intrinsic",
-        "graph",
-        "keyed",
-        "patterns",
-        "text",
-        "ordering",
-        "counter",
-        "grid",
-        "search"
-    )
+    include!(concat!(env!("OUT_DIR"), "/stdlib.rs"))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -114,7 +99,12 @@ pub struct Program {
     pub(crate) method_sites: MethodSites,
     #[serde(default)]
     pub(crate) witnesses: Witnesses,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) type_aliases: TypeAliases,
 }
+/// The nominal identity underneath a source alias. Structural types have no name.
+pub(crate) type TypeAliases = BTreeMap<String, Option<String>>;
+
 /// Field-ending byte offset in each module maps to the checked receiver operation.
 pub(crate) type MethodSites = BTreeMap<String, BTreeMap<usize, String>>;
 
@@ -247,6 +237,7 @@ pub fn compile_with(
         order: Vec::new(),
         method_sites: BTreeMap::new(),
         witnesses: BTreeMap::new(),
+        type_aliases: BTreeMap::new(),
     };
     fn visit(
         p: &mut Program,
@@ -263,23 +254,25 @@ pub fn compile_with(
         p.sources.insert(path.into(), source);
         let mut parser = syntax::Parser::new(&p.sources[path])
             .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+        parser.syntax_kernel = path == "std/syntax.rl";
         let imports = parser
             .imports()
             .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
         let mut forms = if path.starts_with("std/") {
-            syntax::Forms::new()
+            syntax::Forms::default()
         } else {
             syntax_exports
                 .get(PRELUDE_PATH)
                 .cloned()
                 .unwrap_or_default()
         };
-        let mut explicit = BTreeSet::new();
-        let mut published = syntax::Forms::new();
+        let mut explicit_forms = BTreeSet::new();
+        let mut explicit_fragments = BTreeSet::new();
+        let mut published = syntax::Forms::default();
         for import in &imports {
             let next = resolve(path, &import.kind.path)
                 .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
-            if next == INTRINSIC_PATH && !path.starts_with("std/") {
+            if runtime_module(&next) && !path.starts_with("std/") {
                 return Err(p.error(
                     path,
                     import.span,
@@ -314,19 +307,30 @@ pub fn compile_with(
                 }
             })?;
             for name in &import.kind.names {
-                if let Some(form) = syntax_exports[&next].get(name) {
-                    if !explicit.insert(name.clone()) {
-                        return Err(p.error(
-                            path,
-                            import.span,
-                            "compile",
-                            "module",
-                            format!("duplicate syntax import {name}"),
-                        ));
-                    }
-                    forms.insert(name.clone(), form.clone());
+                let origin = &syntax_exports[&next];
+                let form = origin.rules.get(name);
+                let fragment = origin.fragments.get(name);
+                if (form.is_some() && !explicit_forms.insert(name.clone()))
+                    || (fragment.is_some() && !explicit_fragments.insert(name.clone()))
+                {
+                    return Err(p.error(
+                        path,
+                        import.span,
+                        "compile",
+                        "module",
+                        format!("duplicate syntax import {name}"),
+                    ));
+                }
+                if let Some(form) = form {
+                    forms.rules.insert(name.clone(), form.clone());
                     if import.kind.exported {
-                        published.insert(name.clone(), form.clone());
+                        published.rules.insert(name.clone(), form.clone());
+                    }
+                }
+                if let Some(&fragment) = fragment {
+                    forms.fragments.insert(name.clone(), fragment);
+                    if import.kind.exported {
+                        published.fragments.insert(name.clone(), fragment);
                     }
                 }
             }
@@ -335,12 +339,12 @@ pub fn compile_with(
             .module(imports, forms, published)
             .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
         syntax_exports.insert(path.into(), published);
+        overloads::qualify_methods(&mut module, path)
+            .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
         if path.starts_with("std/") {
             overloads::normalize(&mut module)
-        } else {
-            overloads::qualify_project_methods(&mut module, path)
+                .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
         }
-        .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
         active.remove(path);
         p.modules.insert(path.into(), module);
         p.order.push(path.into());
@@ -350,7 +354,7 @@ pub fn compile_with(
     let mut forms = BTreeMap::new();
     visit(&mut p, PRELUDE_PATH, &mut active, &mut forms, &mut load)?;
     visit(&mut p, &entry, &mut active, &mut forms, &mut load)?;
-    (p.method_sites, p.witnesses) = check::check(&p)?;
+    (p.method_sites, p.witnesses, p.type_aliases) = check::check(&p)?;
     for module in p.modules.values_mut() {
         module.body.retain(|stmt| {
             let kind = if let ast::S::Export(inner) = &stmt.kind {

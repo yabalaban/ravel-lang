@@ -31,31 +31,10 @@ impl<'a> Context<'a> {
                 .into()
         })
     }
-    fn coordinate(
-        &self,
-        key: &Value,
-        rows: &[Vec<Value>],
-        site: Range,
-    ) -> EvalResult<(usize, usize)> {
-        if let Value::Tuple(xy) = key {
-            if let [x, y] = xy.as_slice() {
-                let y = self.index(y, rows.len(), site)?;
-                let x = self.index(x, rows[y].len(), site)?;
-                return Ok((x, y));
-            }
-        }
-        Err(self
-            .error(site, "type", "grid subscript must be an (x, y) pair")
-            .into())
-    }
     fn storage_index(&self, base: &Value, key: &Value, site: Range) -> EvalResult<Option<Value>> {
         Ok(match base {
-            Value::Map(m) => m.get(key).cloned(),
-            Value::List(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
-            Value::Grid(rows) => {
-                let (x, y) = self.coordinate(key, rows, site)?;
-                Some(rows[y][x].clone())
-            }
+            Value::OrderedMap(m) => m.get(key).cloned(),
+            Value::Array(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
             Value::Text(s, _) => {
                 let Value::Int(i) = key else {
                     return Err(self.error(site, "type", "index must be Int").into());
@@ -133,7 +112,7 @@ impl<'a> Context<'a> {
             }
             E::Field(base, name) => {
                 let (mut place, base) = self.prepare(base, env, true)?;
-                let Some(Value::Record(_, fields)) = base else {
+                let Some(fields) = base.as_ref().and_then(|v| self.visible_fields(v)) else {
                     return Err(self
                         .error(site, "type", "field assignment requires a record")
                         .into());
@@ -197,16 +176,12 @@ impl<'a> Context<'a> {
                 (Segment::Field(name), Value::Record(_, fs)) => fs
                     .get_mut(name)
                     .ok_or_else(|| self.error(site, "type", format!("missing field {name}")))?,
-                (Segment::Key(k, seed), Value::Map(m)) => Rc::make_mut(m)
+                (Segment::Key(k, seed), Value::OrderedMap(m)) => Rc::make_mut(m)
                     .entry(k.clone())
                     .or_insert_with(|| seed.clone().unwrap_or(Value::Unit)),
-                (Segment::Key(k, _), Value::List(xs)) => {
+                (Segment::Key(k, _), Value::Array(xs)) => {
                     let n = self.index(k, xs.len(), site)?;
                     &mut Rc::make_mut(xs)[n]
-                }
-                (Segment::Key(k, _), Value::Grid(rows)) => {
-                    let (x, y) = self.coordinate(k, rows, site)?;
-                    &mut Rc::make_mut(rows)[y][x]
                 }
                 _ => return Err(self.error(site, "type", "place cannot be modified").into()),
             }
@@ -322,6 +297,16 @@ impl<'a> Context<'a> {
         Ok(result)
     }
 
+    pub(super) fn visible_fields<'v>(
+        &self,
+        value: &'v Value,
+    ) -> Option<&'v BTreeMap<String, Value>> {
+        let Value::Record(id, fs) = value else {
+            return None;
+        };
+        let owner = id.as_ref().and_then(|id| self.private_records.get(id));
+        owner.is_none_or(|owner| *owner == self.path).then_some(fs)
+    }
     pub(super) fn checked_method(
         &self,
         value: Value,
@@ -329,12 +314,14 @@ impl<'a> Context<'a> {
         method: &str,
         site: Range,
     ) -> EvalResult<Value> {
-        if let Value::Record(_, fields) = &value {
+        if let Some(fields) = self.visible_fields(&value) {
             if let Some(f) = fields.get(method) {
                 return Ok(f.clone());
             }
         }
         let owner = match &value {
+            Value::Text(..) => crate::TEXT_TYPE,
+            Value::Grammar(..) => crate::GRAMMAR_TYPE,
             Value::Record(Some(id), _) | Value::Variant(id, ..) => id.as_str(),
             _ => "",
         };
@@ -405,7 +392,7 @@ impl<'a> Context<'a> {
         } else {
             (None, self.eval(target, env)?)
         };
-        if let Value::Record(_, fields) = &value {
+        if let Some(fields) = self.visible_fields(&value) {
             if let Some(v) = fields.get(method) {
                 return Ok(v.clone());
             }

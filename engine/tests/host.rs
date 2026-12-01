@@ -125,7 +125,10 @@ fn stepping_stops_before_failure_and_limits_long_runs_and_previews() {
         compile_bundle(
             "main.rl",
             &files(&[("main.rl", source)]),
-            &files(&[(PRELUDE_PATH, "")]),
+            &files(&[
+                (PRELUDE_PATH, "export import {Text} from \"std/types.rl\""),
+                ("std/types.rl", include_str!("../../std/types.rl")),
+            ]),
         )
         .unwrap()
     };
@@ -172,7 +175,7 @@ fn ordered(_ xs:Sortable) { xs.sort() }
 let size = (x: Countable) => x.len()
 var xs = Batch{values:[2,4]}
 part 1 = size(xs) + sum(xs)
-syntax row { field=pattern => pattern { sep(",") { field }; }; }
+syntax row { field=text_pattern => pattern { sep(",") { field }; }; }
 xs[0] += sum("2,4".parse { row { int } })
 let links = graph { 8 -- 4; }
 part 2 = (xs[0], ordered(xs), links.neighbors(8), any n in xs where n == 8)

@@ -1,15 +1,20 @@
-import { recognize, make_pattern, match_step, after_literal, line_bounds, reject_region, match_region, word_bounds } from "./intrinsic.rl"
+// Input-text parsing. The source-syntax fragment text_pattern captures the rule
+// written inside braces. At run time that recognizer consumes bounded input
+// text. Only mismatch permits an alternative; fatal errors retain their spans.
+import { Grammar } from "./types.rl"
+import { text_pattern } from "./syntax.rl"
+import { recognize, make_pattern, match_step, after_literal, line_bounds, reject_region, match_region, word_bounds } from "./runtime.rl"
 import { Option, unwrap, fail } from "./collections.rl"
 
 export syntax parse(text) {
-    rule=pattern => {
+    rule=text_pattern => {
         let (_, value) = recognize(text, rule, 0, true, Some, None)
         value!
     };
 }
 
 export syntax scan(text) {
-    rule=pattern => {
+    rule=text_pattern => {
         var pos = 0
         collect {
             while true {
@@ -49,9 +54,9 @@ fn repeated(_ rule, _ separator) {
     })
 }
 
-export syntax many { rule=pattern => repeated(rule, None); }
+export syntax many { rule=text_pattern => repeated(rule, None); }
 export syntax sep(delimiter) {
-    rule=pattern => {
+    rule=text_pattern => {
         if delimiter == "" { fail("a separator must consume at least one scalar") }
         repeated(rule, Some(delimiter))
     };
@@ -84,7 +89,7 @@ fn region(_ input, _ start, _ end, _ sections) {
     (first, last, skip_blank_lines(input, pos, end))
 }
 
-fn single_region(_ rule, _ sections) {
+fn single_region(_ rule: Grammar<_>, _ sections) {
     make_pattern((input, start, end) => {
         let (first, last, next) = region(input, start, end, sections)
         if first == end {
@@ -109,13 +114,13 @@ fn all_regions(_ rule, _ sections) {
     })
 }
 
-export syntax line { rule=pattern => single_region(rule, false); }
-export syntax lines { rule=pattern => all_regions(rule, false); }
-export syntax section { rule=pattern => single_region(rule, true); }
-export syntax sections { rule=pattern => all_regions(rule, true); }
+export syntax line { rule=text_pattern => single_region(rule, false); }
+export syntax lines { rule=text_pattern => all_regions(rule, false); }
+export syntax section { rule=text_pattern => single_region(rule, true); }
+export syntax sections { rule=text_pattern => all_regions(rule, true); }
 
 export syntax words {
-    rule=pattern => make_pattern((input, start, end) => {
+    rule=text_pattern => make_pattern((input, start, end) => {
         let (body, next) = line_bounds(input, start, end)
         var pos = start
         let values = collect {

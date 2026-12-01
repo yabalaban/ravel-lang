@@ -24,6 +24,6 @@ A receiver form takes the spelling `name(expression) { ... }` inside a pattern. 
 
 The bundled library supplies the existing repetition, line, section and word spellings. Custom preludes using these forms must export them. Separators can now be expressions. An empty separator produces a requirement error when the term executes. Earlier versions rejected an empty literal during parsing.
 
-The compiler retains typed sequences, lexical capture, ordered alternatives, bounded matching and diagnostics. The private cursor operations expose byte positions only at Unicode scalar boundaries. All seven combinator policies live in [patterns.rl](../../std/patterns.rl).
+The compiler retains typed sequences, lexical capture, ordered alternatives, bounded matching and diagnostics. The private cursor operations expose byte positions only at Unicode scalar boundaries. All seven combinator policies live in [patterns.rl](https://github.com/yabalaban/ravel-lang/blob/c9c1343/std/patterns.rl).
 
 Native cases PatternTerm01–06 cover imports through a facade, nesting, blank sections, separator commitment, recursion, type checking and effects. The engine recognition tests cover whole-region alternatives, CRLF and original resource spans.

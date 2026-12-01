@@ -141,7 +141,7 @@ fn left_recursion_is_only_an_error_when_the_rule_is_reached() {
 
 #[test]
 fn composed_terms_preserve_resource_offsets_and_whole_region_choice() {
-    let source = r#"syntax row { item=pattern => pattern { sep(",") { item }; }; }
+    let source = r#"syntax row { item=text_pattern => pattern { sep(",") { item }; }; }
 let item = pattern { "☃" => 1; "☀" => 2; }
 part 1 = #resource("input.txt").parse { lines { row { item } } }"#;
     let err = execute(source, "☃\r\n☀,💥").unwrap_err();
@@ -151,11 +151,96 @@ part 1 = #resource("input.txt").parse { lines { row { item } } }"#;
     assert_eq!((data.span.start, data.span.end), ([2, 3], [2, 4]));
     assert_eq!(data.expected.len(), 2);
 
-    let subject = r#"syntax each { item=pattern => pattern { lines { item }; }; }
+    let subject = r#"syntax each { item=text_pattern => pattern { lines { item }; }; }
 let item = pattern { "a" => 1; "ab" => 2; }
 part 1 = #resource("input.txt").parse { each { item } }"#;
     assert_eq!(
         execute(subject, "ab\r\na").unwrap(),
         json!({"List":[{"Int":"2"},{"Int":"1"}]})
     );
+}
+
+#[test]
+fn recognizer_type_is_source_owned_and_syntax_captures_are_hygienic() {
+    let project = Files::from([
+        (
+            "numbers.rl".into(),
+            r#"
+import { Grammar } from "std/types.rl"
+export let number: Grammar<Int> = pattern { int; }
+"#
+            .into(),
+        ),
+        (
+            "main.rl".into(),
+            r#"
+import { number } from "./numbers.rl"
+type Grammar<T> = Local(T)
+let local: Grammar<Int> = Local(9)
+syntax row { item=text_pattern => pattern { sep(",") { item }; }; }
+part 1 = ("01,2".parse { row { number } }, match "03" { number(v) => v; }, local)
+"#
+            .into(),
+        ),
+    ]);
+    let checked = compile_bundle("main.rl", &project, &ravel_engine::standard_library()).unwrap();
+    let image = serde_json::to_vec(&checked).unwrap();
+    let loaded = serde_json::from_slice(&image).unwrap();
+    let answer = run(&loaded, &Files::new()).unwrap();
+    assert_eq!(
+        answer["parts"][0]["value"],
+        json!({"Tuple":[
+            {"List":[{"Int":"1"},{"Int":"2"}]}, {"Int":"3"},
+            {"Variant":{"type":"main.rl::Grammar","tag":"Local","args":[{"Int":"9"}]}}
+        ]})
+    );
+}
+
+#[test]
+fn a_grammar_name_cannot_manufacture_or_leak_a_recognizer() {
+    for source in [
+        "type Grammar<T> = Local(T)\nlet g: Grammar<Int> = pattern { int; }",
+        "type Grammar<T> = Local(T)\nlet g = Local(1)\npart 1 = \"2\".parse { g }",
+        "let g = pattern { int; }\npart 1 = g == g",
+        "let g = pattern { int; }\npart 1 = set([g])",
+        "part 1 = pattern { int; }",
+    ] {
+        let error = execute(source, "").expect_err(source);
+        assert_eq!((error.phase, error.code), ("compile", "type"), "{error:?}");
+    }
+    let project = Files::from([("main.rl".into(), "let g = pattern { int; }".into())]);
+    let library = Files::from([("std/prelude.rl".into(), String::new())]);
+    let error = compile_bundle("main.rl", &project, &library).unwrap_err();
+    assert_eq!((error.phase, error.code), ("compile", "type"));
+    assert!(error.message.contains("Grammar"), "{error:?}");
+}
+
+#[test]
+fn grammar_annotation_requires_lexical_type_visibility() {
+    let source =
+        "let number: Grammar<Int> = pattern { int; }\npart 1 = match \"05\" { number(n) => n; }";
+    let project = Files::from([("main.rl".into(), source.into())]);
+    let mut library = Files::from([
+        (
+            "std/prelude.rl".into(),
+            "import { Grammar } from \"./types.rl\"".into(),
+        ),
+        (
+            "std/types.rl".into(),
+            "export type Text = opaque\nexport type Grammar<T> = opaque".into(),
+        ),
+    ]);
+    let hidden = compile_bundle("main.rl", &project, &library).unwrap_err();
+    assert_eq!(hidden.code, "type");
+    assert!(
+        hidden.message.contains("unknown type Grammar"),
+        "{hidden:?}"
+    );
+    library.insert(
+        "std/prelude.rl".into(),
+        "export import { Grammar } from \"./types.rl\"".into(),
+    );
+    let program = compile_bundle("main.rl", &project, &library).unwrap();
+    let result = run(&program, &Files::new()).unwrap();
+    assert_eq!(result["parts"][0]["value"], json!({"Int":"5"}));
 }

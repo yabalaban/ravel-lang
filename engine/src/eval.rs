@@ -1,5 +1,5 @@
 use crate::{ast::*, Diagnostic, Program};
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use num_bigint::BigInt;
 use serde_json::{json, Value as Json};
 use std::{
@@ -229,14 +229,10 @@ pub enum Value {
     Text(Rc<str>, Option<TextOrigin>),
     PatternInput(Rc<crate::grammar::Cursor>),
     Tuple(Vec<Value>),
-    List(Rc<Vec<Value>>),
-    Set(Rc<IndexSet<Value>>),
-    Map(Rc<IndexMap<Value, Value>>),
-    Grid(Rc<Vec<Vec<Value>>>),
+    Array(Rc<Vec<Value>>),
+    OrderedMap(Rc<IndexMap<Value, Value>>),
     Record(Option<String>, BTreeMap<String, Value>),
     Variant(String, String, Vec<Value>),
-    Range(BigInt, BigInt),
-    Graph(Rc<IndexMap<Value, Value>>),
     Fn(Rc<Function>),
     Grammar(Rc<FrozenGrammar>),
     Ctor(String, String, usize),
@@ -272,6 +268,7 @@ pub struct Context<'a> {
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<Observer<'a>>,
     modules: BTreeMap<String, Env>,
+    private_records: BTreeMap<String, String>,
     parts: Vec<Json>,
 }
 pub fn run(program: &Program, resources: &BTreeMap<String, String>) -> Result<Json, Diagnostic> {
@@ -303,6 +300,25 @@ fn run_inner<'a>(
         path: program.entry.clone(),
         resource,
         modules: BTreeMap::new(),
+        private_records: program
+            .modules
+            .iter()
+            .flat_map(|(path, module)| {
+                module.body.iter().filter_map(move |stmt| {
+                    let kind = if let S::Export(inner) = &stmt.kind {
+                        &inner.kind
+                    } else {
+                        &stmt.kind
+                    };
+                    match kind {
+                        S::Type(name, _, TypeDef::OpaqueRecord(_)) => {
+                            Some((format!("{path}::{name}"), path.clone()))
+                        }
+                        _ => None,
+                    }
+                })
+            })
+            .collect(),
         parts: Vec::new(),
     };
     let mut exports = BTreeMap::new();
@@ -645,7 +661,7 @@ impl<'a> Context<'a> {
                 }
             }
             P::Record(names) => {
-                if let Value::Record(_, fields) = v {
+                if let Some(fields) = self.visible_fields(v) {
                     for n in names {
                         if let Some(x) = fields.get(n) {
                             env.bind(n, x.clone(), false)
@@ -659,13 +675,13 @@ impl<'a> Context<'a> {
                 }
             }
             P::List(ps, rest) => {
-                if let Value::List(xs) = v {
+                if let Value::Array(xs) = v {
                     if xs.len() < ps.len() || (xs.len() != ps.len() && rest.is_none()) {
                         false
                     } else if !self.bind_all(ps, &xs[..ps.len()], env)? {
                         false
                     } else if let Some(r) = rest {
-                        self.bind_pattern(r, &Value::List(Rc::new(xs[ps.len()..].to_vec())), env)?
+                        self.bind_pattern(r, &Value::Array(Rc::new(xs[ps.len()..].to_vec())), env)?
                     } else {
                         true
                     }
@@ -738,7 +754,7 @@ impl<'a> Context<'a> {
     fn name(&self, n: &str, env: &Env, span: Range) -> EvalResult<Value> {
         env.get(n)
             .or_else(|| {
-                (self.path == crate::INTRINSIC_PATH && crate::builtins::primitive(n))
+                (crate::runtime_module(&self.path) && crate::builtins::primitive(n))
                     .then(|| Value::Primitive(n.to_owned()))
             })
             .ok_or_else(|| {
@@ -795,17 +811,27 @@ impl<'a> Context<'a> {
             E::Lit(l) => literal(l),
             E::Name(n) => self.name(n, env, site)?,
             E::Tuple(xs) => Value::Tuple(self.eval_many(xs, env)?),
-            E::List(xs) => Value::List(Rc::new(self.eval_many(xs, env)?)),
-            E::Record(None, fs) if fs.is_empty() => Value::Map(Rc::default()),
+            E::List(xs) => Value::Array(Rc::new(self.eval_many(xs, env)?)),
+            E::Record(None, fs) if fs.is_empty() => Value::OrderedMap(Rc::default()),
             E::Record(n, fs) => {
                 let mut fields = BTreeMap::new();
                 for (name, expr) in fs {
                     fields.insert(name.clone(), self.eval(expr, env)?);
                 }
                 let id = n.as_ref().map(|n| {
+                    if n.contains("::") {
+                        return n.clone();
+                    }
                     env.ty(n)
                         .map(|(id, _)| id)
                         .unwrap_or_else(|| format!("{}::{n}", self.path))
+                });
+                let id = id.and_then(|name| {
+                    self.program
+                        .type_aliases
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or(Some(name))
                 });
                 Value::Record(id, fields)
             }
@@ -915,7 +941,6 @@ impl<'a> Context<'a> {
         Ok(match (op, &a, &b) {
             ("==", _, _) => Bool(a == b),
             ("!=", _, _) => Bool(a != b),
-            ("..", Int(a), Int(b)) => Range(a.clone(), b.clone()),
             ("+", Int(x), Int(y)) => Int(x + y),
             ("-", Int(x), Int(y)) => Int(x - y),
             ("*", Int(x), Int(y)) => Int(x * y),
@@ -1017,9 +1042,8 @@ impl<'a> Context<'a> {
         // Owning the original value preserves copy-on-write snapshots without
         // copying the collection or allocating the elements of a range.
         Ok(match v {
-            Value::List(xs) => Box::new((0..xs.len()).map(move |i| xs[i].clone())),
-            Value::Set(xs) => Box::new((0..xs.len()).map(move |i| xs[i].clone())),
-            Value::Map(xs) => Box::new((0..xs.len()).map(move |i| {
+            Value::Array(xs) => Box::new((0..xs.len()).map(move |i| xs[i].clone())),
+            Value::OrderedMap(xs) => Box::new((0..xs.len()).map(move |i| {
                 let (k, v) = xs.get_index(i).unwrap();
                 Value::Tuple(vec![k.clone(), v.clone()])
             })),
@@ -1031,14 +1055,6 @@ impl<'a> Context<'a> {
                     Some(Value::Char(ch))
                 }))
             }
-            Value::Range(mut next, end) => Box::new(std::iter::from_fn(move || {
-                if next >= end {
-                    return None;
-                }
-                let value = next.clone();
-                next += 1;
-                Some(Value::Int(value))
-            })),
             _ => return Err(self.error(site, "type", "expected iterable value").into()),
         })
     }

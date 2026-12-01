@@ -4,7 +4,7 @@ impl Cx<'_> {
         match &p.kind {
             P::Wildcard => {}
             P::Name(n) => self.define(n, Binding::new(subject.clone()), p.span)?,
-            P::Lit(l) => self.unify(p.span, &super::expressions::literal(l), subject)?,
+            P::Lit(l) => self.unify(p.span, &self.literal_type(l, p.span)?, subject)?,
             P::Tuple(ps) => {
                 let ts = ps.iter().map(|_| self.fresh()).collect::<Vec<_>>();
                 self.unify(p.span, &Y::Tuple(ts.clone()), subject)?;
@@ -51,10 +51,15 @@ impl Cx<'_> {
                     }
                 } else {
                     let captured = self.fresh();
-                    let is_grammar = matches!(self.norm(&t),Y::Named(n,_) if n=="Grammar");
+                    let is_grammar =
+                        matches!(self.norm(&t), Y::Named(name, _) if name == crate::GRAMMAR_TYPE);
                     if is_grammar {
-                        self.unify(p.span, subject, &atom("Text"))?;
-                        self.unify(p.span, &t, &app("Grammar", vec![captured.clone()]))?;
+                        self.unify(p.span, subject, &self.text_type(p.span)?)?;
+                        self.unify(
+                            p.span,
+                            &t,
+                            &app(crate::GRAMMAR_TYPE, vec![captured.clone()]),
+                        )?;
                     } else {
                         if !b.matcher {
                             return Err(self.error(
@@ -144,12 +149,16 @@ impl Cx<'_> {
                 if self.find(n).is_some() {
                     let actual = self.read(n, t.span)?;
                     let output = self.fresh();
-                    self.unify(t.span, &app("Grammar", vec![output.clone()]), &actual)?;
+                    self.unify(
+                        t.span,
+                        &app(crate::GRAMMAR_TYPE, vec![output.clone()]),
+                        &actual,
+                    )?;
                     Some(output)
                 } else {
                     match n.as_str() {
                         "int" => Some(atom("Int")),
-                        "ident" | "rest" => Some(atom("Text")),
+                        "ident" | "rest" => Some(self.text_type(t.span)?),
                         "hspace" => None,
                         "chars" => Some(list(atom("Char"))),
                         _ => {
@@ -171,7 +180,11 @@ impl Cx<'_> {
                 self.current = outer;
                 self.callsafe.push((id, self.path.clone(), expr.span));
                 let result = self.fresh();
-                self.unify(expr.span, &app("Grammar", vec![result.clone()]), &grammar)?;
+                self.unify(
+                    expr.span,
+                    &app(crate::GRAMMAR_TYPE, vec![result.clone()]),
+                    &grammar,
+                )?;
                 Some(result)
             }
         })

@@ -44,12 +44,13 @@ importDecl  = ["export"] "import" "{" csv(name) "}" "from" string ;
 top         = ["export"] (constraintDecl | syntaxDecl) | "export" (typeDecl | fnDecl | letDecl | extDecl) | typeDecl | extDecl
             | "part" integer "=" expr | stmt ;
 typeDecl    = "type" name ["<" csv(name) ">"] "="
-              ( "{" csv(fieldType) "}" | ctor { "|" ctor } ) ;
+              ( "alias" ty | "opaque" ["{" csv(fieldType) "}"] | "{" csv(fieldType) "}" | ctor { "|" ctor } ) ;
 constraintDecl = "constraint" name ["<" csv(name) ">"] "{" requirement {requirement} "}" ;
 requirement = name "(" [csv([name ":"] ty)] ")" "->" ty | ty | "type" ty
             | "self" ("<" | "==") "self" ;
-syntaxDecl  = "syntax" valueName ["(" valueName ")"] "{" syntaxRule {syntaxRule} "}" ;
-syntaxRule  = {string | valueName "=" ("expr" | "ident" | "arm" | "block" | "place" | "pattern" | "many" "{" syntaxRule {syntaxRule} "}")} "=>" body ";" ;
+syntaxDecl  = "syntax" valueName ["(" valueName ")"] "{" syntaxRule {syntaxRule} "}"
+            | "syntax" "fragment" valueName "=" (valueName | "contents" "(" valueName ")") ;
+syntaxRule  = {string | valueName "=" valueName ["{" syntaxRule {syntaxRule} "}"]} "=>" body ";" ;
 fieldType   = name ":" ty ;
 ctor        = name ["(" csv(ty) ")"] ;
 ty          = "_" | name ["<" csv(ty) ">"] | "{" csv(fieldType) "}"
@@ -142,6 +143,10 @@ The prelude defines `Countable`, `Comparable`, `Hashable` and `Iterable<Item>`. 
 
 ### Module-defined syntax
 
+A syntax fragment names a rule for reading source tokens. Fragments are compile-time declarations with their own namespace. A fragment can alias a previously declared or imported fragment. Only the trusted `std/syntax.rl` module can bind raw parser handlers. The default source vocabulary is `expr`, `ident`, `block`, `place`, `match_arm`, `text_pattern`, `many`, and `statements`. The host's prelude selects which names a project sees. A fragment and a brace form can share a spelling. In a capture position the compiler selects the fragment.
+
+`contents(block)` derives a fragment from a braced block fragment. It consumes the rest of the enclosing body and produces one zero-argument closure. All captured statements share a scope. An empty body returns Unit. A captured return exits the closure. A captured break or continue needs a loop inside the closure. The shipped `statements` fragment uses this rule.
+
 A declaration introduces a named brace form for subsequent expressions in its module. Use `export syntax` and ordinary selective imports or re-exports to share it. The prelude supplies exported forms implicitly. A visible syntax name followed by a brace takes precedence over a trailing closure. An ordinary call with parentheses keeps its meaning.
 
 ```rl
@@ -151,13 +156,19 @@ part 1 = bounds { 1 + 2 .. 9 }
 
 This returns `(3, 9)`. Clauses beginning with a quoted word or punctuation token dispatch on that token. A single clause beginning with a capture (or an empty clause) is the fallback. Competing prefixes are a declaration error. Captures and quoted tokens consume the entire brace body. An expression followed by a literal separator stops before its first occurrence outside nested delimiters.
 
-A receiver form such as `syntax matches(text) { rule=pattern => ...; }` is invoked as `value.matches { ... }`. The receiver evaluates before the captures. A final `pattern` capture reads a text pattern sequence into a lexical grammar value. A `block` capture supplies a zero-argument function. A `place` capture supplies an updater function taking a replacement callback. Capturing evaluates the keys once. Calling the updater reads the current slot once, applies the callback and writes back the result.
+A receiver form such as `syntax matches(text) { rule=text_pattern => ...; }` is invoked as `value.matches { ... }`. The receiver evaluates before the captures. A final `text_pattern` capture reads a text pattern sequence into a lexical grammar value. A `block` capture supplies a zero-argument function. A `place` capture supplies an updater function taking a replacement callback. Capturing evaluates the keys once. Calling the updater reads the current slot once, applies the callback and writes back the result.
 
 A final `rows=many { ... }` capture yields an ordered list of row projection results. Each row clause begins with a literal or an expression followed by a distinguishing literal. An empty body yields an empty list. Nested expressions retain their own delimiters.
 
-An `expr` capture evaluates once in source order. An `ident` capture reads a caller binding. An `arm` captures one `pattern => body` and builds a function accepting two callbacks. Applying it to `hit` and `miss` produces a unary matcher. A successful match evaluates the arm body with the pattern bindings and calls `hit(result)`. A mismatch calls `miss()`. Clause projections resolve in the declaring module and receive the captures as positional parameters. Captured expressions and arm bodies retain their source locations and lexical scope.
+An `expr` capture evaluates once in source order. An `ident` capture reads a caller binding. A `match_arm` captures one `pattern => body` and builds a function accepting two callbacks. Applying it to `hit` and `miss` produces a unary matcher. A successful match evaluates the arm body with the pattern bindings and calls `hit(result)`. A mismatch calls `miss()`. Clause projections resolve in the declaring module and receive the captures as positional parameters. Captured expressions and arm bodies retain their source locations and lexical scope.
 
 ## 4. Types and bindings
+
+The compiler recognizes six ordinary native data type names: `Unit`, `Bool`, `Int`, `Char`, `Array<T>` and `OrderedMap<K,V>`. Type declarations in the standard-library source supply the familiar collection, text and recognizer names. Literals and operators select their canonical standard type where applicable; a similarly named declaration in a project has its own nominal identity. Tuples, records, variants and functions are language-level type constructors.
+
+A transparent alias introduces a type name with its target's identity. For example, `type Names = alias Array<Text>` permits an array of text wherever `Names` is expected. An alias may take type parameters and refer to a later declaration in its module. A cycle of alias expansions is a compile-time error. `type Flag = Raised` declares a nominal variant with one constructor.
+
+The fields in `type Box<T> = opaque { value: T }` are private to the declaring module. Only code in that module may construct, destructure or access the record representation. Exported methods can expose the operations a caller needs. The bundled `Set<T>`, `Grid<T>` and `Graph<V>` use this form. `Range` is an ordinary record with public integer fields `start` and `end`. The fieldless spelling `= opaque` declares an engine-backed nominal type in trusted library source. The bundled library uses it for `Text` and `Grammar<T>`.
 
 | Type or operation | Normative rule |
 |---|---|
@@ -219,7 +230,7 @@ A recognizer starts at a scalar boundary inside a bounded text region. Its outco
 An in-scope syntax form can serve as a term when its projection produces `Grammar<T>`. Its declaration determines the body tokens. A receiver form takes one parenthesized expression before the brace. Evaluate the read-only projection when the matcher reaches the term, and match the returned grammar within the current boundary. The term captures its result. Repetition, line, section and word forms below are exported from the standard library.
 
 ```rl
-syntax csv { field=pattern => pattern { sep(",") { field }; }; }
+syntax csv { field=text_pattern => pattern { sep(",") { field }; }; }
 part 1 = "1,2\n3,4".parse { lines { csv { int } } }
 ```
 
@@ -247,7 +258,7 @@ part 1 = "1,2\n3,4".parse { lines { csv { int } } }
 
 ## 8. Standard library contract
 
-The compiler supplies scalar operations, checked storage access, grammar cursors, source spans and bundle lookup as primitives. Raw primitive names can be bound only in the library’s `std/intrinsic.rl`. Other library modules import those bindings and call them directly. Project modules cannot import the intrinsic module. They must be selected by bundle origin; a user-provided filename alone never grants primitive access. Source-level loops, arithmetic and collection operations must be sufficient to express traversal and priority queues. An engine may cache compiled standard-library source keyed by its content, compiler version and target. The prelude is identified by the release version and exact source content. BFS and Dijkstra ship as Ravel functions in the library source bundle.
+The compiler supplies scalar operations, checked storage, bounded recognition, source spans and host bundle lookup. Trusted `std/runtime.rl` binds the raw runtime symbols; projects cannot import that module. Trusted `std/syntax.rl` binds parser fragments; its exported vocabulary is available by ordinary imports. `std/parser.rl` implements the public text combinators, parse and scan in Ravel. A project filename never grants library privileges. Native and browser hosts compile the same .rl source tree. The [type and module boundary review](evolution/proposals/0023-standard-library-boundary.md) identifies the remaining Rust-backed behavior.
 
 `extension fn f(self: T, …)` in library source defines a receiver-first extension. `xs.f(a)` passes xs first. A project module can declare a method on a nominal record or variant it defines. Annotate the receiver, e.g. `extension fn head(self: Batch<_>) { self.values[0] }`. Within the module, all its methods are visible. Importing or re-exporting a type carries its exported methods. A method name can be reused on a different type. Direct calls and bound method references use the statically known receiver type. A record field of the same name takes precedence. Each project type has one declaration per method name. The primitive calling convention inside a particular compiler/library pair is private. The following public operations are portable. T, U, K and S are signature metavariables; hashable constraints apply to keys and search states.
 

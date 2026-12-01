@@ -5,7 +5,12 @@ use crate::ast::{Arg, Module, Param, Range, Ty, P, S, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn selector(name: &str, labels: &[&str]) -> String {
-    format!("{name}/{}", labels.join(","))
+    let labels = labels.join(",");
+    if let Some((base, owner)) = name.split_once('#') {
+        owned_name(&format!("{base}/{labels}"), owner)
+    } else {
+        format!("{name}/{labels}")
+    }
 }
 
 pub(crate) fn call_selector(name: &str, arity: usize, args: &[Arg]) -> Option<String> {
@@ -20,6 +25,15 @@ pub(crate) fn call_selector(name: &str, arity: usize, args: &[Arg]) -> Option<St
 }
 
 pub(crate) fn member_of(method: &str, name: &str) -> bool {
+    if method == name {
+        return true;
+    }
+    // Standard modules may re-export extension families by their source
+    // spelling. Project-owned methods still travel only with their type.
+    let method = match method.split_once('#') {
+        Some((base, owner)) if owner.starts_with("std/") => base,
+        _ => method,
+    };
     method == name
         || method
             .strip_prefix(name)
@@ -36,10 +50,7 @@ pub(crate) fn belongs_to(method: &str, owner: &str) -> bool {
     method.split_once('#').is_some_and(|(_, id)| id == owner)
 }
 
-pub(crate) fn qualify_project_methods(
-    module: &mut Module,
-    path: &str,
-) -> Result<(), (Range, String)> {
+pub(crate) fn qualify_methods(module: &mut Module, path: &str) -> Result<(), (Range, String)> {
     let mut owners = BTreeSet::new();
     for stmt in &module.body {
         let decl = if let S::Export(inner) = &stmt.kind {
@@ -73,13 +84,16 @@ pub(crate) fn qualify_project_methods(
                     } else {
                         None
                     }
-                })
-                .ok_or_else(|| {
-                    (
-                        decl.span,
-                        "a project method requires a receiver type declared in this module".into(),
-                    )
-                })?;
+                });
+            let Some(owner) = owner else {
+                if path.starts_with("std/") {
+                    continue;
+                }
+                return Err((
+                    decl.span,
+                    "a project method requires a receiver type declared in this module".into(),
+                ));
+            };
             *name = owned_name(name, &format!("{path}::{owner}"));
         }
     }

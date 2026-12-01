@@ -3,6 +3,7 @@ use crate::ast::*;
 use crate::{Diagnostic, Program};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use std::fmt;
+mod aliases;
 mod constraints;
 use constraints::{Constraint, Operation};
 mod effects;
@@ -14,6 +15,7 @@ mod statements;
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 type Id = usize;
+use crate::TEXT_TYPE;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Type {
@@ -32,7 +34,7 @@ fn atom(name: &str) -> Y {
     app(name, vec![])
 }
 fn list(t: Y) -> Y {
-    app("List", vec![t])
+    app("Array", vec![t])
 }
 fn pair(a: Y, b: Y) -> Y {
     Y::Tuple(vec![a, b])
@@ -89,6 +91,9 @@ enum Check {
 }
 #[derive(Clone, Debug)]
 struct Req {
+    // A use may instantiate a constraint in another module. Keep the original
+    // field access scope while reporting diagnostics at the instantiation.
+    access: String,
     evidence: Vec<((String, String), Y)>,
     kind: Check,
     args: Vec<Y>,
@@ -133,6 +138,8 @@ struct Scope {
 }
 #[derive(Clone)]
 struct Decl {
+    field_owner: Option<String>,
+    alias: Option<Y>,
     represented: Set<usize>,
     host_visible: bool,
     key_params: Set<Id>,
@@ -167,7 +174,9 @@ struct Cx<'a> {
     loops: usize,
     parts: Set<String>,
 }
-pub(crate) fn check(program: &Program) -> Result<(crate::MethodSites, crate::Witnesses)> {
+pub(crate) fn check(
+    program: &Program,
+) -> Result<(crate::MethodSites, crate::Witnesses, crate::TypeAliases)> {
     let mut cx = Cx {
         witnesses: Map::new(),
         witness_effects: Map::new(),
@@ -220,9 +229,51 @@ pub(crate) fn check(program: &Program) -> Result<(crate::MethodSites, crate::Wit
         }
     }
     cx.verify_effects()?;
-    Ok((cx.method_sites, cx.witnesses))
+    let aliases = cx
+        .decls
+        .into_iter()
+        .filter_map(|(id, decl)| {
+            decl.alias.map(|target| {
+                (
+                    id,
+                    match target {
+                        Y::Named(name, _) => Some(name),
+                        _ => None,
+                    },
+                )
+            })
+        })
+        .collect();
+    Ok((cx.method_sites, cx.witnesses, aliases))
 }
 impl Cx<'_> {
+    /// Compiler-produced values need a matching declaration somewhere in the
+    /// reachable bundle, independent of the order in which modules are checked.
+    fn require_opaque(&self, id: &str, arity: usize, site: Range) -> Result<()> {
+        let (path, name) = id.rsplit_once("::").expect("qualified compiler type");
+        if let Some(module) = self.p.modules.get(path) {
+            for statement in &module.body {
+                if let S::Export(inner) = &statement.kind {
+                    if let S::Type(declared, parameters, TypeDef::Opaque) = &inner.kind {
+                        if declared == name && parameters.len() == arity {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+        Err(self.error(
+            site,
+            "type",
+            format!(
+                "expected an exported opaque declaration for {id} with {arity} type parameters"
+            ),
+        ))
+    }
+    fn text_type(&self, site: Range) -> Result<Y> {
+        self.require_opaque(TEXT_TYPE, 0, site)?;
+        Ok(atom(TEXT_TYPE))
+    }
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {
         self.p.error(&self.path, span, "compile", code, msg)
     }

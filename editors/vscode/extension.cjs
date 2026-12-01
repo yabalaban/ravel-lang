@@ -7,7 +7,7 @@ const itemKind = {
     binding: kinds.Variable, import: kinds.Reference, keyword: kinds.Keyword,
     type: kinds.Class, constructor: kinds.Constructor, field: kinds.Field,
     function: kinds.Function, method: kinds.Method, pattern: kinds.Function,
-    syntax: kinds.Keyword, receiverSyntax: kinds.Method, label: kinds.Field, resource: kinds.File,
+    fragment: kinds.TypeParameter, syntax: kinds.Keyword, receiverSyntax: kinds.Method, label: kinds.Field, resource: kinds.File,
 };
 
 function asItem(option, range) {
@@ -26,9 +26,39 @@ function asItem(option, range) {
 }
 
 async function activate(context) {
-    const {completions, libraryCompletions} = await import('./completion.mjs');
+    const {completions, libraryCompletions, moduleImports, resolveImport} = await import('./completion.mjs');
     const sources = JSON.parse(await readFile(join(__dirname, 'stdlib.json'), 'utf8'));
     const library = libraryCompletions(sources);
+    const cache = new Map();
+    async function moduleText(file, uri) {
+        if (file.startsWith('std/')) return sources[file] ?? '';
+        const open = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === uri.toString());
+        if (open) return open.getText();
+        const key = uri.toString();
+        if (!cache.has(key)) cache.set(key, Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8'));
+        return cache.get(key);
+    }
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*.rl');
+    watcher.onDidChange(uri => cache.delete(uri.toString()));
+    watcher.onDidCreate(uri => cache.delete(uri.toString()));
+    watcher.onDidDelete(uri => cache.delete(uri.toString()));
+    context.subscriptions.push(watcher);
+    async function importedSources(folder, path, source, token) {
+        const modules = Object.create(null);
+        async function visit(module, text) {
+            for (const dependency of moduleImports(text)) {
+                const file = resolveImport(module, dependency.path);
+                if (!file || !file.endsWith('.rl') || Object.hasOwn(modules, file) || token.isCancellationRequested) continue;
+                modules[file] = '';
+                try {
+                    modules[file] = await moduleText(file, vscode.Uri.joinPath(folder.uri, file));
+                } catch { continue; } // A partly written import may not have a file yet.
+                await visit(file, modules[file]);
+            }
+        }
+        await visit(path, source);
+        return modules;
+    }
     const provider = vscode.languages.registerCompletionItemProvider('ravel', {
         async provideCompletionItems(document, position, token, trigger) {
             const source = document.getText();
@@ -45,7 +75,9 @@ async function activate(context) {
                 }
             }
             const explicit = trigger.triggerKind === vscode.CompletionTriggerKind.Invoke;
-            const result = completions({source, caret, path, resources, library, explicit});
+            const modules = folder ? await importedSources(folder, path, source, token) : {};
+            if (token.isCancellationRequested) return;
+            const result = completions({source, caret, path, resources, sources:modules, library, explicit});
             if (!result) return;
             const range = new vscode.Range(document.positionAt(result.from), document.positionAt(result.to));
             return result.items.map(option => asItem(option, range));

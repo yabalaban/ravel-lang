@@ -18,6 +18,36 @@ impl Value {
             _ => None,
         }
     }
+    // Keep the original wire/debug view of the bundled source declaration.
+    pub(super) fn range_bounds(&self) -> Option<(&BigInt, &BigInt)> {
+        let Self::Record(Some(id), fields) = self else {
+            return None;
+        };
+        if id != crate::RANGE_TYPE || fields.len() != 2 {
+            return None;
+        }
+        match (fields.get("start"), fields.get("end")) {
+            (Some(Self::Int(start)), Some(Self::Int(end))) => Some((start, end)),
+            _ => None,
+        }
+    }
+    /// Preserve the ABI v1 Set tag only for the source set representation.
+    pub(super) fn set_members(&self) -> Option<&IndexMap<Value, Value>> {
+        let Self::Record(Some(id), fields) = self else {
+            return None;
+        };
+        if id != crate::SET_TYPE || fields.len() != 1 {
+            return None;
+        }
+        let Self::OrderedMap(entries) = fields.get("entries")? else {
+            return None;
+        };
+        entries
+            .values()
+            .all(|v| matches!(v, Self::Unit))
+            .then_some(entries)
+    }
+
     pub fn encode(&self) -> Option<Json> {
         use Value::*;
         fn list(vals: &[Value]) -> Option<Vec<Json>> {
@@ -30,14 +60,35 @@ impl Value {
             Char(c) => json!({"Char":c}),
             Text(s, _) => json!({"Text":s.as_ref()}),
             Tuple(xs) => json!({"Tuple":list(xs)?}),
-            List(xs) => json!({"List":list(xs)?}),
-            Set(xs) => json!({"Set":xs.iter().map(Value::encode).collect::<Option<Vec<_>>>()?}),
-            Map(xs) => {
+            Array(xs) => json!({"List":list(xs)?}),
+            OrderedMap(xs) => {
                 json!({"Map":xs.iter().map(|(k,v)|Some([k.encode()?,v.encode()?])).collect::<Option<Vec<_>>>()?})
             }
-            Grid(rows) => json!({"Grid":rows.iter().map(|r|list(r)).collect::<Option<Vec<_>>>()?}),
-            Range(lo, hi) => json!({"Range":[lo.to_string(),hi.to_string()]}),
             Record(name, fields) => {
+                if let Some(entries) = self.set_members() {
+                    return Some(
+                        json!({"Set":entries.keys().map(Value::encode).collect::<Option<Vec<_>>>()?}),
+                    );
+                }
+                if let Some((lo, hi)) = self.range_bounds() {
+                    return Some(json!({"Range":[lo.to_string(),hi.to_string()]}));
+                }
+                // ABI v1 preserves its Grid tag for the bundled nominal record.
+                // Replacement library declarations may have a different shape.
+                if let (Some("std/grid.rl::Grid"), Some(Array(rows)), 1) =
+                    (name.as_deref(), fields.get("rows"), fields.len())
+                {
+                    let encoded: Option<Vec<_>> = rows
+                        .iter()
+                        .map(|row| match row {
+                            Array(cells) => list(cells),
+                            _ => None,
+                        })
+                        .collect();
+                    if let Some(rows) = encoded {
+                        return Some(json!({"Grid":rows}));
+                    }
+                }
                 json!({"Record":{"type":name,"fields":fields.iter().map(|(k,v)|Some((k.clone(),v.encode()?))).collect::<Option<BTreeMap<_,_>>>()?}})
             }
             Variant(id, tag, args) => json!({"Variant":{"type":id,"tag":tag,"args":list(args)?}}),
@@ -55,11 +106,8 @@ impl PartialEq for Value {
             (Char(x), Char(y)) => x == y,
             (Text(x, _), Text(y, _)) => x == y,
             (Tuple(x), Tuple(y)) => x == y,
-            (List(x), List(y)) => x == y,
-            (Set(x), Set(y)) => x == y,
-            (Map(x), Map(y)) => x == y,
-            (Grid(x), Grid(y)) => x == y,
-            (Range(x, u), Range(y, v)) => x == y && u == v,
+            (Array(x), Array(y)) => x == y,
+            (OrderedMap(x), OrderedMap(y)) => x == y,
             (Record(i, x), Record(j, y)) => i == j && x == y,
             (Variant(i, t, x), Variant(j, s, y)) => i == j && t == s && x == y,
             (Mutator(x), Mutator(y)) => Rc::ptr_eq(x, y),
@@ -67,7 +115,6 @@ impl PartialEq for Value {
             (Grammar(x), Grammar(y)) => Rc::ptr_eq(x, y),
             (Cursor(x), Cursor(y)) => Rc::ptr_eq(x, y),
             (Fn(x), Fn(y)) => Rc::ptr_eq(x, y),
-            (Graph(x), Graph(y)) => Rc::ptr_eq(x, y),
             (Primitive(x), Primitive(y)) => x == y,
             (Ctor(i, t, x), Ctor(j, s, y)) => i == j && t == s && x == y,
             (Method(x, f), Method(y, g)) => Rc::ptr_eq(x, y) && Rc::ptr_eq(f, g),
