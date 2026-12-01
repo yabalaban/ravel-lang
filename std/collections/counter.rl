@@ -21,14 +21,16 @@ export extension fn items(self: Counter<_>) {
     collect { for pair in self.counts { yield pair } }
 }
 
+let frequency = match { (_, count) => count; }
+
 export extension fn most_common(self: Counter<_>, _ n: Int) {
-    self.counts.rank(order { descending match { (_, count) => count; } }, first: n)
+    self.counts.rank(order { descending frequency }, first: n)
 }
 
 export extension fn most_common(self: Counter<_>) { self.most_common(self.counts.len()) }
 
 export extension fn least_common(self: Counter<_>, _ n: Int) {
-    self.counts.rank(order { ascending match { (_, count) => count; } }, first: n)
+    self.counts.rank(order { ascending frequency }, first: n)
 }
 
 export extension fn least_common(self: Counter<_>) { self.least_common(self.counts.len()) }

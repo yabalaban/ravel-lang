@@ -1,10 +1,10 @@
-import { empty_map, keyed_remove } from "../runtime/intrinsics.rl"
+import { keyed_remove } from "../runtime/intrinsics.rl"
 import { Option } from "../option.rl"
 
 // OrderedMap is the engine's insertion-ordered key/value storage.
 export type Map<K, V> = alias OrderedMap<K, V>
 
-export fn map() { empty_map() }
+export fn map() { ({}) }
 
 export extension fn lookup(self: OrderedMap<_, _>, _ key) {
     if key in self { Some(self[key]) } else { None }

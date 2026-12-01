@@ -2,7 +2,7 @@
 
 Ravel is a small programming language with exact integers, composable text patterns, and a standard library written in Ravel. Use the same pattern to parse input, match a value, or select items from a collection. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
 
-**[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [AoC workspace](https://yabalaban.github.io/ravel-lang/aoc.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md)**
+**[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [AoC workspace](https://yabalaban.github.io/ravel-lang/aoc.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md) · [Standard library source](std/README.md)**
 
 ```rl
 let depths = #resource("depths.txt").parse { lines { int } }

@@ -9,9 +9,9 @@ fn types_library(definition: &str) -> Files {
     Files::from([
         (
             PRELUDE_PATH.into(),
-            "export import { Text } from \"./text.rl\"".into(),
+            "export import { Text } from \"./text/text.rl\"".into(),
         ),
-        ("std/text.rl".into(), definition.into()),
+        ("std/text/text.rl".into(), definition.into()),
     ])
 }
 
@@ -53,12 +53,12 @@ fn a_text_literal_requires_its_reachable_opaque_declaration() {
         (
             "part 1 = \"a\"",
             types_library("export type Text = Fake"),
-            "std/text.rl",
+            "std/text/text.rl",
         ),
         (
             "part 1 = \"a\"",
             types_library("export type Text<T> = opaque"),
-            "std/text.rl",
+            "std/text/text.rl",
         ),
         (
             "let s = Text { data: 4 }",
@@ -104,7 +104,7 @@ export fn unpack(_ value:Text) { value.scalars }
     );
     library.insert(
         PRELUDE_PATH.into(),
-        "export import { Text, pack, unpack } from \"std/text.rl\"".into(),
+        "export import { Text, pack, unpack } from \"std/text/text.rl\"".into(),
     );
     let source = r#"
 let input = #resource("name.txt")
@@ -139,8 +139,8 @@ fn text_literals_do_not_depend_on_the_order_of_sibling_imports() {
     library.insert("std/early.rl".into(), r#"export let label = "é🧩""#.into());
     for prelude in [
         r#"export import { label } from "./early.rl"
-export import { Text } from "./text.rl""#,
-        r#"export import { Text } from "./text.rl"
+export import { Text } from "./text/text.rl""#,
+        r#"export import { Text } from "./text/text.rl"
 export import { label } from "./early.rl""#,
     ] {
         library.insert(PRELUDE_PATH.into(), prelude.into());
@@ -150,11 +150,11 @@ export import { label } from "./early.rl""#,
         assert_eq!(out["parts"][0]["value"], json!({"Text":"é🧩"}));
 
         let mut invalid = library.clone();
-        invalid.insert("std/text.rl".into(), "export type Text = Fake".into());
+        invalid.insert("std/text/text.rl".into(), "export type Text = Fake".into());
         let error = compile_bundle("main.rl", &source, &invalid).unwrap_err();
         assert_eq!(
             (error.code, error.source.path.as_str()),
-            ("type", "std/text.rl")
+            ("type", "std/text/text.rl")
         );
     }
 }

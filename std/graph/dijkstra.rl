@@ -25,12 +25,16 @@ export fn try_dijkstra(_ start, _ moves: readonly fn(_) -> _, goal: readonly fn(
 
     while heap.len() > 0 {
         let current = heap[0]
+        if case Some(cost) = best {
+            if current.cost > cost { break }
+        }
         let last = heap.pop_last()
-        if heap.len() > 0 {
+        let end = heap.len()
+        if end > 0 {
             var i = 0
-            while i * 2 + 1 < heap.len() {
+            while i * 2 + 1 < end {
                 var child = i * 2 + 1
-                if child + 1 < heap.len() and earlier(heap[child + 1], heap[child]) { child += 1 }
+                if child + 1 < end and earlier(heap[child + 1], heap[child]) { child += 1 }
                 if not earlier(heap[child], last) { break }
                 heap[i] = heap[child]
                 i = child
@@ -39,8 +43,6 @@ export fn try_dijkstra(_ start, _ moves: readonly fn(_) -> _, goal: readonly fn(
         }
         let here = current.state
         if current.cost != distances[here] { continue }
-        let finished = match best { None => false; Some(cost) => current.cost > cost; }
-        if finished { break }
         if goal(here) {
             best = Some(current.cost)
             goals.push(here)

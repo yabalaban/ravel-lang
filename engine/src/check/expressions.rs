@@ -173,10 +173,6 @@ impl Cx<'_> {
                     fun(vec![], result),
                 )
             }
-            "__empty_map" => {
-                self.require(s, Check::Key, vec![element.clone()]);
-                fun(vec![], app("OrderedMap", vec![element, self.fresh()]))
-            }
             "__fail" => fun(vec![atom(TEXT_TYPE)], Y::Never),
             "__push" => fun(vec![list(element.clone()), element], atom("Unit")),
             "__pop_last" => fun(vec![list(element.clone())], element),

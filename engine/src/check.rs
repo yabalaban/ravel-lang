@@ -319,7 +319,7 @@ impl Cx<'_> {
         Err(self.error(
             site,
             "type",
-            "expected std/text.rl to export type Text = opaque { scalars: Array<Char> }",
+            "expected std/text/text.rl to export type Text = opaque { scalars: Array<Char> }",
         ))
     }
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {

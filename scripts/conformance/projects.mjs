@@ -37,7 +37,7 @@ async function example(id, name, ...runs) {
 // A complete replacement library with different public names. Imports and
 // re-exports exercise both the parser environment and ordinary module loading.
 const alternateSyntax = {
-    'std/text.rl': 'export type Text = opaque { scalars: Array<Char> }',
+    'std/text/text.rl': 'export type Text = opaque { scalars: Array<Char> }',
     'std/runtime/intrinsics.rl': 'export type PatternInput = opaque',
     'std/syntax/pattern.rl': 'import { PatternInput } from "../runtime/intrinsics.rl"\nexport type Pattern<T> = opaque { run: fn(PatternInput,Int,Int) -> (Int,T) }',
     'std/syntax/fragments.rl': `export syntax fragment expression = __expr
@@ -50,7 +50,7 @@ export syntax fragment cases = clauses(arm)`,
 import { rules, cases } from "./clauses.rl"
 export syntax recognize { result=rules => result; }
 export syntax choose [expression] { select=cases => select; }`,
-    'std/prelude.rl': 'export import { Text } from "std/text.rl"\nexport import { Pattern } from "std/syntax/pattern.rl"',
+    'std/prelude.rl': 'export import { Text } from "std/text/text.rl"\nexport import { Pattern } from "std/syntax/pattern.rl"',
 };
 
 export async function projects() {
@@ -785,6 +785,45 @@ part 3 = (u.vertices() == literal.vertices(), u.neighbors(1), u.has_edge(1,3))
 part 4 = bfs(3, d.neighbors).path_to(4)!`, run(answers(tuple(ints(8,9,3,1,4),ints(1,4),ints()),tuple(bool(true),bool(false),bool(true),bool(false),bool(false)),tuple(bool(true),ints(3,1,4),bool(true)),ints(3,1,4)))),
         staticCase('Graph05', 'edge endpoints and explicit vertices must have the same type',
             'let g = graph(vertices:[1], edges:[("a","b")])','type',at(1)),
+        {
+            id:'Library01', title:'domain imports work together with an empty prelude and preserve host encodings',
+            library:{...await readLibrary(), 'std/prelude.rl':''},
+            files:{'main.rl':`import { Text } from "std/text/text.rl"
+import { Graph, digraph } from "std/graph/graph.rl"
+import { bfs, distance_to } from "std/graph/bfs.rl"
+import { Grid, grid } from "std/grid/grid.rl"
+import { Direction } from "std/grid/direction.rl"
+import { unwrap } from "std/option.rl"
+let cells: Grid<Int> = [[1,2]].grid()
+let direction: Direction = East
+let arcs: Graph<Text> = digraph { "a" -> "b"; }
+part 1 = (bfs("a", arcs.neighbors).distance_to("b")!, cells, "λ")
+part 2 = (direction.left(), direction.step())`},
+            runs:[run(answers(tuple(int(1),{Grid:[[int(1),int(2)]]},text('λ')),
+                tuple({Variant:{type:'std/grid/direction.rl::Direction',tag:'North',args:[]}},tuple(int(1),int(0)))))],
+        },
+        project('Library02', 'full windows are independent across ring wraps and nested writes',
+            `var windows = (0..7).windows(3)
+let snapshot = windows
+windows[0][2] = 90
+part 1 = (windows[0], windows[1], snapshot[0], snapshot[3], snapshot[4])
+part 2 = ((0..3).windows(1), (0..2).windows(3))`,
+            run(answers(tuple(ints(0,1,90),ints(1,2,3),ints(0,1,2),ints(3,4,5),ints(4,5,6)),
+                tuple(list(ints(0),ints(1),ints(2)),list())))),
+        project('Library03', 'extrema open a user cursor once and stop at first exhaustion',
+            `type Stream = { end:Int }
+var opens=0
+var pulls=0
+extension fn iter(self:Stream) {
+    opens += 1
+    let next = (0..self.end).iter()
+    () => { pulls += 1; next() }
+}
+part 1 = (Stream{end:3}.max(), opens, pulls)
+part 2 = (Stream{end:1}.min(), opens, pulls)`,
+            run(answers(tuple(int(2),int(1),int(4)),tuple(int(0),int(2),int(6))))),
+        staticCase('Library04', 'source map initializer enforces hashable keys',
+            'var dict=map()\ndict[[1,2]]=7','type',at(1)),
         project('Boundary01', 'a source-defined statement fragment captures one lexical block lazily',
             `syntax later { body=statements => body; }
 var tally = 0

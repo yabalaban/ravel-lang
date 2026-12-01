@@ -7,7 +7,7 @@ fn project(source: &str, library: &str, more: &[(&str, &str)]) -> Result<(), Dia
     let mut std = ravel_engine::standard_library();
     // Keep this fixture's public scope narrow. The tested surface forms and
     // their transitive dependencies still come from the actual library.
-    let imports = r#"export import { Text } from "std/text.rl"
+    let imports = r#"export import { Text } from "std/text/text.rl"
 export import { List } from "std/collections/array.rl"
 export import { Map } from "std/collections/map.rl"
 export import { Set } from "std/collections/set.rl"

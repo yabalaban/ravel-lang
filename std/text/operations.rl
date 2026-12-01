@@ -1,4 +1,4 @@
-import { Text, from_scalars } from "../text.rl"
+import { Text, from_scalars } from "./text.rl"
 import { Iterable } from "../collections/concepts.rl"
 import { Range } from "../range.rl"
 import { slice_text } from "../runtime/intrinsics.rl"

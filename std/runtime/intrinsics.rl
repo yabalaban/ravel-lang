@@ -1,4 +1,4 @@
-import { Text } from "../text.rl"
+import { Text } from "../text/text.rl"
 
 // The trusted boundary between Ravel source and the Rust evaluator on both
 // native and Wasm. Library modules import these names explicitly. Project code
@@ -10,7 +10,6 @@ import { Text } from "../text.rl"
 export let storage_cursor = __cursor
 export let storage_len = __len
 export let dense_len = __dense_len
-export let empty_map = __empty_map
 export let list_push = __push
 export let list_pop_last = __pop_last
 export let set_add = __add

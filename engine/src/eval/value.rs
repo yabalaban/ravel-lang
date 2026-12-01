@@ -77,7 +77,7 @@ impl Value {
                 }
                 // ABI v1 preserves its Grid tag for the bundled nominal record.
                 // Replacement library declarations may have a different shape.
-                if let (Some("std/grid.rl::Grid"), Some(Array(rows)), 1) =
+                if let (Some("std/grid/grid.rl::Grid"), Some(Array(rows)), 1) =
                     (name.as_deref(), fields.get("rows"), fields.len())
                 {
                     let encoded: Option<Vec<_>> = rows

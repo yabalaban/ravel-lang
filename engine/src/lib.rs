@@ -17,7 +17,7 @@ pub(crate) fn runtime_module(path: &str) -> bool {
 pub(crate) const SET_TYPE: &str = "std/collections/set.rl::Set";
 pub(crate) const RANGE_TYPE: &str = "std/range.rl::Range";
 pub const PRELUDE_PATH: &str = "std/prelude.rl";
-pub(crate) const TEXT_TYPE: &str = "std/text.rl::Text";
+pub(crate) const TEXT_TYPE: &str = "std/text/text.rl::Text";
 pub(crate) const PATTERN_INPUT: &str = "std/runtime/intrinsics.rl::PatternInput";
 pub(crate) const PATTERN_TYPE: &str = "std/syntax/pattern.rl::Pattern";
 

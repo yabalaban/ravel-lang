@@ -19,6 +19,8 @@ The result is `2`. A user-defined type can supply its own `len() -> Int` and use
 
 `concept` also covers requirements beyond method signatures. For example, `Hashable` requires that `OrderedMap<Self, Unit>` can be formed. Composition, inference, visibility, and method selection follow the existing structural rules.
 
+[RE-0026](0026-standard-library-review.md) groups the graph, grid, and text declarations with their domain modules.
+
 ## Standard library
 
 | Previous module under `std/` | Direct imports now live in |

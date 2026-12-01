@@ -1,5 +1,4 @@
 import { pattern_rules, text_pattern } from "./fragments.rl"
-import { match } from "./match.rl"
 import { PatternInput, recognize, match_step, after_literal, line_bounds, reject_region, match_region, word_bounds } from "../runtime/intrinsics.rl"
 import { Option, unwrap } from "../option.rl"
 import { fail } from "../failure.rl"
@@ -39,21 +38,14 @@ fn repeated(_ rule: Pattern<_>, _ separator) {
         var pos = start
         var required = false
         let values = collect {
-            while true {
-                let (next, hit) = match_step(input, rule.run, pos, end, required, Some, None)
-                match hit {
-                    Some(value) => { yield value };
-                    None => { break };
-                }
+            while case (next, Some(value)) = match_step(input, rule.run, pos, end, required, Some, None) {
+                yield value
                 pos = next
-                match separator {
-                    Some(delimiter) => {
-                        let after = after_literal(input, pos, end, delimiter)
-                        if after == pos { break }
-                        pos = after
-                        required = true
-                    };
-                    None => ();
+                if case Some(delimiter) = separator {
+                    let after = after_literal(input, pos, end, delimiter)
+                    if after == pos { break }
+                    pos = after
+                    required = true
                 }
             }
         }
