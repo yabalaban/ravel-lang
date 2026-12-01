@@ -5,10 +5,9 @@ import {asset, loadToolchain} from './toolchain.mjs';
 
 const get = id => document.getElementById(id);
 const workspace = get('ravel-workspace');
-const aoc = workspace.classList.contains('is-aoc');
-const layout = initLayout(workspace, {aoc});
+const layout = initLayout(workspace);
 const starter = JSON.parse(get('workspace-seed').textContent);
-let toolchain, library, worker, paused, year, day;
+let toolchain, library, worker, paused;
 let phase = 'Loading compiler…';
 const editor = createEditor(get('ide-editor'), {
     onChange() {
@@ -149,65 +148,7 @@ workspace.addEventListener('keydown', event => {
     }
 });
 
-function selectDay(y, d) {
-    get('ide-notice').hidden = true;
-    reset();
-    year = y;
-    day = d;
-    get('aoc-year').value = year;
-    get('aoc-day').value = day;
-    const url = `https://adventofcode.com/${year}/day/${day}`;
-    get('aoc-open').href = url;
-    get('aoc-frame').title = `Advent of Code ${year}, day ${day}`;
-    if (get('aoc-frame').getAttribute('src') !== url) get('aoc-frame').src = url;
-    const seed = year === 2021 && day === 1 ? starter.depths : {
-        entry: 'main.rl',
-        sources: {'main.rl': 'let input = #resource("input.txt")\n\n// Solve this day here.\npart 1 = 0\n'},
-        resources: {'input.txt': ''},
-    };
-    editor.open(`aoc/${year}/${day}`, seed);
-    get('ide-output').textContent = '';
-}
-
-function validDay(y, d) {
-    return Number.isInteger(y) && y >= 2015 && y <= new Date().getUTCFullYear()
-        && Number.isInteger(d) && d >= 1 && d <= 25;
-}
-
-function openDayFromURL() {
-    const query = new URLSearchParams(location.search);
-    let y = Number(query.get('year')), d = Number(query.get('day'));
-    if (!validDay(y, d)) {
-        let last;
-        try { last = JSON.parse(localStorage.getItem('ravel:aoc:last-day')); } catch {}
-        [y, d] = Array.isArray(last) && validDay(...last) ? last : [2021, 1];
-    }
-    if (year !== y || day !== d) selectDay(y, d);
-    const url = new URL(location.href);
-    url.searchParams.set('year', y);
-    url.searchParams.set('day', d);
-    history.replaceState(null, '', url);
-    try { localStorage.setItem('ravel:aoc:last-day', JSON.stringify([y, d])); } catch {}
-}
-
-if (aoc) {
-    get('aoc-year').max = new Date().getUTCFullYear();
-    openDayFromURL();
-    get('aoc-picker').addEventListener('submit', event => {
-        event.preventDefault();
-        const y = get('aoc-year').valueAsNumber, d = get('aoc-day').valueAsNumber;
-        if (!validDay(y, d) || (year === y && day === d)) return;
-        const url = new URL(location.href);
-        url.searchParams.set('year', y);
-        url.searchParams.set('day', d);
-        history.pushState(null, '', url);
-        openDayFromURL();
-    });
-    window.addEventListener('popstate', openDayFromURL);
-
-} else {
-    editor.open('ide', starter.ide);
-}
+editor.open('ide', starter);
 setPhase(phase);
 Promise.all([loadToolchain(), asset('./stdlib.json').then(r => r.json())]).then(([tools, sources]) => {
     toolchain = tools;

@@ -1,134 +1,168 @@
 # Features
 
-Look up a language construct by name. Each section shows the syntax, what it returns, and a puzzle that uses it. For step-by-step tasks such as reading a grid or counting repeated values, open [How-to](guide.html).
+Ravel programs run on a Rust evaluator, locally and in WebAssembly. The standard library builds text, pattern matching, collections, grids, and graph search on that foundation. Each section links a language feature to the source that implements it. For a first program, start with the [Tour](tour.html).
+
+## Base types and storage
+
+The compiler recognizes six native type names. Four describe scalar values. Two give both the language and its standard library access to collection storage.
+
+| Type | Ravel value or declaration | Semantics |
+|---|---|---|
+| `Unit` | `()` | One value. A statement such as a one-branch `if` can complete with Unit. |
+| `Bool` | `true`, `false` | Conditions require Bool. `and` and `or` short-circuit from left to right. |
+| `Int` | `9_223_372_036_854_775_808` | Arbitrary-precision signed arithmetic on both targets. `div` rounds down, so `-1 div 5` is −1 and `-1 % 5` is 4. |
+| `Char` | `'λ'` | One Unicode scalar. Indexing `"a🙂"` at 1 returns `'🙂'`. |
+| `Array<T>` | `[2, 3, 5]` | An indexed sequence with one element type. The library declares `List<T>` as its transparent alias. |
+| `OrderedMap<K,V>` | `var counts: Map<Text,Int> = {}` | Keys must be hashable. Iteration visits entries in insertion order. `Map<K,V>` aliases this storage type. |
+
+`Text` is a library-defined opaque record containing an array of scalars. The evaluator can retain a packed UTF-8 representation and materialize scalar values when needed. Indexing and slicing count scalars, so seeking a position in packed text can require walking the preceding scalars. A slice of a resource retains its origin for later parse diagnostics. The source-defined `Set<T>` stores its members as ordered-map keys with Unit values.
+
+[Text declaration](library-text-text.html) · [Array storage in Rust](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/array.rs) · [Exact arithmetic example](examples.html#integers)
+
+## Records, variants, and generics
+
+A tuple names positions, and an anonymous record names fields. A named record carries the identity of its declaration. A variant adds a constructor tag that a match can inspect. Type parameters let the same declaration carry different payloads.
+
+```rl
+type Reading<T> = { sensor: Text, value: T }
+type Sample<T> = Missing | Present(Reading<T>)
+let sample = Present(Reading { sensor: "west", value: 12 })
+part 1 = match sample { Present(r) => r.value; Missing => 0; }
+```
+
+Here the compiler infers `Sample<Int>` and the result is **12**. Comparing a `Reading<Int>` with an anonymous record of the same shape is a type error. Importing or re-exporting `Reading` preserves its identity. An `alias` shares the target type’s identity, while an `opaque` record limits access to its fields and constructor to its defining module. Generic applications can nest, including `Grid<Grid<Int>>`.
+
+Two common library types illustrate the distinction. `Range` is a record with integer endpoints. The range `5..8` visits 5, 6, and 7. `Option<T>` is a variant with constructors `Some(T)` and `None`. On an option, postfix `!` calls `unwrap()` and fails if the value is `None`.
+
+The checker unifies the types implied by constructors, operators, call sites, and annotations. It checks generic arity before execution. When context cannot settle the element type of an empty collection, supply an annotation such as `var samples: List<Int> = []`.
+
+[Type and binding rules](spec.html#4-types-and-bindings) · [Type inference](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/check/inference.rs)
+
+## Bindings, functions, and effects
+
+`let` fixes a binding. `var` permits assignment. Arrays and maps have value semantics at every nesting level. In the example below the runtime can share the initial storage, then detach the backing arrays along the updated path when the write occurs.
+
+```rl
+let original = [[2, 3]]
+var edited = original
+edited[0][1] = 9
+part 1 = (original[0][1], edited[0][1])
+```
+
+The result is **(3, 9)**. A closure captures a binding, so it sees subsequent assignments to a captured variable. A tuple pattern in `xs.map { (a, b) => a + b }` unpacks one argument, while `(a, b) => a + b` defines a function with two arguments. A block returns its final expression. A trailing statement semicolon discards that value. Named call labels such as `first:` let the checker select an overload.
+
+A parameter annotated `readonly fn(Int) -> Bool` requires a callback whose effects the checker can verify. It may update temporary local variables. A write to captured state or a resource read is rejected in a read-only context. Recognition projections and weighted-search callbacks use this rule. The checker follows calls and forwarded callbacks and can conservatively reject code when it cannot establish their effects.
+
+[Writable places](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/places.rs) · [Effect checking](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/check/effects.rs)
+
+## Concepts and traversal
+
+A `concept` gives a name to the operations a caller may rely on. A type satisfies it structurally. `Iterable<Item>` requires an `iter()` method that returns a zero-argument function yielding `Option<Item>`. Each pull returns `Some(item)` or signals exhaustion with `None`. Calling `iter()` again starts a fresh traversal.
+
+```rl
+concept Readings { Countable; Iterable<Int> }
+fn summary(_ xs: Readings) { (xs.len(), sum(xs)) }
+part 1 = summary(5..8)
+```
+
+The answer is **(3, 18)**. The checker verifies both requirements at the call site and records which methods supply them. A type can supply its own methods with `extension fn`. For native storage, the collection concepts import their fallback methods from the access module. Operator and type-formation requirements also work. For example, `Hashable` requires that `OrderedMap<Self, Unit>` can be formed.
+
+A `for` loop consumes a traversal. `collect` builds a list, and each `yield` appends to it. `map`, `filter`, and `windows` produce lists. `select` uses match arms to produce a lazy view, so `take(4)` can stop after four accepted items. `fold` carries state through the sequence. `any` and `all` stop as soon as the answer is known. Stable `sort(first: n)` computes a key once per visited item and bounds its heap by the requested prefix size. A zero limit skips traversal entirely.
+
+For frequencies, `counter(xs).most_common(3)` counts hashable items in one pass, then ranks the distinct keys by frequency. Equal counts keep first-seen order. The counter uses the same bounded ranking algorithm as `rank(order { descending key }, first: 3)`.
+
+[Counter](library-collections-counter.html) · [Collection concepts](library-collections-concepts.html) · [Stable ordering](library-ordering-sort.html) · [Run-length packet stream](examples.html#packet-stream)
 
 ## Text patterns
 
-A `Pattern<T>` is a value that recognizes text and produces a capture of type `T`. The `pattern` form and `.parse` are defined together in the standard library. A named capture contributes a field to a record. A single unnamed capture returns its value directly.
+A `Pattern<T>` is a first-class recognizer. A clause describes what to consume and what to return. Named captures build a record, and a projection after `=>` can construct another type. Bind a pattern once, compose it into another, or use it in a match arm.
 
 ```rl
 let point = pattern { x=int "," y=int; }
-let vertical = pattern { "fold x=" int; }
+let points = "01,2\n-3,4".parse { lines { point } }
+part 1 = points.map(p => p.x + p.y)
 ```
 
-| Operation | Example | Result |
-|---|---|---|
-| Match the whole text | `"01,2".parse { point }` | A record with `x = 1` and `y = 2` |
-| Match each line | `input.parse { lines { point } }` | A list of point records in file order |
-| Recognize a delimited list | `"7,2,9".parse { sep(",") { int } }` | `[7, 2, 9]` |
-| Read space-separated names | `"elm ash".parse { words { ident } }` | `["elm", "ash"]` |
-| Split grouped readings | `input.parse { sections { lines { int } } }` | One list of integers per blank-line-separated section |
-| Find fragments in noise | `"x=-7; y=12".scan { int }` | `[-7, 12]` in encounter order |
+The result is **[3, 1]**. A whole-text parse requires complete consumption. `scan` finds successive nonoverlapping matches in surrounding text. `sep`, `many`, `words`, `lines`, and `sections` compose recognizers over bounded regions. A successful repeated step must advance the cursor. An empty match during repetition raises a grammar error.
 
-A repeated pattern must consume input on each successful iteration. A whole-text parse of `01,2oops` with `point` fails at the first `o`. Diagnostics for resource text include its filename, line, and column. A pattern clause can construct a value from its captures, as in `"pulse(" n=int ")" => Pulse(n);`.
+The parser compiles recognition clauses into read-only drivers. The library defines the combinators in Ravel and calls Rust for bounded input operations. On failure the engine tracks the furthest mismatch and combines expectations there. Running the point pattern on `01,2oops` as a whole input reports the suffix, even though both integer captures succeeded.
 
-[Pattern source](library-syntax-pattern.html) · [Open Beacon tape in the playground](index.html?example=beacon-tape#playground) · [Specification · Text recognition](spec.html#7-text-recognition)
+[Pattern implementation](library-syntax-pattern.html) · [Recognition engine](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/grammar.rs) · [Beacon tape](examples.html#beacon-tape)
 
-## Match
+## Match and control flow
 
-A match tries its arms in source order. A text pattern in a match arm must recognize the whole subject. In this excerpt from Paper folds, `point(p)` binds the coordinate record to `p`, while `vertical(k)` binds the integer from a crease instruction to `k`.
+`match` evaluates its subject once. Each arm tries its pattern, binds local names, and then evaluates its optional `where` guard. The first successful arm supplies the result. Without a subject, the same form creates a unary function.
 
 ```rl
-let instruction = match {
-    point(p) => Mark(p.x, p.y);
-    vertical(k) => FoldX(k);
-    horizontal(k) => FoldY(k);
+let point = pattern { x=int "," y=int; }
+let height = match {
+    point(p) where p.y > 0 => p.y;
+    _ => 0;
 }
+part 1 = ["1,4", "noise", "2,-3"].map(height)
 ```
 
-The result is a unary function. If an input such as `fold z=3` matches no arm, the call fails with the offending input. An explicit wildcard such as `_ => 0;` supplies a fallback in a match that returns numbers.
+Only the first string passes the guard, giving **[4, 0, 0]**. Removing the wildcard makes an unmatched input fail at runtime. A constructor, tuple, record, or text recognizer can supply a subpattern. Use `if case` for one conditional binding, `while case` for a succession of matches, and `for case` to skip nonmatching elements. Use a `count` or `sum` query when you only need a total, as in `count n in 0..10 where n % 2 == 0`. The assembly example uses nested patterns to read operands and dispatch instructions in one arm.
 
-Patterns can also unpack structured values. [Assembly interpreter](examples.html#assembly) combines a constructor and a named match in `Add(dst, read(n))`. The outer pattern recognizes the instruction. The inner match resolves a literal or register operand and binds its numeric value to `n`.
+[Match declaration](library-syntax-match.html) · [Pattern selection rules](spec.html#6-pattern-selection) · [Assembly interpreter](examples.html#assembly)
 
-[Match source](library-syntax-match.html) · [Open Paper folds in the playground](index.html?example=paper-folds#playground) · [Specification · Pattern selection](spec.html#6-pattern-selection)
+## Extending syntax
 
-## Standard library
-
-Collections have value semantics. Assigning one to another binding gives a logical copy. A closure that captures a mutable binding sees its value when called.
-
-The prelude re-exports the collection, ordering, graph, text, and search modules. A function can require a structural concept such as `Iterable<T>`. An `Iterable<T>` supplies `iter()`, which returns a cursor yielding `Some(item)` until it returns `None`. A type with that operation can use `map` without declaring conformance. For example, `events.map(reading)` passes `events` as `self` and `reading` as `transform`. Each `yield` appends one value to the result of `collect`.
+A `syntax` declaration describes Ravel **source tokens**. A `pattern` describes **text values during execution**. This distinction matters when a user wants to write a literal directly in their program. The tariff in the examples uses the following repeated source clause.
 
 ```rl
-export extension fn map(self: Iterable<_>, _ transform) {
-    collect { for item in self { yield transform(item) } }
+type Band = { units: Int, price: Int }
+syntax tariff {
+    rows=many { "band" size=expr "at" price=expr ";" => Band { units: size, price: price }; }
+    => rows;
 }
+part 1 = tariff { band 10 at 5; band 20 at 3; }.len()
 ```
 
-A concept can combine requirements from different domains. `RankedKey` admits integers and other types that support both ordering and use as a map key.
+The result is **2**. Quoted tokens give the form its spelling. Each `expr` capture parses a caller expression. The expansion uses the defining module’s `Band` constructor, even when another module imports the syntax. Other fragments capture identifiers, writable places, blocks, statements, and pattern arms. A captured block can run conditionally or repeatedly.
 
-```rl
-import { Hashable } from "std/collections/concepts.rl"
-import { Comparable } from "std/ordering/concepts.rl"
+The Rust parser reads visible declarations while loading modules, recognizes their clauses, and lowers an invocation into a spanned expression for checking. The prelude uses the same machinery to expose `graph`, `digraph`, `match`, and `pattern`. A project can export its own forms through ordinary module imports.
 
-concept RankedKey { Comparable; Hashable }
-fn lower(_ a: RankedKey, _ b) { if a < b { a } else { b } }
-part 1 = lower(7, 3)
-```
+[Syntax fragments](library-syntax-fragments.html) · [Syntax lowering](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/syntax/lowering.rs) · [Metered billing](examples.html#metered-billing)
 
-The example returns `3`. The default prelude includes both concepts. A module using a custom prelude can import them directly as shown above.
+## Grids and graph search
 
-| Operation | Behavior | See it in use |
+Grids and graphs are available directly in a normal Ravel program. Their types and algorithms live in the standard library. `Grid<T>` owns rectangular rows and validates their widths at construction. Indexing at `(x, y)` selects row `y` and column `x`. `Direction` supplies turns and a step vector. `only_position` enforces that exactly one cell contains the requested value.
+
+`graph` and `digraph` lower their literal syntax into a builder. The graph stores an ordered map from vertices to ordered neighbor sets, so duplicate edges collapse and traversal order is reproducible. Constructors also accept vertices and edges computed at runtime.
+
+| Search | What you supply | What the library does |
 |---|---|---|
-| `xs.adjacent_pairs()` | Pairs each element with its successor | [Depth readings](examples.html#depths) |
-| `xs.fold(seed, step)` | Carries a state through the items in order. Empty input returns the seed. | [Dial rotations](examples.html#dial-rotations) |
-| `xs.map(f)`, `sum(xs)` | Transforms a sequence in order, or sums its values | [Beacon tape](examples.html#beacon-tape) |
-| `xs.to_set()` | Collapses equal elements | [Paper folds](examples.html#paper-folds) |
-| `counter(xs)`, `c[key]` | Counts occurrences of hashable items. A missing key reads as zero. | [Signal ranking](examples.html#signal-ranking) |
-| `c.items()`, `c.most_common(n)` | Lists distinct item/count pairs in first-seen order, or ranks them by decreasing frequency with stable ties. Omit `n` for all pairs. | [Rank signal IDs](guide.html#rank-signal-ids) |
-| `xs.sort()`, `xs.sort(key: f, first: n)` | Returns an ascending stable list. The key and limit are optional; `sort(first: n)` selects the smallest items by their own values. | [Rank signal IDs](guide.html#rank-signal-ids) |
-| `counts[key, default: 0] += 1` | Increments a count, inserting a missing key | [How-to · Count repeated values](guide.html#count-repeated-values) |
-| `xs.windows(k)` | Produces complete consecutive windows eagerly | [Signal marker](examples.html#signal-marker) |
+| `bfs(start, neighbors)` | A function returning adjacent states | Visits one frontier at a time. Records distances and the first parent so it can reconstruct a shortest path. |
+| `dijkstra(start, moves, goal: pred)` | Weighted moves with positive integer costs and a goal predicate | Uses a binary heap with stable tie order. Tracks all equally cheap predecessors and all goals tied at the best cost. |
+| `try_dijkstra(…)` | The same callbacks | Returns `None` when there is no reachable goal. Invalid weights still fail when expanded. |
 
-Use `select` to test a pattern, apply an optional guard, and project a value in one traversal. The example yields `[8, 14]`. Taking two results stops before the last reading. Traversing the selection again starts a fresh cursor.
+Callbacks let the search operate on an implicit graph. In the maze, the state is `(position, facing)` because arriving at the same tile from another direction changes the next turn cost. In the tidal crossing, the state includes time modulo three. Both solve the problem without allocating the full graph in advance.
 
-```rl
-let readings = [None, Some(-2), Some(4), Some(7), Some(11)]
-part 1 = readings.select { Some(n) where n > 0 => n * 2 }.take(2)
-```
+[Grid source](library-grid-grid.html) · [Graph source](library-graph-graph.html) · [BFS](library-graph-bfs.html) · [Dijkstra](library-graph-dijkstra.html) · [Shortest paths example](examples.html#maze)
 
-For one optional value, use `if case Some(n) = value { … }`. To pull successive values until the first mismatch, use `while case Some(n) = next() { … }`. In both forms the binding belongs to the successful body.
+## Modules, resources, and diagnostics
 
-[Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Standard library source guide](library.html)
+The compiler loads the entry file, the prelude, and their reachable imports. Each module has its own declarations. Imports select exported names, including syntax and concepts. A relative path resolves from the declaring file. A path starting with `std/` resolves from the library root. An import cycle, missing export, or incompatible type stops compilation.
 
-## Type declarations
+`#resource("input.txt")` reads a UTF-8 value from the host’s resource bundle when execution reaches the directive. The CLI and browser both supply that bundle. Editing the input can reuse the compiled program. Execution is sequential. The language has no networking, threads, or asynchronous tasks. Only the entry module can declare numbered parts, and the host receives them in declaration order.
 
-Use `alias` when two names should identify the same type. Here a row of scores goes directly into a grid. The value at column 1, row 0 is 4.
+Failures discard partial answers. Static diagnostics point at the source construct. A runtime bounds or key failure points at the invoking operation. For resource-backed recognition failures the engine can show both the Ravel source location and a separate data span with the filename, line, column, and expected input. For an optional map read, `lookup(key)` returns an `Option`. A default subscript such as `counts[k, default: 0]` evaluates the fallback only for an absent key.
 
-```rl
-type Scores = alias Array<Int>
-let row: Scores = [2, 4]
-let board: Grid<Int> = [row].grid()
-part 1 = board[(1, 0)]
-```
+[Module loader](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/lib.rs) · [Diagnostic contract](spec.html#9-failure-and-diagnostics)
 
-The standard library uses this same syntax for `List<T>` and `Map<K,V>`. A declaration such as `type Grid<T> = opaque { rows: List<List<T>> }` instead gives the type its own identity. Only the grid module can construct that record or access its rows directly. Its public constructor checks that every row has the same width.
+## Native execution, WebAssembly, and debugging
 
-[Array](library-collections-array.html) · [Map](library-collections-map.html) · [Set](library-collections-set.html) · [Grid declaration](library-grid-grid.html) · [Specification · Types and bindings](spec.html#4-types-and-bindings)
+Both compiler hosts load the same Ravel library sources and build the same checked program. Where the compiler runs and what it emits are separate choices.
 
-## Function arguments
+| Stage | What happens |
+|---|---|
+| Parse and check | Rust tokenizes the reachable modules, lowers syntax, resolves declarations, and checks types and effects. The checked program carries the resolved method calls and concept implementations. |
+| Run locally | The CLI evaluates the checked program against the supplied resources. Exact integers stay arbitrary precision throughout evaluation. |
+| Build a Wasm executable | The emitter serializes the checked program and embeds it in a freestanding evaluator module. Its start function installs the program data. The result has zero host imports. |
+| Run in a browser | The compiler itself runs as Wasm. The JavaScript adapter passes UTF-8 bundles through linear memory and reads tagged results. Integer answers cross the boundary as decimal strings. |
+| Debug | The browser debugger replays the interpreter with the current source and input. Step advances to a project statement. Continue uses file-and-line breakpoints. A pause exposes the source position and local bindings. |
 
-A bare parameter name is the call-site label. Write `_ local` for a positional argument or `label local` for a different external name. This function takes the reading positionally and names the threshold at the call site.
+The CLI and browser compiler can produce modules that a host runs repeatedly with different inputs using a fresh instance each time. The conformance suite checks native execution, native-built Wasm, and browser-built Wasm against the same expected results and diagnostics.
 
-```rl
-fn exceeds(_ reading: Int, above threshold: Int) { reading > threshold }
-part 1 = exceeds(12, above: 10)
-```
-
-## Graph search
-
-Use `graph` for undirected edges and `digraph` for directed edges. `g.vertices()` includes isolated vertices. `g.arcs()` lists traversable `(from, to)` pairs in vertex order, then neighbor order. An undirected link contributes both directions and a self-loop contributes one pair. For a puzzle whose legal moves depend on the current state, supply a function that produces the neighbors as needed.
-
-| Search | Edge costs | Result used by a puzzle |
-|---|---|---|
-| `bfs(start, neighbors)` | One step per move | `distance_to(goal)` and `path_to(goal)` return options because a goal can be unreachable. See [Fewest transfers](examples.html#transfers). |
-| `dijkstra(start, moves, goal: predicate)` | Positive integer costs | `cost` gives the cheapest goal cost. `states_on_any_best_path()` includes states from tied routes. See [Shortest paths](examples.html#maze). |
-
-In Tidal causeway a tile can be passable now and flooded a tick later. The search state is `(position, tide phase)`. This excerpt looks up the finish in each phase. The selection yields a time for each reachable phase when `min()` traverses it.
-
-```rl
-let tree = bfs((0, 0), moves)
-let arrivals = (0..3).map(phase => tree.distance_to((finish, phase)))
-let times = arrivals.select { Some(t) => t }
-```
-
-[Open Tidal causeway in the playground](index.html?example=tide-crossing#playground) · [How-to · Find every tile on a shortest path](guide.html#find-every-tile-on-a-shortest-path)
+[Wasm emitter](https://github.com/yabalaban/ravel-lang/blob/main/src/wasm.rs) · [Executable runtime](https://github.com/yabalaban/ravel-lang/blob/main/runtime/src/lib.rs) · [Host API](embedding.html) · [IDE](ide.html)

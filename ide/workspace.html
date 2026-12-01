@@ -1,7 +1,7 @@
-<div id="ravel-workspace" class="workspace {{mode}}">
+<div id="ravel-workspace" class="workspace">
   <div class="workspace-window">
     <div class="workspace-bar">
-      <h1>{{heading}}</h1>
+      <h1>Ravel IDE</h1>
       <div class="workspace-toolbar" role="group" aria-label="Execution controls">
         <button id="ide-run" class="run-action" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" title="Run (Ctrl+Enter or ⌘+Enter)" disabled><span class="play-symbol" aria-hidden="true"></span>Run</button>
         <button id="ide-debug" type="button" disabled>Debug</button>
@@ -15,26 +15,9 @@
         <button id="dock-reset" type="button" title="Restore the default pane sizes">Reset sizes</button>
       </div>
     </div>
-    <noscript>This workspace needs JavaScript. The <a href="guide.html#run-locally">local CLI instructions</a> explain how to run your files.</noscript>
+    <noscript>This workspace needs JavaScript. The <a href="https://github.com/yabalaban/ravel-lang#run-the-examples">local CLI instructions</a> explain how to run your files.</noscript>
     <p id="ide-notice" role="status" hidden></p>
     <div id="dock-surface" class="dock-surface">
-      <section id="aoc-panel" class="dock-pane puzzle-pane" data-pane="puzzle" data-aoc-only aria-labelledby="puzzle-heading">
-        <div class="pane-header">
-          <h2 id="puzzle-heading"><span class="pane-icon" aria-hidden="true">✳</span>Puzzle</h2>
-          <a class="jump-to-editor" href="#solution-panel">Jump to editor</a>
-          <a id="aoc-open" href="https://adventofcode.com/" target="_blank" rel="noopener noreferrer">Open on AoC <span aria-hidden="true">↗</span></a>
-          <div class="pane-actions">
-
-            <button type="button" data-zoom title="Zoom Puzzle" aria-label="Zoom Puzzle"><span class="zoom-icon" aria-hidden="true"></span></button>
-          </div>
-        </div>
-        <form id="aoc-picker" class="puzzle-picker">
-          <label for="aoc-year">Year<input id="aoc-year" type="number" min="2015" inputmode="numeric" required></label>
-          <label for="aoc-day">Day<input id="aoc-day" type="number" min="1" max="25" inputmode="numeric" required></label>
-          <button id="aoc-load" type="submit">Load puzzle</button>
-        </form>
-        <iframe id="aoc-frame" title="Advent of Code puzzle" referrerpolicy="no-referrer"></iframe>
-      </section>
       <section id="solution-panel" tabindex="-1" class="dock-pane editor-pane" data-pane="editor" aria-labelledby="editor-heading">
         <div class="pane-header">
           <h2 id="editor-heading"><span class="pane-icon" aria-hidden="true">&lt;/&gt;</span>Editor</h2>

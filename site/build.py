@@ -37,44 +37,41 @@ layout_url = write_asset("layout.mjs", (IDE / "layout.mjs").read_text())
 workspace_url = module_asset(IDE / "workspace.mjs", {**shared, "editor.mjs": editor_url, "layout.mjs": layout_url})
 workspace_style = write_asset("workspace.css", (IDE / "workspace.css").read_text())
 
-EXAMPLES = {
-    "depths": ("Depth readings", "Count rises between adjacent readings, then compare three-reading windows."),
-    "signal-ranking": ("Signal ranking", "Find the two most frequent signal IDs and the two smallest readings. Break frequency ties in first-seen order."),
-    "dial-rotations": ("Dial rotations", "Fold left and right turns into a dial position and two counts. Track stops at zero and every click that reaches zero along the way."),
-    "beacon-tape": ("Beacon tape", "Scan a noisy transmission for pulses and switches, then total the readings heard while the receiver was listening."),
-    "paper-folds": ("Paper folds", "Recognize dots and crease instructions, reflect the coordinates and count the marks that survive each fold."),
-    "signal-marker": ("Signal marker", "Find the first window of four distinct characters, then tune the receiver to seven."),
-    "tide-crossing": ("Tidal causeway", "Find a crossing before the tide rises by searching over position and time together."),
-    "assembly": ("Assembly interpreter", "Parse instructions in a second module and execute them against a register map."),
-    "maze": ("Shortest paths", "Search a maze with turn costs and count the tiles on at least one best route."),
-    "transfers": ("Fewest transfers", "Trace an unweighted route between stations with breadth-first search."),
-    "integers": ("Exact arithmetic", "Compute beyond the range of a signed 64-bit integer."),
-}
-TOUR_LESSONS = {
-    "readings": "Values and answers",
-    "recognition": "Recognize a reading",
-    "dispatch": "Match a reading with a text pattern",
-    "concepts": "Describe a traversal with a concept",
-    "relays": "Follow a pulse through a network",
-}
-HOW_TO = {
-    "grid": ("Read a grid", "Find the start and exit in a rectangular text map."),
-    "counts": ("Count repeated values", "Count visits to each stop with a map and a default value."),
-}
-# Keep previously published section links valid when a task acquires a clearer name.
-OLD_IDS = {
-    "tour": {"tour": "a-tour-of-ravel", "match-a-reading-with-a-text-pattern": "use-the-grammar-as-a-pattern"},
-    "features": {"features": "language-features", "text-patterns": "grammars"},
-    "release": {"release-notes-for-v010": "ravel-010"},
-    "guide": {
-        "how-to": "getting-started", "load-your-puzzle-input": "run-your-first-puzzle",
-        "parse-a-line-into-a-record": "capture-structured-input",
-        "handle-mixed-input-lines": "reuse-a-grammar-in-a-match",
-        "count-repeated-values": "work-with-state",
-        "find-every-tile-on-a-shortest-path": "choose-a-graph-search",
+EXAMPLE_GROUPS = {
+    "Values and collections": {
+        "integers": ("Exact arithmetic", "Compute beyond the range of a signed 64-bit integer."),
+        "depths": ("Depth readings", "Count rises between adjacent readings, then compare three-reading windows."),
+        "signal-marker": ("Signal marker", "Find the first window of four distinct characters, then tune the receiver to seven."),
+        "signal-ranking": ("Signal ranking", "Find the two most frequent signal IDs and the two smallest readings. Break frequency ties in first-seen order."),
+        "dial-rotations": ("Dial rotations", "Fold left and right turns into a dial position and two counts. Track stops at zero and every click that reaches zero along the way."),
+    },
+    "Patterns and language extensions": {
+        "beacon-tape": ("Beacon tape", "Scan a noisy transmission for pulses and switches, then total the readings heard while the receiver was listening."),
+        "paper-folds": ("Paper folds", "Recognize dots and crease instructions, reflect the coordinates and count the marks that survive each fold."),
+        "metered-billing": ("Metered billing", "Define a tariff syntax in its own module, then apply tiered prices to meter readings."),
+        "packet-stream": ("Run-length packet stream", "Give a generic packet stream its own iterator. Inspect a prefix even when one packet represents a trillion values."),
+        "assembly": ("Assembly interpreter", "Parse instructions in a second module and execute them against a register map."),
+    },
+    "Graphs and state spaces": {
+        "transfers": ("Fewest transfers", "Trace an unweighted route between stations with breadth-first search."),
+        "tide-crossing": ("Tidal causeway", "Find a crossing before the tide rises by searching over position and time together."),
+        "maze": ("Shortest paths", "Search a maze with turn costs and count the tiles on at least one best route."),
     },
 }
-NAV = {"tour": "Tour", "guide": "How-to", "features": "Features", "library": "Library", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
+EXAMPLES = {key: info for group in EXAMPLE_GROUPS.values() for key, info in group.items()}
+TOUR_LESSONS = {
+    "recognition": "Patterns",
+    "syntax": "Syntax",
+    "grid": "Grids",
+    "relays": "Graphs",
+}
+OLD_IDS = {
+    "tour": {"tour": "a-tour-of-ravel"},
+    "features": {"features": "language-features", "text-patterns": "grammars"},
+    "release": {"release-notes-for-v010": "ravel-010"},
+}
+NAV = {"tour": "Tour", "features": "Features", "examples": "Examples", "library": "Library", "spec": "Specification", "ide": "IDE"}
+published_pages = set()
 
 
 def markdown(text):
@@ -94,7 +91,7 @@ def link_example(name):
 
 def cards():
     blocks = []
-    for key in ["beacon-tape", "signal-marker", "maze"]:
+    for key in ["beacon-tape", "metered-billing", "maze"]:
         title, info = EXAMPLES[key]
         blocks.append(f'<a class="example-card" href="examples.html#{key}"><h3>{title} <span aria-hidden="true">→</span></h3><p>{info}</p></a>')
     return "".join(blocks)
@@ -130,7 +127,7 @@ def page(slug, body):
     heading = re.search(r"<h1[^>]*>(.*?)</h1>", body, re.DOTALL)[1]
     title = " ".join(unescape(re.sub(r"<[^>]+>", "", heading.replace("<br>", " "))).split())
     extra_style = ""
-    if slug in ("ide", "aoc"):
+    if slug == "ide":
         extra_style = f'<link rel="stylesheet" href="{workspace_style}">'
         body += f'<script type="module" src="{workspace_url}"></script>'
     elif slug.startswith("library-"):
@@ -155,7 +152,9 @@ def page(slug, body):
 <main id="main" class="container">{highlight_examples(body)}</main>
 <footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a>{page_link("embedding", "Embedding Ravel")}{page_link("release", "Release notes")}<a href="https://github.com/yabalaban/ravel-lang/tree/main/evolution">Evolution</a>{page_link("spec", "Specification")}</div></footer>
 </body></html>"""
-    (OUT / f"{slug}.html").write_text(doc)
+    path = OUT / f"{slug}.html"
+    path.write_text(doc)
+    published_pages.add(path)
 
 
 def project(base, title, description):
@@ -170,8 +169,6 @@ def project(base, title, description):
 def collect_bundle():
     examples = {key: project(ROOT / "examples" / key, title, description)
                 for key, (title, description) in EXAMPLES.items()}
-    for key, (title, description) in HOW_TO.items():
-        examples[f"howto-{key}"] = project(SITE / "howto" / key, f"How-to · {title}", description)
     for name, title in TOUR_LESSONS.items():
         source = (SITE / "tour" / f"{name}.rl").read_text()
         examples[f"tour-{name}"] = dict(title=f"Tour · {title}", sources={"main.rl": source}, resources={})
@@ -182,16 +179,24 @@ def collect_bundle():
 
 
 def examples_page(examples):
-    sections = ['<h1 id="examples">Examples</h1><p>Browse complete puzzle solutions with their source, sample input and expected answers. Open one in the playground to change the program or try your own input.</p>']
-    for key, (title, desc) in EXAMPLES.items():
-        entry = examples[key]
-        sections.extend([f'<h2 id="{key}">{title}</h2>', f'<p>{desc}</p>', link_example(key)])
-        for filename in ["main.rl", *(n for n in entry["sources"] if n != "main.rl")]:
-            sections.extend([f'<h3>{escape(filename)}</h3>', code(entry["sources"][filename], "rl")])
-        for filename, content in entry["resources"].items():
-            sections.extend([f'<h3>{escape(filename)}</h3>', code(content)])
-        answers = (ROOT / "examples" / key / "expected.txt").read_text().splitlines()
-        sections.extend(["<h3>Expected answers</h3>", code("\n".join(f"Part {i}: {a}" for i, a in enumerate(answers, 1)))])
+    sections = ['<h1 id="examples">Examples</h1><p>Each program includes source, any input files, and expected answers. Open it in the playground to try a different input or change a line.</p>']
+    sections.append('<ul class="example-index">')
+    for heading, group in EXAMPLE_GROUPS.items():
+        links = [f'<a href="#{key}">{escape(title)}</a>' for key, (title, _) in group.items()]
+        sections.append(f'<li><strong>{escape(heading)}</strong> ' + ' · '.join(links) + '</li>')
+    sections.append('</ul>')
+    for heading, group in EXAMPLE_GROUPS.items():
+        slug = heading.lower().replace(" ", "-")
+        sections.append(f'<h2 id="{slug}">{heading}</h2>')
+        for key, (title, desc) in group.items():
+            entry = examples[key]
+            sections.extend([f'<h3 id="{key}">{title}</h3>', f'<p>{desc}</p>', link_example(key)])
+            for filename in ["main.rl", *(n for n in entry["sources"] if n != "main.rl")]:
+                sections.extend([f'<h4>{escape(filename)}</h4>', code(entry["sources"][filename], "rl")])
+            for filename, content in entry["resources"].items():
+                sections.extend([f'<h4>{escape(filename)}</h4>', code(content)])
+            answers = (ROOT / "examples" / key / "expected.txt").read_text().splitlines()
+            sections.extend(["<h4>Expected answers</h4>", code("\n".join(f"Part {i}: {a}" for i, a in enumerate(answers, 1)))])
     return "".join(sections)
 
 
@@ -230,7 +235,6 @@ starter = examples[starter_key]
 home = (SITE / "home.html").read_text().replace("{{examples}}", cards())
 home = home.replace("{{starter-key}}", starter_key).replace("{{starter-title}}", escape(starter["title"]))
 page("index", home.replace("{{starter-source}}", escape(starter["sources"]["main.rl"])))
-page("guide", lesson_page("guide.md", examples))
 page("examples", examples_page(examples))
 spec = (ROOT / "SPEC.md").read_text().replace("](evolution/", "](https://github.com/yabalaban/ravel-lang/blob/main/evolution/")
 page("spec", markdown(spec.replace("https://github.com/yabalaban/ravel-lang/blob/main/std/README.md", "library.html")))
@@ -239,19 +243,15 @@ embedding = embedding.replace("../web/compiler.mjs", "compiler.mjs").replace("..
 page("embedding", markdown(embedding.replace("../std/README.md", "library.html")))
 release = (ROOT / "docs/releases/v0.1.0.md").read_text()
 release = re.sub(r"\.\./\.\./examples/([\w-]+)/", r"examples.html#\1", release)
-release = release.replace("https://yabalaban.github.io/ravel-lang/guide.html", "guide.html").replace("../embedding.md","embedding.html")
+release = release.replace("../embedding.md","embedding.html")
 release = release.replace("../../ROADMAP.md", "https://github.com/yabalaban/ravel-lang/blob/main/ROADMAP.md")
 page("release", markdown(release))
 
-seed = {
-    "ide": {"entry": "main.rl",
-            "sources": {"main.rl": (IDE / "starter.rl").read_text()},
-            "resources": {"input.txt": "2\n3\n5\n"}},
-    "depths": {"entry": "main.rl", "sources": examples["depths"]["sources"],
-               "resources": examples["depths"]["resources"]},
-}
+seed = {"entry": "main.rl", "sources": {"main.rl": (IDE / "starter.rl").read_text()}, "resources": {"input.txt": "2\n3\n5\n"}}
 seed_json = json.dumps(seed).replace("<", r"\u003c")
 workspace = (IDE / "workspace.html").read_text()
-for slug, heading, mode in [("ide", "Ravel IDE", ""), ("aoc", "Advent of Code", "is-aoc")]:
-    body = workspace.replace("{{heading}}", heading).replace("{{mode}}", mode)
-    page(slug, body + f'<script id="workspace-seed" type="application/json">{seed_json}</script>')
+page("ide", workspace + f'<script id="workspace-seed" type="application/json">{seed_json}</script>')
+
+# Incremental builds publish the same route set as a clean checkout.
+for obsolete in set(OUT.glob("*.html")) - published_pages:
+    obsolete.unlink()

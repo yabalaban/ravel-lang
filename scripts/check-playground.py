@@ -30,7 +30,7 @@ def site():
 
 
 def check_docs(docs, base):
-    nav = {"tour": "Tour", "guide": "How-to", "features": "Features", "library": "Library", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
+    nav = {"tour": "Tour", "features": "Features", "examples": "Examples", "library": "Library", "spec": "Specification", "ide": "IDE"}
     page_ids, links = {}, []
     bundle = docs.request.get(urljoin(base, "bundle.json")).json()
     examples = bundle["examples"]
@@ -48,7 +48,7 @@ def check_docs(docs, base):
             expect(menu.locator('[aria-current="location"]')).to_have_text("Library")
             assert docs.locator(".module-source pre code").text_content() == modules[slug]
             assert docs.evaluate("document.documentElement.scrollWidth <= innerWidth"), slug
-        elif slug not in ("index", "ide", "aoc"):
+        elif slug not in ("index", "ide"):
             title = docs.locator("h1")
             expect(docs).to_have_title(f"{title.inner_text()} · Ravel")
             assert title.bounding_box()["y"] < docs.locator(".contents").bounding_box()["y"]
@@ -70,10 +70,6 @@ def check_docs(docs, base):
             assert not fragment or unquote(fragment) in page_ids[target], (source, href)
             for key in parse_qs(parts.query).get("example", []):
                 assert key in examples, (source, href)
-    # Existing guide bookmarks still point to the corresponding recipe.
-    for old, new in [("work-with-state", "count-repeated-values"), ("choose-a-graph-search", "find-every-tile-on-a-shortest-path")]:
-        docs.goto(urljoin(base, f"guide.html#{old}"))
-        expect(docs.locator(f"#{new} > #{old}")).to_be_attached()
 
 
 with site() as base, sync_playwright() as playwright:
@@ -139,11 +135,10 @@ with site() as base, sync_playwright() as playwright:
 
     # Follow the same lesson links a reader uses and edit the programs they open.
     lessons = [
-        ("tour-readings", "Part 1: 98\nPart 2: 1", "90", "9", "Part 1: 17\nPart 2: 1"),
-        ("tour-recognition", "Part 1: 3\nPart 2: 10", "pulse(?)", "pulse(5)", "Part 1: 3\nPart 2: 15"),
-        ("tour-dispatch", "Part 1: 7", "    _ => 0;\n", "", "[run/match]"),
-        ("tour-concepts", "Part 1: (3, 15)\nPart 2: (3, 18)", "5..8", "5..5", "Part 2: (0, 0)"),
-        ("tour-relays", "Part 1: Some(9)\nPart 2: None", '"island";', '"ridge" -> "island";', "Part 2: Some(9)"),
+        ("tour-recognition", "Part 1: 3\nPart 2: 10", "pulse(?)", "pulse(5)", "Part 2: 15"),
+        ("tour-syntax", "Part 1: true", "7 from", "12 from", "Part 1: false"),
+        ("tour-grid", "Part 1: (2, 1)\nPart 2: .", "..E", ".#E", "Part 2: #"),
+        ("tour-relays", "Part 1: 2", '"oak" -> "elm";', '"oak" -> "ash";', "Part 1: 1"),
     ]
     for key, answer, old, new, changed in lessons:
         page.locator(f'article a[href="index.html?example={key}#playground"]').click()
@@ -156,32 +151,27 @@ with site() as base, sync_playwright() as playwright:
         run.click()
         expect(output).to_contain_text(changed)
         page.go_back()
-    page.locator('article a[href="index.html?example=beacon-tape#playground"]').click()
-    page.get_by_role("button", name="tape.txt", exact=True).click()
-    editor.fill(editor.input_value().replace("quiet()", "listen()", 1))
-    run.click()
-    expect(output).to_have_text("Part 1: 98\nPart 2: 98")
-    page.get_by_role("navigation", name="Main").get_by_role("link", name="Features", exact=True).click()
-    expect(page.get_by_role("heading", name="Features", level=1)).to_be_visible()
-    for key in ("beacon-tape", "paper-folds", "signal-marker", "tide-crossing"):
-        expect(page.locator(f'article a[href="index.html?example={key}#playground"]').first).to_be_attached()
+    nav = page.get_by_role("navigation", name="Main")
+    nav.get_by_role("link", name="Features", exact=True).click()
+    for heading in ("Base types and storage", "Extending syntax", "Native execution, WebAssembly, and debugging"):
+        expect(page.get_by_role("heading", name=heading, exact=True)).to_be_attached()
+    expect(page.get_by_role("link", name="Wasm emitter", exact=True)).to_be_attached()
+    programs = page.locator("article pre.rl code").all_text_contents()
+    answers = ["12", "(3, 9)", "(3, 18)", "[3, 1]", "[4, 0, 0]", "2"]
+    assert len(programs) == len(answers)
+    page.goto(base)
+    for program, answer in zip(programs, answers):
+        editor.fill(program)
+        run.click()
+        expect(output).to_have_text("Part 1: " + answer)
+    nav.get_by_role("link", name="Examples", exact=True).click()
     page.set_viewport_size({"width": 320, "height": 740})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.get_by_role("navigation").get_by_role("link", name="How-to").click()
-    for key, answer in [("howto-grid", "Part 1: (0, 0)\nPart 2: (3, 1)"),
-                        ("howto-counts", "Part 1: 2\nPart 2: 0")]:
+    for key, answer in [("metered-billing", "Part 1: 214\nPart 2: 120"),
+                        ("packet-stream", "Part 1: 14\nPart 2: 37")]:
         page.locator(f'article a[href="index.html?example={key}#playground"]').click()
         run.click()
         expect(output).to_have_text(answer)
-        if key == "howto-grid":
-            page.get_by_role("button", name="map.txt").click()
-            editor.fill("S...\n.#E.\n")
-            run.click()
-            expect(output).to_contain_text("Part 2: (2, 1)")
-        else:
-            editor.fill(editor.input_value().replace('"north"] {', '"north", "north"] {'))
-            run.click()
-            expect(output).to_have_text("Part 1: 3\nPart 2: 0")
         page.go_back()
     # Keep the expanded navigation inside tablet viewports as well as phone widths.
     page.set_viewport_size({"width": 704, "height": 900})
@@ -189,11 +179,12 @@ with site() as base, sync_playwright() as playwright:
     assert github_link["x"] + github_link["width"] <= 704
     # Documentation colors are present even when page scripts are disabled.
     docs = browser.new_context(java_script_enabled=False, viewport={"width": 1920, "height": 1080}).new_page()
-    for path, selector in [("guide.html", ".tok-builtin"), ("examples.html", ".tok-directive"), ("tour.html", ".tok-builtin"), ("features.html", ".tok-function"), ("spec.html", "pre.ebnf .tok-function")]:
+    for path, selector in [("examples.html", ".tok-directive"), ("tour.html", ".tok-builtin"), ("features.html", ".tok-function"), ("spec.html", "pre.ebnf .tok-function")]:
         docs.goto(urljoin(base, path))
         expect(docs.locator(selector).first).to_be_attached()
-        assert docs.locator("footer").bounding_box()["y"] > 1080
+        footer = docs.locator("footer").bounding_box()
+        assert footer["y"] + footer["height"] >= 1079
     docs.set_viewport_size({"width": 320, "height": 740})
     check_docs(docs, base)
     browser.close()
-print("Playground runs, tour experiments, how-to recipes, documentation links, highlighting and responsive layout passed.")
+print("Playground runs, tour experiments, compiler examples, documentation links, highlighting and responsive layout passed.")
