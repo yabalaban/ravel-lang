@@ -1,0 +1,20 @@
+{
+  "name": "ravel-language",
+  "displayName": "Ravel",
+  "publisher": "yabalaban",
+  "version": "0.1.0",
+  "description": "Syntax highlighting and completions for the Ravel puzzle language.",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages"],
+  "repository": { "type": "git", "url": "https://github.com/yabalaban/ravel-lang.git" },
+  "main": "./extension.cjs",
+  "contributes": {
+    "languages": [
+      { "id": "ravel", "aliases": ["Ravel"], "extensions": [".rl"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "ravel", "scopeName": "source.ravel", "path": "./ravel.tmLanguage.json" }
+    ]
+  },
+  "files": ["extension.cjs", "completion.mjs", "prelude.rl", "language-configuration.json", "ravel.tmLanguage.json"]
+}

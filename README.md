@@ -14,6 +14,8 @@ part 2 = rises(depths.windows(3).map(sum))
 
 ## Run the examples
 
+For syntax highlighting and completions in desktop VS Code, download [Ravel for VS Code](https://yabalaban.github.io/ravel-lang/ravel-language.vsix) and choose **Extensions: Install from VSIX…** in the Command Palette. Open any `.rl` file.
+
 Install a stable Rust toolchain with rustup. The native compiler links a freestanding WebAssembly runtime into the programs it builds, so it needs the Wasm target even when building on a native host.
 
 ```sh

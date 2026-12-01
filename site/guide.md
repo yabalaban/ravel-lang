@@ -38,6 +38,8 @@ Choose a year and day and click **Load puzzle**. Each day has its own saved file
 
 ## Run locally
 
+For desktop editing, [download the VS Code extension](ravel-language.vsix). Open the Command Palette, choose **Extensions: Install from VSIX…**, and select the download. Open a `.rl` file and type `turns.fo` for `fold(seed, step)`. Press **Ctrl+Space** to request suggestions at the cursor.
+
 Download the CLI archive for your operating system from [Ravel releases](https://github.com/yabalaban/ravel-lang/releases/latest). Extract it, save your program as `main.rl`, and put any input it reads beside it. With the executable and program in the current directory, use the command for your platform.
 
 | Platform | Command |
