@@ -170,7 +170,7 @@ extension fn updated(self: Batch, _ key: Int, _ item: Int) {
     copy[key] = item
     Batch{values:copy}
 }
-constraint Sortable { Iterable<Comparable> }
+concept Sortable { Iterable<Comparable> }
 fn ordered(_ xs:Sortable) { xs.sort() }
 let size = (x: Countable) => x.len()
 var xs = Batch{values:[2,4]}

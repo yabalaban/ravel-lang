@@ -31,7 +31,7 @@ target/release/ravel run examples/maze/main.rl
 target/release/ravel build examples/maze/main.rl -o maze.wasm
 ```
 
-Each fixture directory contains source, input, and expected answers. The assembly example imports its text pattern from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Both graph traversals live in [the Ravel search module](std/search.rl).
+Each fixture directory contains source, input, and expected answers. The assembly example imports its text pattern from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Read either traversal in Ravel. [Breadth-first search](std/graph/bfs.rl) · [Dijkstra’s algorithm](std/graph/dijkstra.rl)
 
 `run` prints ordered, tagged JSON answers. A language failure exits with status 1 and writes a diagnostic to stderr. `build` only reads source files. A host supplies puzzle input when running the resulting module.
 

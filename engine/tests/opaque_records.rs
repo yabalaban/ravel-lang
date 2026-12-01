@@ -66,10 +66,10 @@ fn an_external_generic_does_not_gain_access_when_called_by_the_owner() {
 }
 
 #[test]
-fn importing_a_constraint_does_not_import_access_to_private_callable_fields() {
+fn importing_a_concept_does_not_import_access_to_private_callable_fields() {
     let owner = r#"
 export type Token = opaque { reveal: fn() -> Int }
-export constraint Readable { reveal() -> Int }
+export concept Readable { reveal() -> Int }
 export fn create() { Token { reveal: () => 3 } }
 "#;
     let client = r#"import { Readable, create } from "./vault.rl"

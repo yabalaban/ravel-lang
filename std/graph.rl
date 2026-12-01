@@ -1,7 +1,7 @@
 import { expr, many } from "./syntax/fragments.rl"
 import { match } from "./syntax/match.rl"
 import { Option } from "./option.rl"
-import { Iterable } from "./collections/iterable.rl"
+import { Iterable } from "./collections/concepts.rl"
 import { Map, map, keys } from "./collections/map.rl"
 import { Set, set, add } from "./collections/set.rl"
 

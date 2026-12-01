@@ -4,6 +4,8 @@
 |---|---|
 | Accepted on main | Pending |
 
+[RE-0025](0025-structural-concepts.md) revises the collection, ordering, and graph module layout.
+
 ## Decision
 
 The prelude imports two ordinary syntax declarations. A host can omit either form or supply its own spelling. Programs using the shipped prelude still write:

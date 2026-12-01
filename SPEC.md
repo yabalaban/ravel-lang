@@ -30,7 +30,7 @@ On the current development branch, `pattern { … }` introduces the reusable tex
 | Layout | Space, tab, LF and CRLF. A `//` comment ends before the next line ending or EOF. Longest token wins. A file may start with a UTF-8 BOM; ignore it in source. Resource text preserves it. |
 | Namespaces | Uppercase initial for nominal types and constructors. Lowercase or underscore initial for declared values. Type and value names resolve separately. |
 
-Reserved words: `import from export type constraint let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
+Reserved words: `import from export type concept let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
 
 Separate statements with a newline or semicolon; the closing brace or EOF ends the last statement. Ignore newlines within parentheses or brackets, after an unfinished operator or arrow, before a chained dot, and within grammar sequences. Blank lines separate nothing. Each grammar or match clause has its **own mandatory final semicolon**, including the last clause. A newline cannot terminate a clause. A semicolon between ordinary statements discards the preceding value; a semicolon terminating an arm belongs to the arm.
 
@@ -41,11 +41,11 @@ EBNF uses `[x]` for optional text, `{x}` for repetition, and quoted terminals. `
 ```ebnf
 module      = { importDecl }, { top } ;
 importDecl  = ["export"] "import" "{" csv(name) "}" "from" string ;
-top         = ["export"] (constraintDecl | syntaxDecl) | "export" (typeDecl | fnDecl | letDecl | extDecl) | typeDecl | extDecl
+top         = ["export"] (conceptDecl | syntaxDecl) | "export" (typeDecl | fnDecl | letDecl | extDecl) | typeDecl | extDecl
             | "part" integer "=" expr | stmt ;
 typeDecl    = "type" name ["<" csv(name) ">"] "="
               ( "alias" ty | "opaque" ["{" csv(fieldType) "}"] | "{" csv(fieldType) "}" | ctor { "|" ctor } ) ;
-constraintDecl = "constraint" name ["<" csv(name) ">"] "{" requirement {requirement} "}" ;
+conceptDecl = "concept" name ["<" csv(name) ">"] "{" requirement {requirement} "}" ;
 requirement = name "(" [csv([name ":"] ty)] ")" "->" ty | ty | "type" ty
             | "self" ("<" | "==") "self" ;
 syntaxDecl  = "syntax" valueName [("(" valueName ")") | ("[" valueName "]")] "{" syntaxRule {syntaxRule} "}"
@@ -125,23 +125,23 @@ patternForm = syntaxName ["(" expr ")"] "{" clauseTokens "}" ;
 | Boolean | `and`, then `or` | left at each level |
 | Lambda | `=>` | right |
 
-### Structural parameter constraints
+### Structural parameter concepts
 
-A parameter annotation can name an exported or local constraint. Each method signature specifies its external labels, argument types and result. A referenced constraint contributes its requirements. Constraint references use declaration order. Separate requirements with newlines or semicolons. `Self` denotes the receiver in requirement types. A `type` requirement checks whether its storage type can be formed, including hash-key obligations. The scalar witnesses `self < self` and `self == self` require ordering and equality.
+A parameter annotation can name an exported or local concept. Each method signature specifies its external labels, argument types and result. A referenced concept contributes its requirements. Concept references use declaration order. Separate requirements with newlines or semicolons. `Self` denotes the receiver in requirement types. A `type` requirement checks whether its storage type can be formed, including hash-key obligations. The scalar witnesses `self < self` and `self == self` require ordering and equality.
 
 ```rl
-constraint Read<Item> { read(at: Int) -> Item }
-constraint SizedRead<Item> { Countable; Read<Item> }
+concept Read<Item> { read(at: Int) -> Item }
+concept SizedRead<Item> { Countable; Read<Item> }
 fn first(_ xs: SizedRead<_>) { xs.read(at: 0) }
 ```
 
-Both named functions and lambdas can use these annotations. A direct value-method call on an unconstrained, inferred receiver collects a requirement from the method name and call labels. The function body can use the declared operations on its abstract receiver. Every concrete use must satisfy all requirements, including ones unused in the body. A caller's argument determines inferred item types. Fields containing functions take precedence and take positional arguments. Otherwise select the defining type's method, observing visibility, or the extension visible at the constraint declaration. The compiler checks the signature and stores the selected function in the compiled program for each receiver type. Read-only contexts check the possible method effects. Writable receivers have separate place semantics.
+Both named functions and lambdas can use these annotations. A direct value-method call on an unconstrained, inferred receiver collects a requirement from the method name and call labels. The function body can use the declared operations on its abstract receiver. Every concrete use must satisfy all requirements, including ones unused in the body. A caller's argument determines inferred item types. Fields containing functions take precedence and take positional arguments. Otherwise select the defining type's method, observing visibility, or the extension visible at the concept declaration. The compiler checks the signature and stores the selected function in the compiled program for each receiver type. Read-only contexts check the possible method effects. Writable receivers have separate place semantics.
 
-Constraint arguments can name further constraints. For example, `constraint Sortable { Iterable<Comparable> }` accepts a list, tree traversal or any other iterable whose items support ordering. Each call determines its own item type. A function taking `Iterable<Countable>` may call `len()` on every item.
+Concept arguments can name further concepts. For example, `concept Sortable { Iterable<Comparable> }` accepts a list, tree traversal or any other iterable whose items support ordering. Each call determines its own item type. A function taking `Iterable<Countable>` may call `len()` on every item.
 
 On a constrained receiver, a promised method takes precedence. Otherwise a visible library extension can be called when its body requirements follow from the declared bounds. Such a derived call uses the lexical extension, including its selected overload. A concrete field with the same spelling does not change that generic algorithm.
 
-The prelude defines `Countable`, `Comparable`, `Hashable` and `Iterable<Item>`. A user iterator supplies `iter() -> fn() -> Option<Item>`. Each call to the returned function pulls one item. Exhaustion yields `None` and must be repeatable. Storage cursors capture a snapshot at creation, including Unicode scalar traversal for text and insertion order for maps and sets. A project iterator owns its traversal order and any effects of pulling. Loops and queries evaluate the domain once and stop pulling on early exit. The checker conservatively treats user cursor pulls as potentially effectful in a read-only context.
+The prelude exports `Countable`, `Indexable<Key, Item>`, `Hashable`, and `Iterable<Item>` from `std/collections/concepts.rl`. It exports `Comparable` from `std/ordering/concepts.rl`. [RE-0025](evolution/proposals/0025-structural-concepts.md) records the keyword and direct-import migration. A user iterator supplies `iter() -> fn() -> Option<Item>`. Each call to the returned function pulls one item. Exhaustion yields `None` and must be repeatable. Storage cursors capture a snapshot at creation, including Unicode scalar traversal for text and insertion order for maps and sets. A project iterator owns its traversal order and any effects of pulling. Loops and queries evaluate the domain once and stop pulling on early exit. The checker conservatively treats user cursor pulls as potentially effectful in a read-only context.
 
 ### Module-defined syntax
 
@@ -203,7 +203,7 @@ In value and function annotations, each `_` represents a fresh inferred type. Fo
 4. Lists, Text and grids use zero-based indexing. Bounds errors identify the index and bounds. A grid index is an integer pair; coordinate addition adds components. Text is immutable.
 5. Read `d[k]` requires an existing key. Read `d[k, default: e]` evaluates `e` only on a miss and never inserts. Plain assignment inserts or replaces. A compound update resolves the place and key once, reads or evaluates its default, evaluates the right operand, then stores. Replacing a key retains its iteration position.
 
-   For user-defined receivers, the checker resolves each subscript operation independently. A plain read calls `at(key)`. A defaulted read calls `lookup(key) -> Option<Item>` and evaluates its fallback in the caller on `None`. Membership calls `contains(key) -> Bool`. A write calls `updated(key, value) -> Self` and stores the returned receiver. These operations take positional arguments and follow ordinary method visibility and callable-field precedence. The prelude constraint `Indexable<Key, Item>` promises a plain read.
+   For user-defined receivers, the checker resolves each subscript operation independently. A plain read calls `at(key)`. A defaulted read calls `lookup(key) -> Option<Item>` and evaluates its fallback in the caller on `None`. Membership calls `contains(key) -> Bool`. A write calls `updated(key, value) -> Self` and stores the returned receiver. These operations take positional arguments and follow ordinary method visibility and callable-field precedence. The prelude concept `Indexable<Key, Item>` promises a plain read.
 
    Plain assignment needs only the replacement operation on the final receiver. A compound assignment needs both the selected read and the replacement. Nested assignments evaluate keys from the root outward, then the right operand, and apply replacements from the leaf back to the root. Binding a mutating list or set method captures the keys once. Each later invocation updates the current value at that place.
 

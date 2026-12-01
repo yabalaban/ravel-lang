@@ -1,6 +1,6 @@
 // Used by the live editors and the static documentation build.
 const keywords = new Set(
-    'import from export type constraint let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default'.split(' ')
+    'import from export type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default'.split(' ')
 );
 const patternTerms = new Set('int ident hspace rest chars'.split(' '));
 const tokens = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#resource\b|[A-Za-z_][A-Za-z0-9_]*|\d[\d_]*|=>|->|--|\.\.|==|!=|<=|>=|\+=|-=|[\[\]{}();,.:=+*%!<>|\-]/g;

@@ -46,13 +46,26 @@ Patterns can also unpack structured values. [Assembly interpreter](examples.html
 
 Collections have value semantics. Assigning one to another binding gives a logical copy. A closure that captures a mutable binding sees its value when called.
 
-The prelude re-exports the collection, ordering, graph, text, and search modules. Their functions can accept structural constraints. An `Iterable<T>` supplies `iter()`, which returns a cursor yielding `Some(item)` until it returns `None`. A type with that operation can use `map` without declaring conformance. For example, `events.map(reading)` passes `events` as `self` and `reading` as `transform`. Each `yield` appends one value to the result of `collect`.
+The prelude re-exports the collection, ordering, graph, text, and search modules. A function can require a structural concept such as `Iterable<T>`. An `Iterable<T>` supplies `iter()`, which returns a cursor yielding `Some(item)` until it returns `None`. A type with that operation can use `map` without declaring conformance. For example, `events.map(reading)` passes `events` as `self` and `reading` as `transform`. Each `yield` appends one value to the result of `collect`.
 
 ```rl
 export extension fn map(self: Iterable<_>, _ transform) {
     collect { for item in self { yield transform(item) } }
 }
 ```
+
+A concept can combine requirements from different domains. `RankedKey` admits integers and other types that support both ordering and use as a map key.
+
+```rl
+import { Hashable } from "std/collections/concepts.rl"
+import { Comparable } from "std/ordering/concepts.rl"
+
+concept RankedKey { Comparable; Hashable }
+fn lower(_ a: RankedKey, _ b) { if a < b { a } else { b } }
+part 1 = lower(7, 3)
+```
+
+The example returns `3`. The default prelude includes both concepts. A module using a custom prelude can import them directly as shown above.
 
 | Operation | Behavior | See it in use |
 |---|---|---|

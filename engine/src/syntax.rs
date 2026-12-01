@@ -57,7 +57,7 @@ const RESERVED: &[&str] = &[
     "yield",
     "collect",
     "syntax",
-    "constraint",
+    "concept",
     "expect",
     "true",
     "false",
@@ -325,15 +325,15 @@ impl Parser {
                 self.at += 1;
                 if !matches!(
                     self.word(),
-                    "let" | "type" | "constraint" | "extension" | "fn"
+                    "let" | "type" | "concept" | "extension" | "fn"
                 ) {
                     return Err(self.error("expected an exportable declaration"));
                 }
                 S::Export(Box::new(self.statement(true)?))
             }
-            "constraint" if top => {
+            "concept" if top => {
                 self.at += 1;
-                self.constraint_decl()?
+                self.concept_decl()?
             }
             "type" if top => {
                 self.at += 1;
@@ -596,7 +596,7 @@ impl Parser {
         };
         Ok(Node::new(start, self.end(), kind))
     }
-    fn constraint_decl(&mut self) -> Result<S> {
+    fn concept_decl(&mut self) -> Result<S> {
         let name = self.typename()?;
         let params = if self.eat("<") {
             self.nonempty_csv(">", Self::typename)?
@@ -638,9 +638,9 @@ impl Parser {
             self.separator()?;
         }
         if requirements.is_empty() {
-            return Err(self.error("a constraint requires an operation"));
+            return Err(self.error("a concept requires an operation"));
         }
-        Ok(S::Constraint(name, params, requirements))
+        Ok(S::Concept(name, params, requirements))
     }
     fn type_decl(&mut self) -> Result<S> {
         let name = self.typename()?;

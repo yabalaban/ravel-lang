@@ -32,6 +32,9 @@ assert.equal(insert('ord|', 'order'), 'order { | }');
 assert.equal(query('xs.ran|').items[0].label, 'rank(ordering, first?:)');
 assert.equal(insert('matc|', 'matching'), 'matching { | }');
 assert.equal(insert('syntax pair { x=expr => x; }\npai|', 'pair'), 'syntax pair { x=expr => x; }\npair { | }');
+assert.ok(names('conc|').includes('concept'));
+assert.ok(!names('constra|').includes('constraint'));
+assert.ok(names('concept Measured { len() -> Int }\nfn size(_ xs: Measu|').includes('Measured'));
 assert.ok(names('Itera|').includes('Iterable'));
 const windows = query('xs.wi|', {explicit: false}).items[0];
 assert.equal(windows.label, 'windows(k)');
@@ -228,6 +231,7 @@ for (const [source, token, html, scope] of [
     ['match {', 'match', 'builtin', 'support.function'],
     ['pattern {', 'pattern', 'builtin', 'support.function'],
     ['sum(xs)', 'sum', 'builtin', 'support.function'],
+    ['concept Countable', 'concept', 'keyword', 'keyword.control'],
     ['readonly fn', 'readonly', 'keyword', 'keyword.control'],
     ['first: 2', 'first', 'parameter', 'variable.parameter'],
 ]) {
@@ -236,6 +240,7 @@ for (const [source, token, html, scope] of [
     const rule = grammar.patterns.find(p => new RegExp('^(?:' + (p.match ?? p.begin) + ')').test(fragment));
     assert.equal(rule?.name ?? rule?.beginCaptures?.[1]?.name, scope + '.ravel', source);
 }
+assert.doesNotMatch(color('let constraint = 7'), /tok-keyword">constraint</);
 const orderRule = grammar.patterns.find(p => p.endCaptures?.[1]?.name === 'keyword.other.clause.ravel' && new RegExp(p.begin).test('order {'));
 assert.ok(new RegExp(orderRule.begin).test('order {'));
 assert.equal(new RegExp(orderRule.end).exec('    descending f')[1], 'descending');
