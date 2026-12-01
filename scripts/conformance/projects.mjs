@@ -267,10 +267,15 @@ part 2 = counts[99]
 part 3 = counts.items()
 part 4 = counts.most_common()
 part 5 = counts.most_common(2)
-part 6 = counts.most_common(0)`, run(answers(int(3), int(0),
+part 6 = counts.most_common(0)
+part 7 = counts.least_common(2)
+part 8 = counts.least_common(0)
+part 9 = counts.least_common(10)`, run(answers(int(3), int(0),
             intPairs([7, 2], [2, 3], [9, 2], [4, 1]),
             intPairs([2, 3], [7, 2], [9, 2], [4, 1]),
-            intPairs([2, 3], [7, 2]), list()))),
+            intPairs([2, 3], [7, 2]), list(),
+            intPairs([4, 1], [7, 2]), list(),
+            intPairs([4, 1], [7, 2], [9, 2], [2, 3])))),
         project('Order02', 'identity sort with optional prefix preserves input', `var xs = [5, -2, 9, -2, 1]
 part 1 = xs.sort()
 part 2 = xs.sort(first: 2)

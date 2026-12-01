@@ -110,6 +110,10 @@ export extension fn most_common(self: Counter<_>, n: Int) {
 
 export extension fn most_common(self: Counter<_>) { self.most_common(self.counts.len()) }
 
+export extension fn least_common(self: Counter<_>, n: Int) {
+    self.counts.sort(match { (_, count) => count; }, first: n)
+}
+
 fn prefix(xs, size: Int) {
     collect {
         var remaining = size

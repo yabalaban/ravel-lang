@@ -215,6 +215,7 @@ The compiler supplies scalar operations, checked storage access, grammar cursors
 |---|---|
 | `c.items()` | A list of distinct `(key, frequency)` pairs in the order each key first appeared. |
 | `c.most_common()`, `c.most_common(n)` | Pairs in decreasing frequency. Equal frequencies retain first-seen order, including ties at the cutoff. Omitting `n` returns all pairs. |
+| `c.least_common(n)` | Up to `n` pairs in increasing frequency. Equal frequencies retain first-seen order, including ties at the cutoff. |
 | `xs.sort()`, `xs.sort(key: f)` | A new list of input items in ascending order. The default key is the identity function. Equal keys preserve the source iteration order. |
 | `xs.sort(first: n)`, `xs.sort(key: f, first: n)` | The same first `n` items as the full stable ordering. A cutoff larger than the input length returns all items. Sorting leaves the receiver unchanged. |
 

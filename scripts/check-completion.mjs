@@ -30,6 +30,7 @@ assert.equal(windows.kind, 'method');
 assert.equal(query('turns.fo|', {explicit: false}).items[0].label, 'fold(seed, step)');
 assert.equal(query('xs.sor|').items[0].label, 'sort(key?, first?)');
 assert.equal(query('c.most_|').items[0].label, 'most_common(n?)');
+assert.equal(query('c.least_|').items[0].label, 'least_common(n)');
 assert.equal(query('counte|').items[0].label, 'counter(xs)');
 assert.equal(insert('xs.wi| + 1', 'windows'), 'xs.windows(|) + 1');
 assert.equal(insert('xs.wi|nd(3) + 2', 'windows'), 'xs.windows|(3) + 2');
