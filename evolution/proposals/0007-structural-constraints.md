@@ -1,5 +1,7 @@
 # RE-0007 · Structural constraints for the source standard library
 
+[RE-0025](0025-structural-concepts.md) renames the declaration to `concept`. Examples below use the original spelling.
+
 | | |
 |---|---|
 | Status | Draft |

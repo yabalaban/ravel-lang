@@ -97,7 +97,7 @@
     },
     {
       "name": "keyword.control.ravel",
-      "match": "\\b(?:import|from|export|type|constraint|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|syntax|expect|and|or|not|div|where|count|any|all|default)\\b"
+      "match": "\\b(?:import|from|export|type|concept|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|syntax|expect|and|or|not|div|where|count|any|all|default)\\b"
     },
     {
       "include": "$STARTERS"

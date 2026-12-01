@@ -1,7 +1,7 @@
 import { storage_cursor, storage_len, set_add, keyed_remove } from "../runtime/intrinsics.rl"
 import { Option } from "../option.rl"
 import { match } from "../syntax/match.rl"
-import { Iterable, Hashable } from "./iterable.rl"
+import { Iterable, Hashable } from "./concepts.rl"
 
 export type Set<T> = opaque { entries: OrderedMap<T, Unit> }
 

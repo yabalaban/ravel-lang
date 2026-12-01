@@ -523,7 +523,7 @@ impl Cx<'_> {
                 return Err(self.error(
                     r.span,
                     "type",
-                    format!("the constraint does not promise {:?}", r.kind),
+                    format!("the concept does not promise {:?}", r.kind),
                 ));
             }
             return Ok(false);

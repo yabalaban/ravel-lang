@@ -549,7 +549,7 @@ impl<'a> Context<'a> {
         self.observe(s, env)?;
         match &s.kind {
             S::Export(s) => return self.stmt(s, env),
-            S::Constraint(..) | S::Type(..) | S::Fn { .. } => {}
+            S::Concept(..) | S::Type(..) | S::Fn { .. } => {}
             S::Let(p, .., expr) | S::Expect(p, expr) => {
                 let v = self.eval(expr, env)?;
                 self.must_bind(p, &v, env)?;

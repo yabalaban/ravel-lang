@@ -4,8 +4,8 @@ use crate::{Diagnostic, Program};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use std::fmt;
 mod aliases;
-mod constraints;
-use constraints::{Constraint, Operation};
+mod concepts;
+use concepts::{Concept, Operation};
 mod effects;
 use effects::{CallbackContract, Effect, Invocation};
 mod expressions;
@@ -99,7 +99,7 @@ enum Check {
 }
 #[derive(Clone, Debug)]
 struct Req {
-    // A use may instantiate a constraint in another module. Keep the original
+    // A use may instantiate a concept in another module. Keep the original
     // field access scope while reporting diagnostics at the instantiation.
     access: String,
     evidence: Vec<((String, String), Y)>,
@@ -139,7 +139,7 @@ impl Binding {
 }
 #[derive(Clone, Default)]
 struct Scope {
-    constraints: Map<String, Constraint>,
+    concepts: Map<String, Concept>,
     values: Map<String, Binding>,
     types: Map<String, String>,
     methods: Map<String, Binding>,

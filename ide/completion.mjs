@@ -1,5 +1,5 @@
 // Lightweight completion for half-written source. The compiler remains authoritative for types.
-const keywords = '#resource import from export type constraint let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default true false'.split(' ');
+const keywords = '#resource import from export type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default true false'.split(' ');
 export const coreTypes = ['Unit', 'Bool', 'Int', 'Char', 'Array', 'OrderedMap'];
 const patternNames = 'int ident hspace rest chars'.split(' ');
 const word = /^[A-Za-z_]\w*$/;
@@ -209,9 +209,9 @@ export function libraryCompletions(library, entryPath = 'std/prelude.rl') {
                 const item = syntaxItem(tokens, k);
                 items.push(item);
                 localForms.push(item);
-            } else if (['type', 'constraint', 'let'].includes(tokens[k]?.text) && tokens[k + 1]) {
+            } else if (['type', 'concept', 'let'].includes(tokens[k]?.text) && tokens[k + 1]) {
                 const name = tokens[k + 1].text;
-                items.push({...entry(name, tokens[k].text === 'let' ? 'binding' : 'type'), constraint: tokens[k].text === 'constraint'});
+                items.push({...entry(name, tokens[k].text === 'let' ? 'binding' : 'type'), concept: tokens[k].text === 'concept'});
                 if (tokens[k].text === 'type') {
                     items.push(...variantConstructors(tokens, typeHeader(tokens, k), name));
                 }
@@ -382,8 +382,8 @@ function scopeAt(tokens, source, caret, path, sources, library) {
                     form?.passthrough && captureKinds(form.name).includes('clauses(__pattern)');
                 add(next, pattern ? 'pattern' : 'binding', bindingFields(tokens, i, lookup, pattern));
             }
-        } else if (text === 'constraint') {
-            if (word.test(next ?? '')) current.names.set(next, {...entry(next, 'type'), constraint:true});
+        } else if (text === 'concept') {
+            if (word.test(next ?? '')) current.names.set(next, {...entry(next, 'type'), concept:true});
         } else if (text === 'syntax' && word.test(next ?? '')) {
             const form = syntaxItem(tokens, i);
             current.names.set((form.kind === 'fragment' ? '@fragment/' : '@syntax/') + form.name, form);
@@ -587,7 +587,7 @@ export function completions({source, caret, path, resources, sources = {}, libra
     } else if (header && tail === 'alias' && header.equals === before.length - 2) {
         const self = before[typeStart + 1].text;
         candidates = [...header.params.map(name => entry(name, 'type')),
-            ...[...context.names, ...library].filter(i => i.kind === 'type' && !i.constraint && i.name !== self),
+            ...[...context.names, ...library].filter(i => i.kind === 'type' && !i.concept && i.name !== self),
             ...coreTypes.map(name => entry(name, 'type')), entry('fn', 'keyword')];
     } else if (capture || declaration || subjectSlot) {
         const fragments = [...context.names, ...library].filter(item => item.kind === 'fragment' && item.name !== declaration?.name);

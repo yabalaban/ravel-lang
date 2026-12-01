@@ -49,7 +49,7 @@ impl Cx<'_> {
         Ok(())
     }
     fn add_type(&mut self, n: &str, id: String, s: Range) -> Result<()> {
-        if self.scope().constraints.contains_key(n)
+        if self.scope().concepts.contains_key(n)
             || self.scope().types.insert(n.into(), id).is_some()
         {
             return Err(self.error(s, "type", format!("duplicate type {n}")));
@@ -76,29 +76,29 @@ impl Cx<'_> {
                 })?;
             for n in &imp.kind.names {
                 let mut found = self.p.modules[&path].fragments.contains(n);
-                if let Some(def) = exports.constraints.get(n) {
+                if let Some(def) = exports.concepts.get(n) {
                     if self.scope().types.contains_key(n) {
                         return Err(self.error(
                             imp.span,
                             "module",
-                            format!("duplicate type or constraint import {n}"),
+                            format!("duplicate type or concept import {n}"),
                         ));
                     }
                     found = true;
                     if self
                         .scope()
-                        .constraints
+                        .concepts
                         .insert(n.clone(), def.clone())
                         .is_some()
                     {
                         return Err(self.error(
                             imp.span,
                             "module",
-                            format!("duplicate constraint import {n}"),
+                            format!("duplicate concept import {n}"),
                         ));
                     }
                     if imp.kind.exported {
-                        published.constraints.insert(n.clone(), def.clone());
+                        published.concepts.insert(n.clone(), def.clone());
                     }
                 }
                 let mut same_tag = false;
@@ -322,8 +322,8 @@ impl Cx<'_> {
         self.infer_key_parameters(&nominal_declarations)?;
         for top in &m.body {
             let st = unexport(top);
-            if let S::Constraint(name, params, members) = &st.kind {
-                self.define_constraint(name, params, members, st.span)?;
+            if let S::Concept(name, params, members) = &st.kind {
+                self.define_concept(name, params, members, st.span)?;
             }
         }
         for st in &m.body {
@@ -354,10 +354,10 @@ impl Cx<'_> {
             if matches!(top.kind, S::Export(_)) {
                 let mut ns = vec![];
                 match &st.kind {
-                    S::Constraint(name, ..) => {
+                    S::Concept(name, ..) => {
                         published
-                            .constraints
-                            .insert(name.clone(), self.scope().constraints[name].clone());
+                            .concepts
+                            .insert(name.clone(), self.scope().concepts[name].clone());
                     }
                     S::Type(n, _, _) => {
                         let id = self.typename(n).unwrap();
@@ -581,8 +581,8 @@ impl Cx<'_> {
     fn statement(&mut self, st: &Stmt, top: bool) -> Result<Y> {
         let s = st.span;
         match &st.kind {
-            S::Constraint(..) | S::Type(..) if top => {}
-            S::Constraint(..) | S::Type(..) | S::Export(_) => {
+            S::Concept(..) | S::Type(..) if top => {}
+            S::Concept(..) | S::Type(..) | S::Export(_) => {
                 return Err(self.error(s, "module", "declaration requires module scope"))
             }
             S::Fn {

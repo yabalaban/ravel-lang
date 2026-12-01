@@ -256,7 +256,7 @@ impl Cx<'_> {
                 self.error(
                     span,
                     "type",
-                    format!("the constraint does not promise {name}"),
+                    format!("the concept does not promise {name}"),
                 )
             })?;
             self.ready(binding.effect)?;

@@ -19,7 +19,7 @@ impl Operation {
 }
 
 #[derive(Clone)]
-pub(super) struct Constraint {
+pub(super) struct Concept {
     receiver: Id,
     requirements: Vec<Req>,
     locals: Vec<Id>,
@@ -27,11 +27,11 @@ pub(super) struct Constraint {
 }
 
 impl Cx<'_> {
-    fn constraint(&self, name: &str) -> Option<Constraint> {
+    fn concept(&self, name: &str) -> Option<Concept> {
         self.scopes
             .iter()
             .rev()
-            .find_map(|scope| scope.constraints.get(name))
+            .find_map(|scope| scope.concepts.get(name))
             .cloned()
     }
 
@@ -46,7 +46,7 @@ impl Cx<'_> {
         }
     }
 
-    pub(super) fn define_constraint(
+    pub(super) fn define_concept(
         &mut self,
         name: &str,
         params: &[String],
@@ -54,13 +54,13 @@ impl Cx<'_> {
         span: Range,
     ) -> Result<()> {
         if self.typename(name).is_some()
-            || self.constraint(name).is_some()
+            || self.concept(name).is_some()
             || matches!(
                 name,
                 "Int" | "Char" | "Unit" | "Bool" | "Array" | "OrderedMap"
             )
         {
-            return Err(self.error(span, "type", format!("duplicate type or constraint {name}")));
+            return Err(self.error(span, "type", format!("duplicate type or concept {name}")));
         }
         let Y::Var(receiver) = self.fresh() else {
             unreachable!()
@@ -76,7 +76,7 @@ impl Cx<'_> {
                 return Err(self.error(
                     span,
                     "type",
-                    format!("duplicate constraint parameter {param}"),
+                    format!("duplicate concept parameter {param}"),
                 ));
             }
             parameters.push(id);
@@ -145,7 +145,7 @@ impl Cx<'_> {
                 }
                 Requirement::Include(t) => {
                     let mut included = Vec::new();
-                    self.apply_constraint(t, Some(&types), Y::Var(receiver), &mut included)?;
+                    self.apply_concept(t, Some(&types), Y::Var(receiver), &mut included)?;
                     included
                 }
             };
@@ -179,9 +179,9 @@ impl Cx<'_> {
         for id in &parameters {
             locals.remove(id);
         }
-        self.scope().constraints.insert(
+        self.scope().concepts.insert(
             name.into(),
-            Constraint {
+            Concept {
                 receiver,
                 requirements,
                 locals: locals.into_iter().collect(),
@@ -191,7 +191,7 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn apply_constraint(
+    fn apply_concept(
         &mut self,
         t: &Ty,
         params: Option<&Map<String, Y>>,
@@ -199,25 +199,25 @@ impl Cx<'_> {
         obligations: &mut Vec<Req>,
     ) -> Result<()> {
         let T::Named(name, args) = &t.kind else {
-            return Err(self.error(t.span, "type", "expected a constraint name"));
+            return Err(self.error(t.span, "type", "expected a concept name"));
         };
-        let def = self.constraint(name).ok_or_else(|| {
+        let def = self.concept(name).ok_or_else(|| {
             self.error(
                 t.span,
                 "type",
-                format!("expected an earlier constraint {name}"),
+                format!("expected an earlier concept {name}"),
             )
         })?;
         if def.parameters.len() != args.len() {
             return Err(self.error(
                 t.span,
                 "type",
-                format!("constraint expects {} type arguments", def.parameters.len()),
+                format!("concept expects {} type arguments", def.parameters.len()),
             ));
         }
         let mut sub = Map::from([(def.receiver, receiver.clone())]);
         for (id, arg) in def.parameters.into_iter().zip(args) {
-            let ty = self.constraint_argument(arg, params, obligations)?;
+            let ty = self.concept_argument(arg, params, obligations)?;
             sub.insert(id, ty);
         }
         for local in def.locals {
@@ -225,7 +225,7 @@ impl Cx<'_> {
         }
         obligations.push(self.obligation(Check::Bound, vec![receiver], t.span));
         for mut req in def.requirements {
-            // A constraint describes a signature. The function using it gets
+            // A concept describes a signature. The function using it gets
             // its own module's access to the receiver's representation.
             req.access = self.path.clone();
             req.path = self.path.clone();
@@ -236,16 +236,16 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn constraint_argument(
+    fn concept_argument(
         &mut self,
         t: &Ty,
         params: Option<&Map<String, Y>>,
         obligations: &mut Vec<Req>,
     ) -> Result<Y> {
         if let T::Named(name, _) = &t.kind {
-            if !params.is_some_and(|p| p.contains_key(name)) && self.constraint(name).is_some() {
+            if !params.is_some_and(|p| p.contains_key(name)) && self.concept(name).is_some() {
                 let receiver = self.fresh();
-                self.apply_constraint(t, params, receiver.clone(), obligations)?;
+                self.apply_concept(t, params, receiver.clone(), obligations)?;
                 return Ok(receiver);
             }
         }
@@ -255,7 +255,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn parameter_type(&mut self, t: &Ty, obligations: &mut Vec<Req>) -> Result<Y> {
-        self.constraint_argument(t, None, obligations)
+        self.concept_argument(t, None, obligations)
     }
 
     pub(super) fn inferred_method_call(
@@ -319,7 +319,7 @@ impl Cx<'_> {
                 self.error(
                     span,
                     "type",
-                    format!("the constraint does not promise {name}"),
+                    format!("the concept does not promise {name}"),
                 )
             })?
             .clone();
@@ -395,7 +395,7 @@ impl Cx<'_> {
                 self.unify(req.span, &signature, &fun(vec![receiver.clone()], atom("Bool")))?;
                 return Ok(site_effect.is_none());
             }
-            return Err(self.error(req.span, "type", "the constraint does not promise ordering"));
+            return Err(self.error(req.span, "type", "the concept does not promise ordering"));
         }
         let op = Operation {
             name: "before".into(),
@@ -454,7 +454,7 @@ impl Cx<'_> {
         let arity = args.len();
         if let Y::Var(id) = &req.args[0] {
             let declared = self.rigid[id].iter().find(|r| matches!(&r.kind, Check::Required(op) if op.name == name && op.labels == vec![None; arity]))
-                .ok_or_else(|| self.error(req.span, "type", format!("the constraint does not promise {name}")))?;
+                .ok_or_else(|| self.error(req.span, "type", format!("the concept does not promise {name}")))?;
             self.unify(req.span, &declared.args[1].clone(), &signature)?;
             return Ok(false);
         }
@@ -510,7 +510,7 @@ impl Cx<'_> {
                 return Ok(false);
             };
             let witness = bounds.iter().find(|r| matches!(&r.kind, Check::Required(known) if known.key() == key && known.labels == op.labels))
-                .ok_or_else(|| self.error(req.span, "type", format!("the constraint does not promise {}", op.name)))?;
+                .ok_or_else(|| self.error(req.span, "type", format!("the concept does not promise {}", op.name)))?;
             self.unify(req.span, &witness.args[1].clone(), required)?;
             return Ok(true);
         }

@@ -244,7 +244,7 @@ pub fn compile_with(
             } else {
                 &stmt.kind
             };
-            !matches!(kind, ast::S::Constraint(..))
+            !matches!(kind, ast::S::Concept(..))
         });
     }
     Ok(p)

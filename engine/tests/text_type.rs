@@ -81,12 +81,12 @@ fn a_text_literal_requires_its_reachable_opaque_declaration() {
 }
 
 #[test]
-fn a_standard_library_constraint_can_be_used_with_a_text_literal() {
+fn a_standard_library_concept_can_be_used_with_a_text_literal() {
     let source = r#"fn tag(_ value: Tagged) { value.tag() }
 part 1 = tag("💥é")"#;
     let mut lib = types_library("export type Text = opaque { scalars:Array<Char> }");
     lib.get_mut(PRELUDE_PATH).unwrap().push_str(
-        "\nexport constraint Tagged { tag() -> Int }\nexport extension fn tag(self:Text) { 5 }",
+        "\nexport concept Tagged { tag() -> Int }\nexport extension fn tag(self:Text) { 5 }",
     );
     let p = compile_bundle("main.rl", &project(source), &lib).unwrap();
     let out = eval::run(&p, &Files::new()).unwrap();

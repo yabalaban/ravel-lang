@@ -338,10 +338,10 @@ let f = twice
 part 1 = (twice([1,2,3]), f("🙂α"), twice(Batch{values:[7]}))`,
             run(answers(tuple(int(6), int(4), int(2))))),
         {
-            id:'Bounds02', title:'imported composed constraints and associated result types',
+            id:'Bounds02', title:'imported composed concepts and associated result types',
             files:{
-                'api.rl': `export constraint Read<T> { read(at: Int) -> T }
-export constraint SizedRead<T> { Countable; Read<T> }
+                'api.rl': `export concept Read<T> { read(at: Int) -> T }
+export concept SizedRead<T> { Countable; Read<T> }
 export fn first(_ xs: SizedRead<_>) { xs.read(at: 0) }`,
                 'main.rl': `import { SizedRead, first } from "./api.rl"
 type Sample<T> = { values: List<T> }
@@ -357,13 +357,13 @@ part 2 = forward(Sample{values:[8]})`,
         staticCase('Bounds04', 'body cannot silently specialize an abstract parameter',
             'fn invalid(_ xs: Countable) { xs * 2 }', 'type', at(1)),
         staticCase('Bounds05', 'unused bounds still require an implementation',
-            'constraint Read { read() -> Int }\nfn ignore(_ x: Read) { 0 }\npart 1 = ignore(2)', 'type', at(3)),
+            'concept Read { read() -> Int }\nfn ignore(_ x: Read) { 0 }\npart 1 = ignore(2)', 'type', at(3)),
         staticCase('Bounds06', 'a witness has to return the declared type',
             'type Box = { n:Int }\nextension fn len(self: Box){false}\nfn use(_ x: Countable) {x.len()}\npart 1 = use(Box{n:1})', 'type', at(4)),
-        staticCase('Bounds07', 'constraint evidence checks external argument labels',
-            'constraint Read { read(at: Int) -> Int }\ntype Box = { n:Int }\nextension fn read(self: Box, _ n){n}\nfn f(_ x: Read){x.read(at: 0)}\npart 1 = f(Box{n:1})', 'type', at(5)),
-        project('Bounds08', 'native comparison and key constraints compose on one receiver',
-            `constraint RankedKey { Comparable; Hashable }
+        staticCase('Bounds07', 'concept evidence checks external argument labels',
+            'concept Read { read(at: Int) -> Int }\ntype Box = { n:Int }\nextension fn read(self: Box, _ n){n}\nfn f(_ x: Read){x.read(at: 0)}\npart 1 = f(Box{n:1})', 'type', at(5)),
+        project('Bounds08', 'native comparison and key concepts compose on one receiver',
+            `concept RankedKey { Comparable; Hashable }
 fn record_min(_ a: RankedKey, _ b) {
     var table = map()
     table[a] = b
@@ -374,15 +374,15 @@ part 2 = record_min("z", "a")
 part 3 = record_min('δ', 'β')`, run(answers(int(3), text('a'), {Char:'β'}))),
         staticCase('Bounds09', 'Bool does not satisfy scalar ordering',
             'fn identity(_ a: Comparable) {a}\npart 1 = identity(true)', 'type', at(2)),
-        staticCase('Bounds10', 'lists cannot satisfy a hash-key constraint',
+        staticCase('Bounds10', 'lists cannot satisfy a hash-key concept',
             'fn ignore(_ a: Hashable) {true}\npart 1 = ignore([1])', 'type', at(2)),
         staticCase('Bounds11', 'equality alone cannot justify ordering the receiver',
-            'constraint Equal { self == self }\nfn bad(_ x: Equal) {x < x}', 'type', at(2)),
+            'concept Equal { self == self }\nfn bad(_ x: Equal) {x < x}', 'type', at(2)),
         project('Bounds12', 'a callable record field takes precedence as evidence',
             'fn size(_ xs: Countable) { xs.len() }\npart 1 = size({len: () => 4})', run(answers(int(4)))),
         {
             id: 'Bounds13', title: 'a fallback cannot supply its own structural evidence',
-            library: {'std/prelude.rl': `export constraint Needs { probe() -> Int }
+            library: {'std/prelude.rl': `export concept Needs { probe() -> Int }
 export extension fn probe(self: Needs) { 1 }`},
             files: {'main.rl': 'fn f(_ v: Needs) { v.probe() }\npart 1 = f(3)'},
             invalid: err('compile', 'type', at(2)),
@@ -495,7 +495,7 @@ export extension fn updated(self: Slots, _ k: Text, _ v: Int) {
     Slots{cells:cells}
 }`,
                 'main.rl': `import { Slots } from "./lib.rl"
-constraint OptionalRead<K,V> { lookup(K) -> Option<V> }
+concept OptionalRead<K,V> { lookup(K) -> Option<V> }
 fn get(_ xs: Indexable<Text,Int>, _ k) { xs[k] }
 fn otherwise(_ xs: OptionalRead<Text,Int>, _ k) { xs[k, default: 7] }
 var seen = 0
@@ -672,14 +672,14 @@ part 4 = empty`, run(answers(list(ints(2,3),ints(3,4)),list(ints(0)),ints(2,4),i
         staticCase('Collect02', 'a nested function cannot yield into its caller',
             'part 1 = collect { fn emit() { yield 1 }\n    emit() }', 'type', at(1)),
         staticCase('Collect03', 'yield requires a lexical collector', 'yield 1', 'type', at(1)),
-        project('Bounds17', 'an alias constrains the items of any traversal', `constraint Sortable { Iterable<Comparable> }
+        project('Bounds17', 'an alias constrains the items of any traversal', `concept Sortable { Iterable<Comparable> }
 type Batch<T> = { items: List<T> }
 extension fn iter(self: Batch<_>) { self.items.iter() }
 fn ordered(_ xs: Sortable) { xs.sort() }
 part 1 = ordered(Batch{items:[3,1,2]})
 part 2 = ordered(["z","a"])`, run(answers(ints(1,2,3),list(text('a'),text('z'))))),
         project('Bounds18', 'a nested structural method resolves for each item type',
-            `constraint Batches { Iterable<Countable> }
+            `concept Batches { Iterable<Countable> }
 type Item = { size:Int }
 extension fn len(self:Item) { self.size }
 fn sizes(_ xs:Batches) { collect { for x in xs { yield x.len() } } }
@@ -688,7 +688,7 @@ part 2 = sizes(["🙂a",""])`, run(answers(ints(3,5),ints(2,0)))),
         staticCase('Bounds19', 'an item bound does not imply scalar arithmetic',
             'fn broken(_ xs: Iterable<Comparable>) { for x in xs { let v = x + 1 } }', 'type'),
         staticCase('Bounds20', 'a missing item operation is rejected at the generic call',
-            'constraint Batches { Iterable<Countable> }\nfn sizes(_ xs:Batches) { xs }\npart 1=sizes([1])', 'type', at(3)),
+            'concept Batches { Iterable<Countable> }\nfn sizes(_ xs:Batches) { xs }\npart 1=sizes([1])', 'type', at(3)),
         project('Syntax10', 'a block capture can be skipped or invoked repeatedly', `syntax times {
     n=expr "do" action=block => { for i in 0..n { action() } };
 }
@@ -837,6 +837,12 @@ let same:Map<Int,Int> = table
 part 1 = (label.parse { token }, path.len(), same[1])
 part 2 = (edges.has_edge(2,1), keys.len())`,
             run(answers(tuple(int(1),int(3),int(2)),tuple(bool(true),int(2))))),
+        project('Concept01', 'the retired keyword can name an ordinary binding',
+            'let constraint = 7\npart 1 = constraint', run(answers(int(7)))),
+        staticCase('Concept02', 'a public declaration requires the new spelling',
+            'export constraint Counted { len() -> Int }', 'syntax', at(1)),
+        staticCase('Concept03', 'concept is reserved as a binding name',
+            'let concept = 7', 'syntax', at(1)),
         staticCase('Boundary10','project modules cannot bypass the runtime binding boundary',
             'part 1 = __len([1,2])','type',at(1)),
         {
@@ -858,6 +864,40 @@ export fn solve(_ input: Array<Int>) {
     (input, values, counts.keys(), counts[4], groups.contains(9))
 }`,
             }, runs:[run(answers(tuple(ints(4,7,4), ints(4,7,4,9), ints(4,7), int(2), bool(true))))],
+        },
+        {
+            id:'Boundary12', title:'domain concepts bind native defaults and user methods without a prelude',
+            library:{...await readLibrary(), 'std/prelude.rl':''},
+            files:{'main.rl':`import { Countable, Indexable, Iterable, Hashable } from "std/collections/concepts.rl"
+import { Comparable } from "std/ordering/concepts.rl"
+import { fold } from "std/collections/reduce.rl"
+type Batch = { n:Int }
+extension fn len(self: Batch) { self.n }
+fn size(_ xs:Countable) { xs.len() }
+fn first(_ xs:Indexable<Int,Int>) { xs.at(0) }
+fn total(_ xs:Iterable<Int>) { xs.fold(0, (a,b) => a+b) }
+concept RankedKey { Comparable; Hashable }
+fn precedes(_ x:RankedKey, _ y) { x < y }
+part 1 = (size([7,4]), size(Batch{n:9}), first([3,4]), total([2,3]))
+part 2 = precedes(3,8)`},
+            runs:[run(answers(tuple(int(2),int(9),int(3),int(5)),bool(true)))],
+        },
+        {
+            id:'Boundary13', title:'selective graph, collection and ordering imports compose without a prelude',
+            library:{...await readLibrary(), 'std/prelude.rl':''},
+            files:{'main.rl':`import { bfs, distance_to } from "std/graph/bfs.rl"
+import { dijkstra, edge } from "std/graph/dijkstra.rl"
+import { map } from "std/collections/transform.rl"
+import { take } from "std/collections/selection.rl"
+import { adjacent_pairs } from "std/collections/traversal.rl"
+import { order } from "std/ordering/order.rl"
+import { rank } from "std/ordering/sort.rl"
+import { unwrap } from "std/option.rl"
+let tree = bfs(0, x => if x < 2 { [x+1] } else { [] })
+let route = dijkstra(0, x => [edge(x+1, cost:2)], goal: x => x == 2)
+part 1 = (tree.distance_to(2).unwrap(), route.cost)
+part 2 = [1,3,2].map(x => x*2).rank(order { descending x => x }).take(2).adjacent_pairs()`},
+            runs:[run(answers(tuple(int(2),int(4)),intPairs([6,4])))],
         },
         {
             id: 'Forms01', title: 'custom forms and clause fragments survive selective re-exports',
@@ -1165,7 +1205,7 @@ part 2 = true`, run(answers(tuple(int(2),ints(2,3),ints(1),ints()),bool(true))))
         project('Bounds21', 'a nominal ordering supplies comparisons, minimum and stable sorting',
             `type Card = { value:Int, id:Int }
 extension fn before(self:Card, _ other:Card) { self.value < other.value }
-constraint Sortable { Iterable<Comparable> }
+concept Sortable { Iterable<Comparable> }
 fn ordered(_ xs:Sortable) { xs.sort() }
 let a=Card{value:2,id:1}
 let b=Card{value:1,id:2}

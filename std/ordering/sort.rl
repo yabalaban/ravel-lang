@@ -1,18 +1,10 @@
-import { expr } from "../syntax/fragments.rl"
+import { order } from "./order.rl"
+import { Iterable } from "../collections/concepts.rl"
+import { len } from "../collections/access.rl"
+import { push } from "../collections/array.rl"
 import { match } from "../syntax/match.rl"
 import { Option } from "../option.rl"
 import { fail } from "../failure.rl"
-import { Iterable, len } from "./iterable.rl"
-import { push } from "./array.rl"
-
-fn ascending(_ a, _ b) { a < b }
-fn descending(_ a, _ b) { b < a }
-
-export syntax order {
-    "ascending" key=expr => { key: key, before: ascending };
-    "descending" key=expr => { key: key, before: descending };
-    key=expr "using" before=expr => { key: key, before: before };
-}
 
 fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
     let key = ordering.key

@@ -81,7 +81,7 @@ pub enum Requirement {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum S {
-    Constraint(String, Vec<String>, Vec<Node<Requirement>>),
+    Concept(String, Vec<String>, Vec<Node<Requirement>>),
     Export(Box<Stmt>),
     Type(String, Vec<String>, TypeDef),
     Fn {
