@@ -126,8 +126,8 @@ fn stepping_stops_before_failure_and_limits_long_runs_and_previews() {
             "main.rl",
             &files(&[("main.rl", source)]),
             &files(&[
-                (PRELUDE_PATH, "export import {Text} from \"std/types.rl\""),
-                ("std/types.rl", include_str!("../../std/types.rl")),
+                (PRELUDE_PATH, "export import {Text} from \"std/text.rl\""),
+                ("std/text.rl", include_str!("../../std/text.rl")),
             ]),
         )
         .unwrap()
@@ -193,4 +193,41 @@ part 3 = collect { while case Some(n) = next() { yield n } }
         result["parts"][1]["value"],
         json!({"Tuple":[{"Int":"8"},{"List":[{"Int":"4"},{"Int":"8"}]},{"List":[{"Int":"4"}]},{"Bool":true}]})
     );
+}
+
+#[test]
+fn raw_storage_intrinsics_require_the_exact_runtime_module() {
+    let library = files(&[
+        (PRELUDE_PATH, ""),
+        ("std/runtime/intrinsics.rl", "export let size = __len"),
+        ("std/runtime/neighbor.rl", "export let forged = __len"),
+        (
+            "std/reexport.rl",
+            "export import { size } from \"runtime/intrinsics.rl\"",
+        ),
+    ]);
+    for (path, source, code) in [
+        (
+            "main.rl",
+            "import { size } from \"std/runtime/intrinsics.rl\"",
+            "module",
+        ),
+        (
+            "std/runtime/neighbor.rl",
+            "import { forged } from \"std/runtime/neighbor.rl\"",
+            "type",
+        ),
+        (
+            "main.rl",
+            "import { size } from \"std/reexport.rl\"\npart 1 = size([1])",
+            "type",
+        ),
+    ] {
+        let program = files(&[("main.rl", source)]);
+        let error = compile_bundle("main.rl", &program, &library).unwrap_err();
+        assert_eq!(
+            (error.phase, error.code, error.source.path.as_str()),
+            ("compile", code, path)
+        );
+    }
 }

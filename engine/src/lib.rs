@@ -12,13 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Files = BTreeMap<String, String>;
 pub(crate) fn runtime_module(path: &str) -> bool {
-    path == "std/runtime.rl"
+    path == "std/runtime/intrinsics.rl"
 }
-pub(crate) const SET_TYPE: &str = "std/collections.rl::Set";
-pub(crate) const RANGE_TYPE: &str = "std/collections.rl::Range";
+pub(crate) const SET_TYPE: &str = "std/collections/set.rl::Set";
+pub(crate) const RANGE_TYPE: &str = "std/range.rl::Range";
 pub const PRELUDE_PATH: &str = "std/prelude.rl";
-pub(crate) const TEXT_TYPE: &str = "std/types.rl::Text";
-pub(crate) const GRAMMAR_TYPE: &str = "std/types.rl::Grammar";
+pub(crate) const TEXT_TYPE: &str = "std/text.rl::Text";
+pub(crate) const PATTERN_INPUT: &str = "std/runtime/intrinsics.rl::PatternInput";
+pub(crate) const PATTERN_TYPE: &str = "std/syntax/pattern.rl::Pattern";
 
 pub fn standard_library() -> Files {
     include!(concat!(env!("OUT_DIR"), "/stdlib.rs"))
@@ -230,130 +231,11 @@ pub fn compile_with(
     if entry.starts_with("std/") || !entry.ends_with(".rl") {
         return Err(bundle_error(&entry, "expected a project .rl entry"));
     }
-    let mut p = Program {
-        entry: entry.clone(),
-        sources: Files::new(),
-        modules: BTreeMap::new(),
-        order: Vec::new(),
-        method_sites: BTreeMap::new(),
-        witnesses: BTreeMap::new(),
-        type_aliases: BTreeMap::new(),
-    };
-    fn visit(
-        p: &mut Program,
-        path: &str,
-        active: &mut BTreeSet<String>,
-        syntax_exports: &mut BTreeMap<String, syntax::Forms>,
-        load: &mut impl FnMut(&str) -> Result<String, String>,
-    ) -> Result<(), Diagnostic> {
-        if p.modules.contains_key(path) {
-            return Ok(());
-        }
-        active.insert(path.into());
-        let source = load(path).map_err(|e| bundle_error(path, e))?;
-        p.sources.insert(path.into(), source);
-        let mut parser = syntax::Parser::new(&p.sources[path])
-            .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
-        parser.syntax_kernel = path == "std/syntax.rl";
-        let imports = parser
-            .imports()
-            .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
-        let mut forms = if path.starts_with("std/") {
-            syntax::Forms::default()
-        } else {
-            syntax_exports
-                .get(PRELUDE_PATH)
-                .cloned()
-                .unwrap_or_default()
-        };
-        let mut explicit_forms = BTreeSet::new();
-        let mut explicit_fragments = BTreeSet::new();
-        let mut published = syntax::Forms::default();
-        for import in &imports {
-            let next = resolve(path, &import.kind.path)
-                .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
-            if runtime_module(&next) && !path.starts_with("std/") {
-                return Err(p.error(
-                    path,
-                    import.span,
-                    "compile",
-                    "module",
-                    "intrinsic bindings are private to the standard library",
-                ));
-            }
-            if path.starts_with("std/") && !next.starts_with("std/") {
-                return Err(p.error(
-                    path,
-                    import.span,
-                    "compile",
-                    "module",
-                    "library modules may import only library sources",
-                ));
-            }
-            if active.contains(&next) {
-                return Err(p.error(
-                    path,
-                    import.span,
-                    "compile",
-                    "module",
-                    format!("import cycle through {next}"),
-                ));
-            }
-            visit(p, &next, active, syntax_exports, load).map_err(|err| {
-                if err.code == "module" && !p.sources.contains_key(&next) {
-                    p.error(path, import.span, "compile", "module", err.message)
-                } else {
-                    err
-                }
-            })?;
-            for name in &import.kind.names {
-                let origin = &syntax_exports[&next];
-                let form = origin.rules.get(name);
-                let fragment = origin.fragments.get(name);
-                if (form.is_some() && !explicit_forms.insert(name.clone()))
-                    || (fragment.is_some() && !explicit_fragments.insert(name.clone()))
-                {
-                    return Err(p.error(
-                        path,
-                        import.span,
-                        "compile",
-                        "module",
-                        format!("duplicate syntax import {name}"),
-                    ));
-                }
-                if let Some(form) = form {
-                    forms.rules.insert(name.clone(), form.clone());
-                    if import.kind.exported {
-                        published.rules.insert(name.clone(), form.clone());
-                    }
-                }
-                if let Some(&fragment) = fragment {
-                    forms.fragments.insert(name.clone(), fragment);
-                    if import.kind.exported {
-                        published.fragments.insert(name.clone(), fragment);
-                    }
-                }
-            }
-        }
-        let (mut module, published) = parser
-            .module(imports, forms, published)
-            .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
-        syntax_exports.insert(path.into(), published);
-        overloads::qualify_methods(&mut module, path)
-            .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
-        if path.starts_with("std/") {
-            overloads::normalize(&mut module)
-                .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
-        }
-        active.remove(path);
-        p.modules.insert(path.into(), module);
-        p.order.push(path.into());
-        Ok(())
-    }
+    let mut p = empty_program(entry.clone());
     let mut active = BTreeSet::new();
     let mut forms = BTreeMap::new();
-    visit(&mut p, PRELUDE_PATH, &mut active, &mut forms, &mut load)?;
-    visit(&mut p, &entry, &mut active, &mut forms, &mut load)?;
+    parse_module(&mut p, PRELUDE_PATH, &mut active, &mut forms, &mut load)?;
+    parse_module(&mut p, &entry, &mut active, &mut forms, &mut load)?;
     (p.method_sites, p.witnesses, p.type_aliases) = check::check(&p)?;
     for module in p.modules.values_mut() {
         module.body.retain(|stmt| {
@@ -366,4 +248,148 @@ pub fn compile_with(
         });
     }
     Ok(p)
+}
+
+fn empty_program(entry: String) -> Program {
+    Program {
+        entry,
+        sources: Files::new(),
+        modules: BTreeMap::new(),
+        order: Vec::new(),
+        method_sites: BTreeMap::new(),
+        witnesses: BTreeMap::new(),
+        type_aliases: BTreeMap::new(),
+    }
+}
+
+fn parse_module(
+    p: &mut Program,
+    path: &str,
+    active: &mut BTreeSet<String>,
+    syntax_exports: &mut BTreeMap<String, syntax::Forms>,
+    load: &mut impl FnMut(&str) -> Result<String, String>,
+) -> Result<(), Diagnostic> {
+    if p.modules.contains_key(path) {
+        return Ok(());
+    }
+    active.insert(path.into());
+    let source = load(path).map_err(|e| bundle_error(path, e))?;
+    p.sources.insert(path.into(), source);
+    let mut parser = syntax::Parser::new(&p.sources[path])
+        .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+    parser.syntax_kernel = path == "std/syntax/fragments.rl";
+    let imports = parser
+        .imports()
+        .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+    let mut forms = if path.starts_with("std/") {
+        syntax::Forms::default()
+    } else {
+        syntax_exports
+            .get(PRELUDE_PATH)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut explicit_forms = BTreeSet::new();
+    let mut explicit_fragments = BTreeSet::new();
+    let mut published = syntax::Forms::default();
+    for import in &imports {
+        let next = resolve(path, &import.kind.path)
+            .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
+        if runtime_module(&next) && !path.starts_with("std/") {
+            return Err(p.error(
+                path,
+                import.span,
+                "compile",
+                "module",
+                "intrinsic bindings are private to the standard library",
+            ));
+        }
+        if path.starts_with("std/") && !next.starts_with("std/") {
+            return Err(p.error(
+                path,
+                import.span,
+                "compile",
+                "module",
+                "library modules may import only library sources",
+            ));
+        }
+        if active.contains(&next) {
+            return Err(p.error(
+                path,
+                import.span,
+                "compile",
+                "module",
+                format!("import cycle through {next}"),
+            ));
+        }
+        parse_module(p, &next, active, syntax_exports, load).map_err(|err| {
+            if err.code == "module" && !p.sources.contains_key(&next) {
+                p.error(path, import.span, "compile", "module", err.message)
+            } else {
+                err
+            }
+        })?;
+        for name in &import.kind.names {
+            let origin = &syntax_exports[&next];
+            let form = origin.rules.get(name);
+            let fragment = origin.fragments.get(name);
+            if (form.is_some() && !explicit_forms.insert(name.clone()))
+                || (fragment.is_some() && !explicit_fragments.insert(name.clone()))
+            {
+                return Err(p.error(
+                    path,
+                    import.span,
+                    "compile",
+                    "module",
+                    format!("duplicate syntax import {name}"),
+                ));
+            }
+            if let Some(form) = form {
+                forms.rules.insert(name.clone(), form.clone());
+                if import.kind.exported {
+                    published.rules.insert(name.clone(), form.clone());
+                }
+            }
+            if let Some(&fragment) = fragment {
+                forms.fragments.insert(name.clone(), fragment);
+                if import.kind.exported {
+                    published.fragments.insert(name.clone(), fragment);
+                }
+            }
+        }
+    }
+    let (mut module, published) = parser
+        .module(imports, forms, published)
+        .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+    syntax_exports.insert(path.into(), published);
+    overloads::qualify_methods(&mut module, path)
+        .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
+    if path.starts_with("std/") {
+        overloads::normalize(&mut module)
+            .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
+    }
+    active.remove(path);
+    p.modules.insert(path.into(), module);
+    p.order.push(path.into());
+    Ok(())
+}
+
+/// Parse only the shipped library's reachable modules. The standalone parser
+/// and source-bundle compiler share resolution, imports, and syntax visibility.
+pub(crate) fn shipped_syntax() -> Result<syntax::Forms, Diagnostic> {
+    let mut files = standard_library();
+    let mut program = empty_program(PRELUDE_PATH.into());
+    let mut forms = BTreeMap::new();
+    parse_module(
+        &mut program,
+        PRELUDE_PATH,
+        &mut BTreeSet::new(),
+        &mut forms,
+        &mut |path| {
+            files
+                .remove(path)
+                .ok_or_else(|| format!("missing standard module {path}"))
+        },
+    )?;
+    Ok(forms.remove(PRELUDE_PATH).unwrap_or_default())
 }

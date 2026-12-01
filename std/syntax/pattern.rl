@@ -1,14 +1,21 @@
-// Input-text parsing. The source-syntax fragment text_pattern captures the rule
-// written inside braces. At run time that recognizer consumes bounded input
-// text. Only mismatch permits an alternative; fatal errors retain their spans.
-import { Grammar } from "./types.rl"
-import { text_pattern } from "./syntax.rl"
-import { recognize, make_pattern, match_step, after_literal, line_bounds, reject_region, match_region, word_bounds } from "./runtime.rl"
-import { Option, unwrap, fail } from "./collections.rl"
+import { pattern_rules, text_pattern } from "./fragments.rl"
+import { match } from "./match.rl"
+import { PatternInput, recognize, match_step, after_literal, line_bounds, reject_region, match_region, word_bounds } from "../runtime/intrinsics.rl"
+import { Option, unwrap } from "../option.rl"
+import { fail } from "../failure.rl"
+
+// A recognizer consumes a bounded region and returns the next offset and capture.
+// The cursor carries the bounds and input origin used in failure diagnostics.
+export type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }
+export syntax pattern { rules=pattern_rules => rules; }
+
+fn make_pattern(_ run: readonly fn(PatternInput, Int, Int) -> (Int, _)) {
+    Pattern { run: run }
+}
 
 export syntax parse(text) {
     rule=text_pattern => {
-        let (_, value) = recognize(text, rule, 0, true, Some, None)
+        let (_, value) = recognize(text, rule.run, 0, true, Some, None)
         value!
     };
 }
@@ -18,7 +25,7 @@ export syntax scan(text) {
         var pos = 0
         collect {
             while true {
-                let (next, item) = recognize(text, rule, pos, false, Some, None)
+                let (next, item) = recognize(text, rule.run, pos, false, Some, None)
                 if next == pos { break }
                 if case Some(value) = item { yield value }
                 pos = next
@@ -27,13 +34,13 @@ export syntax scan(text) {
     };
 }
 
-fn repeated(_ rule, _ separator) {
+fn repeated(_ rule: Pattern<_>, _ separator) {
     make_pattern((input, start, end) => {
         var pos = start
         var required = false
         let values = collect {
             while true {
-                let (next, hit) = match_step(input, rule, pos, end, required, Some, None)
+                let (next, hit) = match_step(input, rule.run, pos, end, required, Some, None)
                 match hit {
                     Some(value) => { yield value };
                     None => { break };
@@ -89,17 +96,17 @@ fn region(_ input, _ start, _ end, _ sections) {
     (first, last, skip_blank_lines(input, pos, end))
 }
 
-fn single_region(_ rule: Grammar<_>, _ sections) {
+fn single_region(_ rule: Pattern<_>, _ sections) {
     make_pattern((input, start, end) => {
         let (first, last, next) = region(input, start, end, sections)
         if first == end {
             reject_region(input, end, if sections { "nonempty section" } else { "line" })
         }
-        (next, match_region(input, rule, first, last))
+        (next, match_region(input, rule.run, first, last))
     })
 }
 
-fn all_regions(_ rule, _ sections) {
+fn all_regions(_ rule: Pattern<_>, _ sections) {
     make_pattern((input, start, end) => {
         var pos = start
         let values = collect {
@@ -107,7 +114,7 @@ fn all_regions(_ rule, _ sections) {
                 let (first, last, next) = region(input, pos, end, sections)
                 pos = next
                 if first == end { break }
-                yield match_region(input, rule, first, last)
+                yield match_region(input, rule.run, first, last)
             }
         }
         (pos, values)
@@ -127,7 +134,7 @@ export syntax words {
             while pos < body {
                 let (first, last) = word_bounds(input, pos, body)
                 if first == last { break }
-                yield match_region(input, rule, first, last)
+                yield match_region(input, rule.run, first, last)
                 pos = last
             }
         }

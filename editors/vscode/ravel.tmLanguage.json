@@ -39,33 +39,22 @@
       "match": "\\b[0-9](?:_?[0-9])*\\b"
     },
     {
-      "begin": "\\b(syntax)\\s+(?!fragment\\s+\\w+\\s*=)([a-z_]\\w*)(?:\\s*\\(\\s*\\w+\\s*\\))?\\s*\\{",
+      "begin": "\\b(syntax)\\s+(?!fragment\\s+\\w+\\s*=)([a-z_]\\w*)(?:\\s*\\(\\s*\\w+\\s*\\)|\\s*\\[\\s*(\\w+)\\s*\\])?\\s*\\{",
       "beginCaptures": {
         "1": {
           "name": "keyword.control.ravel"
         },
         "2": {
           "name": "entity.name.function.ravel"
+        },
+        "3": {
+          "name": "support.type.fragment.ravel"
         }
       },
       "end": "\\}",
       "patterns": [
         {
           "include": "#clauses"
-        }
-      ]
-    },
-    {
-      "begin": "\\b(pattern)\\s*\\{",
-      "beginCaptures": {
-        "1": {
-          "name": "keyword.control.ravel"
-        }
-      },
-      "end": "\\}",
-      "patterns": [
-        {
-          "include": "#textTerms"
         }
       ]
     },
@@ -108,7 +97,7 @@
     },
     {
       "name": "keyword.control.ravel",
-      "match": "\\b(?:import|from|export|type|constraint|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|match|pattern|syntax|expect|and|or|not|div|where|count|any|all|default)\\b"
+      "match": "\\b(?:import|from|export|type|constraint|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|syntax|expect|and|or|not|div|where|count|any|all|default)\\b"
     },
     {
       "include": "$STARTERS"
@@ -129,7 +118,11 @@
     },
     {
       "name": "support.function.ravel",
-      "match": "\\b(?:$FORMS)(?=[ \\t]*[({])"
+      "match": "\\b(?:$SUBJECT_FORMS)(?=[ \\t]*(?:[\\w#\"'(!-]|\\[)[^;\\r\\n]*\\{)"
+    },
+    {
+      "name": "support.function.ravel",
+      "match": "\\b(?:$FORMS)(?=[ \\t]*\\{)"
     },
     {
       "name": "support.function.ravel",
@@ -196,6 +189,19 @@
     },
     "textTerms": {
       "patterns": [
+        {
+          "name": "support.function.ravel",
+          "match": "\\b(?:$RECEIVER_FORMS)(?=[ \\t]*\\()"
+        },
+        {
+          "begin": "=>",
+          "beginCaptures": {"0": {"name": "keyword.operator.ravel"}},
+          "end": ";",
+          "patterns": [
+            {"include": "#expressionBlock"},
+            {"include": "$self"}
+          ]
+        },
         {
           "name": "support.function.ravel",
           "match": "\\b(?:int|ident|hspace|rest|chars)\\b"

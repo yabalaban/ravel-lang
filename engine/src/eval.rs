@@ -11,7 +11,9 @@ use std::{
     rc::Rc,
 };
 
+mod array;
 pub mod debug;
+pub use array::ArrayStorage;
 mod lifetime;
 mod places;
 mod value;
@@ -157,17 +159,6 @@ impl Env {
 }
 
 #[derive(Clone)]
-pub struct FrozenGrammar {
-    pub site: Range,
-    pub body: GrammarBody,
-    pub module: String,
-}
-#[derive(Clone)]
-pub enum GrammarBody {
-    Rules(Vec<Rule>, Env),
-    Driver(Value),
-}
-#[derive(Clone)]
 pub struct Function {
     body: FunctionBody,
     env: Env,
@@ -177,6 +168,25 @@ pub struct Function {
 enum FunctionBody {
     Lambda(Vec<Param>, Block),
     Match(Vec<Arm>, Range),
+    Pattern(Vec<Rule>, Range),
+}
+
+impl Value {
+    pub(crate) fn pattern_driver(&self) -> Option<&Value> {
+        match self {
+            Value::Record(Some(id), fields) if id == crate::PATTERN_TYPE => fields.get("run"),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pattern_site(&self) -> Option<(&str, Range)> {
+        if let Value::Fn(f) = self {
+            if let FunctionBody::Pattern(_, site) = &f.body {
+                return Some((&f.path, *site));
+            }
+        }
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -226,15 +236,13 @@ pub enum Value {
     Bool(bool),
     Int(BigInt),
     Char(char),
-    Text(Rc<str>, Option<TextOrigin>),
     PatternInput(Rc<crate::grammar::Cursor>),
     Tuple(Vec<Value>),
-    Array(Rc<Vec<Value>>),
+    Array(Rc<ArrayStorage>),
     OrderedMap(Rc<IndexMap<Value, Value>>),
     Record(Option<String>, BTreeMap<String, Value>),
     Variant(String, String, Vec<Value>),
     Fn(Rc<Function>),
-    Grammar(Rc<FrozenGrammar>),
     Ctor(String, String, usize),
     Primitive(String),
     Cursor(Rc<StorageCursor>),
@@ -329,7 +337,7 @@ fn run_inner<'a>(
             Env::root(&heap)
         } else {
             exports
-                .get("std/prelude.rl")
+                .get(crate::PRELUDE_PATH)
                 .cloned()
                 .unwrap_or_else(|| Env::root(&heap))
         };
@@ -628,7 +636,7 @@ impl<'a> Context<'a> {
     }
     fn no_match(&self, span: Range, v: &Value) -> Signal {
         let mut diagnostic = self.error(span, "match", format!("no pattern matched {v:?}"));
-        if let Value::Text(text, Some(origin)) = v {
+        if let Some((text, Some(origin))) = v.as_text() {
             diagnostic.data = Some(crate::DataSpan::new(
                 &origin.path,
                 &origin.source,
@@ -681,7 +689,7 @@ impl<'a> Context<'a> {
                     } else if !self.bind_all(ps, &xs[..ps.len()], env)? {
                         false
                     } else if let Some(r) = rest {
-                        self.bind_pattern(r, &Value::Array(Rc::new(xs[ps.len()..].to_vec())), env)?
+                        self.bind_pattern(r, &Value::array(xs[ps.len()..].to_vec()), env)?
                     } else {
                         true
                     }
@@ -691,27 +699,25 @@ impl<'a> Context<'a> {
             }
             P::Apply(n, ps) => {
                 let f = self.name(n, env, p.span)?;
+                if let Some(driver) = f.pattern_driver() {
+                    let Some((text, origin)) = v.as_text() else {
+                        return Ok(false);
+                    };
+                    let Some(capture) =
+                        crate::grammar::recognize(self, driver, text, origin, p.span)?
+                    else {
+                        return Ok(false);
+                    };
+                    return match ps.as_slice() {
+                        [] => Ok(capture == Value::Unit),
+                        [pattern] => self.bind_pattern(pattern, &capture, env),
+                        _ => Ok(false),
+                    };
+                }
                 match f {
                     Value::Variant(id, tag, _) | Value::Ctor(id, tag, _) => {
                         if let Value::Variant(vid, vtag, args) = v {
                             id == *vid && tag == *vtag && self.bind_all(ps, args, env)?
-                        } else {
-                            false
-                        }
-                    }
-                    Value::Grammar(g) => {
-                        if let Value::Text(text, path) = v {
-                            if let Some(cap) =
-                                crate::grammar::recognize(self, &g, text, path.as_ref(), p.span)?
-                            {
-                                if ps.is_empty() {
-                                    cap == Value::Unit
-                                } else {
-                                    ps.len() == 1 && self.bind_pattern(&ps[0], &cap, env)?
-                                }
-                            } else {
-                                false
-                            }
                         } else {
                             false
                         }
@@ -792,6 +798,9 @@ impl<'a> Context<'a> {
                     FunctionBody::Match(arms, span) if args.len() == 1 => {
                         self.arms(arms, &args[0], &scope, *span)
                     }
+                    FunctionBody::Pattern(rules, _) => {
+                        crate::grammar::run_rules(self, &f.env, rules, &args, site)
+                    }
                     _ => Err(self.error([0, 0], "type", "function arity mismatch").into()),
                 })();
                 self.path = caller;
@@ -811,7 +820,7 @@ impl<'a> Context<'a> {
             E::Lit(l) => literal(l),
             E::Name(n) => self.name(n, env, site)?,
             E::Tuple(xs) => Value::Tuple(self.eval_many(xs, env)?),
-            E::List(xs) => Value::Array(Rc::new(self.eval_many(xs, env)?)),
+            E::List(xs) => Value::array(self.eval_many(xs, env)?),
             E::Record(None, fs) if fs.is_empty() => Value::OrderedMap(Rc::default()),
             E::Record(n, fs) => {
                 let mut fields = BTreeMap::new();
@@ -846,7 +855,7 @@ impl<'a> Context<'a> {
                     source: Rc::from(text.as_str()),
                     offset: 0,
                 };
-                Value::Text(origin.source.clone(), Some(origin))
+                Value::text(origin.source.clone(), Some(origin))
             }
             E::Unary(op, x) => {
                 let v = self.eval(x, env)?;
@@ -923,11 +932,13 @@ impl<'a> Context<'a> {
                 let v = self.eval(subject, env)?;
                 self.arms(arms, &v, env, site)?
             }
-            E::Grammar(rules) => Value::Grammar(Rc::new(FrozenGrammar {
-                site,
-                body: GrammarBody::Rules(rules.clone(), env.capture()),
-                module: self.path.clone(),
-            })),
+            E::Grammar(rules) => {
+                let run = self.function(FunctionBody::Pattern(rules.clone(), site), env);
+                Value::Record(
+                    Some(crate::PATTERN_TYPE.into()),
+                    BTreeMap::from([("run".into(), run)]),
+                )
+            }
         })
     }
     fn eval_many(&mut self, xs: &[Expr], env: &Env) -> EvalResult<Vec<Value>> {
@@ -969,7 +980,7 @@ impl<'a> Context<'a> {
                     Int(r)
                 }
             }
-            ("<" | "<=" | ">" | ">=", Record(..) | Variant(..), _) => {
+            ("<" | "<=" | ">" | ">=", Record(..) | Variant(..), _) if a.as_text().is_none() => {
                 let (receiver, other) = if matches!(op, ">" | "<=") {
                     (b, a)
                 } else {
@@ -995,7 +1006,7 @@ impl<'a> Context<'a> {
                     _ => c.is_ge(),
                 })
             }
-            ("in", _, Record(..) | Variant(..)) => {
+            ("in", _, Record(..) | Variant(..)) if b.as_text().is_none() => {
                 let method = self.checked_method(b, "@require/contains", "contains", span)?;
                 self.call(method, vec![a], span)?
             }
@@ -1016,7 +1027,7 @@ impl<'a> Context<'a> {
         })
     }
     fn traversal(&mut self, domain: Value, site: Range) -> EvalResult<Traversal> {
-        if matches!(domain, Value::Record(..) | Value::Variant(..)) {
+        if domain.as_text().is_none() && matches!(domain, Value::Record(..) | Value::Variant(..)) {
             let method = self.checked_method(domain, "@require/iter", "iter", site)?;
             Ok(Traversal::Function(self.call(method, vec![], site)?))
         } else {
@@ -1047,7 +1058,11 @@ impl<'a> Context<'a> {
                 let (k, v) = xs.get_index(i).unwrap();
                 Value::Tuple(vec![k.clone(), v.clone()])
             })),
-            Value::Text(text, _) => {
+            v => {
+                let (text, _) = v
+                    .as_text()
+                    .ok_or_else(|| self.error(site, "type", "expected iterable value"))?;
+                let text = Rc::clone(text);
                 let mut byte = 0;
                 Box::new(std::iter::from_fn(move || {
                     let ch = text[byte..].chars().next()?;
@@ -1055,7 +1070,6 @@ impl<'a> Context<'a> {
                     Some(Value::Char(ch))
                 }))
             }
-            _ => return Err(self.error(site, "type", "expected iterable value").into()),
         })
     }
 }

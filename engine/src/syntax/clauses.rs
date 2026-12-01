@@ -20,6 +20,8 @@ pub(crate) enum Capture {
     Block,
     Place,
     Pattern,
+    PatternRules,
+    ArmList,
     BlockContents,
     Rows,
 }
@@ -40,11 +42,14 @@ impl Capture {
 }
 pub(crate) struct Form {
     pub(super) receiver: bool,
+    pub(super) optional_head: bool,
     clauses: Vec<Clause>,
 }
 pub(crate) struct Clause {
     terms: Vec<Terminal>,
-    helper: String,
+    // Direct rule projections preserve the syntactic-value and binder
+    // semantics of matches and recognizers in the caller.
+    helper: Option<String>,
 }
 enum Terminal {
     Token(String),
@@ -88,6 +93,18 @@ impl Parser {
         } else {
             None
         };
+        let optional_head = if self.eat("[") {
+            if receiver.is_some() {
+                return Err(self.error("a receiver form cannot also take a prefix argument"));
+            }
+            if self.fragment_kind()? != Capture::Expr {
+                return Err(self.error("a prefix argument requires an expression fragment"));
+            }
+            self.need("]")?;
+            true
+        } else {
+            false
+        };
         let clauses = self.clause_list(
             &format!("@syntax/{name}"),
             false,
@@ -97,6 +114,7 @@ impl Parser {
         )?;
         let form = Rc::new(Form {
             receiver: receiver.is_some(),
+            optional_head,
             clauses,
         });
         self.forms.rules.insert(name.clone(), form.clone());
@@ -124,6 +142,18 @@ impl Parser {
             }
             self.need(")")?;
             Capture::BlockContents
+        } else if self.word() == "clauses" && self.word_at(self.at + 1) == "(" {
+            self.at += 1;
+            self.need("(")?;
+            let capture = match self.fragment_kind()? {
+                Capture::Pattern => Capture::PatternRules,
+                Capture::Arm => Capture::ArmList,
+                _ => {
+                    return Err(self.error("clauses requires a text pattern or match arm fragment"))
+                }
+            };
+            self.need(")")?;
+            capture
         } else if self.syntax_kernel && self.word().starts_with("__") {
             let native = Capture::kernel(self.word())
                 .ok_or_else(|| self.error("unknown native syntax fragment"))?;
@@ -217,12 +247,15 @@ impl Parser {
                     } else {
                         Terminal::Capture(capture)
                     };
-                    if matches!(terminal, Terminal::Capture(Capture::Pattern)) {
+                    if matches!(
+                        terminal,
+                        Terminal::Capture(Capture::Pattern | Capture::PatternRules)
+                    ) {
                         let payload = Node::new(local, self.end(), T::Named("_".into(), vec![]));
                         param.annotation = Some(Node::new(
                             local,
                             self.end(),
-                            T::Named(crate::GRAMMAR_TYPE.into(), vec![payload]),
+                            T::Named(crate::PATTERN_TYPE.into(), vec![payload]),
                         ));
                     }
                     params.push(param);
@@ -231,7 +264,12 @@ impl Parser {
                 let consumes_rest = matches!(
                     term,
                     Terminal::Many(_)
-                        | Terminal::Capture(Capture::Pattern | Capture::BlockContents)
+                        | Terminal::Capture(
+                            Capture::Pattern
+                                | Capture::PatternRules
+                                | Capture::ArmList
+                                | Capture::BlockContents
+                        )
                 );
                 terms.push(term);
                 self.lines();
@@ -262,23 +300,46 @@ impl Parser {
             let projection = self.body()?;
             self.lines();
             self.need(";")?;
-            let helper = format!("{owner}/{}", clauses.len());
-            let decl = Node::new(
-                start,
-                self.end(),
-                S::Fn {
-                    name: helper.clone(),
-                    params,
-                    result: None,
-                    body: projection,
-                    extension: false,
-                },
-            );
-            body.push(if exported {
-                Node::new(start, self.end(), S::Export(Box::new(decl)))
+            // A form that forwards its sole clause-list capture is syntax
+            // sugar for that value at the call site, including its lexical
+            // scope, polymorphism and source locations. Other forms call
+            // their projection function in the declaration's lexical scope.
+            let forwards_rules = match (terms.as_slice(), params.as_slice(), projection.as_slice())
+            {
+                (
+                    [Terminal::Capture(Capture::PatternRules | Capture::ArmList)],
+                    [param],
+                    [Node {
+                        kind: S::Expr(expr),
+                        ..
+                    }],
+                ) => {
+                    matches!((&param.pattern.kind, &expr.kind), (P::Name(a), E::Name(b)) if a == b)
+                }
+                _ => false,
+            };
+            let helper = if forwards_rules {
+                None
             } else {
-                decl
-            });
+                let helper = format!("{owner}/{}", clauses.len());
+                let decl = Node::new(
+                    start,
+                    self.end(),
+                    S::Fn {
+                        name: helper.clone(),
+                        params,
+                        result: None,
+                        body: projection,
+                        extension: false,
+                    },
+                );
+                body.push(if exported {
+                    Node::new(start, self.end(), S::Export(Box::new(decl)))
+                } else {
+                    decl
+                });
+                Some(helper)
+            };
             clauses.push(Clause { terms, helper });
             self.lines();
         }
@@ -351,6 +412,8 @@ impl Parser {
                     let seq = self.seq()?;
                     Node::new(start, self.token().span[1], E::Grammar(vec![(seq, None)]))
                 }
+                Terminal::Capture(Capture::PatternRules) => self.capture_pattern_rules()?,
+                Terminal::Capture(Capture::ArmList) => self.capture_arm_list()?,
                 Terminal::Many(rows) => self.repeated_rows(rows)?,
                 Terminal::Capture(Capture::Rows) => unreachable!("row capture carries its clauses"),
                 Terminal::Capture(Capture::Place) => {
@@ -361,10 +424,16 @@ impl Parser {
             args.push((None, item));
             self.lines();
         }
-        Ok(E::Call(
-            Box::new(Node::new(start, head_end, E::Name(clause.helper.clone()))),
-            args,
-        ))
+        match &clause.helper {
+            Some(helper) => Ok(E::Call(
+                Box::new(Node::new(start, head_end, E::Name(helper.clone()))),
+                args,
+            )),
+            None => {
+                let (_, rules) = args.pop().expect("direct form has a single rule list");
+                Ok(rules.kind)
+            }
+        }
     }
 
     fn repeated_rows(&mut self, clauses: &[Clause]) -> Result<Expr> {

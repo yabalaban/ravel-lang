@@ -4,21 +4,17 @@ fn project(source: &str, library: &str, more: &[(&str, &str)]) -> Result<(), Dia
     for (k, v) in more {
         modules.insert(k.to_string(), v.to_string());
     }
-    compile_bundle(
-        "main.rl",
-        &modules,
-        &Files::from([
-            (PRELUDE_PATH.into(), format!("export import {{Text}} from \"std/types.rl\"\nexport import {{List,Map}} from \"std/storage.rl\"\nexport import {{Set}} from \"std/sets.rl\"\n{library}")),
-            ("std/sets.rl".into(), "export type Set<T> = { entries: OrderedMap<T,Unit> }".into()),
-            ("std/storage.rl".into(), include_str!("../../std/storage.rl").into()),
-            ("std/types.rl".into(), include_str!("../../std/types.rl").into()),
-            (
-                "std/runtime.rl".into(),
-                "export let raise_requirement = __fail".into(),
-            ),
-        ]),
-    )
-    .map(drop)
+    let mut std = ravel_engine::standard_library();
+    // Keep this fixture's public scope narrow. The tested surface forms and
+    // their transitive dependencies still come from the actual library.
+    let imports = r#"export import { Text } from "std/text.rl"
+export import { List } from "std/collections/array.rl"
+export import { Map } from "std/collections/map.rl"
+export import { Set } from "std/collections/set.rl"
+export import { match } from "std/syntax/match.rl"
+export import { pattern } from "std/syntax/pattern.rl""#;
+    std.insert(PRELUDE_PATH.into(), format!("{imports}\n{library}"));
+    compile_bundle("main.rl", &modules, &std).map(drop)
 }
 fn check(source: &str) -> Result<(), Diagnostic> {
     project(source, "", &[])
@@ -92,7 +88,7 @@ fn forward_function_references_instantiate_independently() {
 }
 #[test]
 fn diverging_expressions_are_valid_in_any_result_context() {
-    let std = r#"import { raise_requirement } from "./runtime.rl"
+    let std = r#"import { raise_requirement } from "./runtime/intrinsics.rl"
 export fn fail(_ x: Text) { raise_requirement(x) }"#;
     for good in [
         "part 1 = fail(\"x\")",

@@ -26,7 +26,7 @@ In an arm, `pattern where condition => body` tests the pattern first. On success
 
 `xs.select { arm }` evaluates its receiver once and captures it. Each traversal requests a fresh upstream cursor. Each pull reads until the arm produces one value or the source ends. Later pulls on an exhausted cursor return None immediately. Traversing again reruns the guards and projections. `take(0)` never opens the cursor. A traversal over an infinite source can run indefinitely if no further item matches.
 
-The existing eager collection operations retain their evaluation order. Changing them to lazy defaults would move callback effects in existing programs. The receiver form makes laziness explicit and reuses the same structural `Iterable` interface as `for`, `find`, `take` and `fold`. The implementation in [collections.rl](../../std/collections.rl) uses ordinary Ravel closures. A caller needing a list can collect the view or use an eager operation.
+The existing eager collection operations retain their evaluation order. Changing them to lazy defaults would move callback effects in existing programs. The receiver form makes laziness explicit and reuses the same structural `Iterable` interface as `for`, `find`, `take` and `fold`. The implementation in [collections.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/collections.rl) uses ordinary Ravel closures. A caller needing a list can collect the view or use an eager operation.
 
 The read-only checker still requires proof of cursor and callback effects. In particular, it currently rejects consuming a selection inside a read-only text-pattern projection even when its arm is pure. Ordinary traversal permits effectful arms.
 

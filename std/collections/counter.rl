@@ -1,5 +1,6 @@
-import { Map } from "./storage.rl"
-import { Iterable, Hashable, map, len } from "./collections.rl"
+import { match } from "../syntax/match.rl"
+import { Map, map } from "./map.rl"
+import { Iterable, Hashable, len } from "./iterable.rl"
 import { order, rank } from "./ordering.rl"
 
 export type Counter<K> = { counts: Map<K, Int> }

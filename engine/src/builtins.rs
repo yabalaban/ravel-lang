@@ -7,7 +7,12 @@ use num_bigint::BigInt;
 use std::rc::Rc;
 
 pub(crate) fn writable_method(name: &str) -> bool {
-    matches!(name, "push" | "pop_last" | "add" | "remove")
+    let spelling = match name.split_once('#') {
+        Some((spelling, owner)) if owner.starts_with("std/") => spelling,
+        Some(_) => return false,
+        None => name,
+    };
+    matches!(spelling, "push" | "pop_last" | "add" | "remove")
 }
 
 pub fn primitive(name: &str) -> bool {
@@ -16,7 +21,6 @@ pub fn primitive(name: &str) -> bool {
         "__len"
             | "__dense_len"
             | "__recognize"
-            | "__pattern"
             | "__match_region"
             | "__match_step"
             | "__line_bounds"
@@ -30,9 +34,7 @@ pub fn primitive(name: &str) -> bool {
             | "__pop_last"
             | "__add"
             | "__remove"
-            | "__pack_chars"
             | "__slice_text"
-            | "__join_text"
     )
 }
 
@@ -40,8 +42,7 @@ fn size(value: &Value) -> Option<BigInt> {
     let length = match value {
         Value::Array(items) => items.len(),
         Value::OrderedMap(entries) => entries.len(),
-        Value::Text(text, _) => text.chars().count(),
-        _ => return None,
+        v => v.as_text()?.0.chars().count(),
     };
     Some(length.into())
 }
@@ -50,11 +51,10 @@ pub fn contains(collection: &Value, needle: &Value) -> Option<bool> {
     Some(match collection {
         Value::Array(items) => items.contains(needle),
         Value::OrderedMap(entries) => entries.contains_key(needle),
-        Value::Text(text, _) => match needle {
-            Value::Char(c) => text.contains(*c),
-            _ => return None,
-        },
-        _ => return None,
+        v => {
+            let Value::Char(c) = needle else { return None };
+            v.as_text()?.0.contains(*c)
+        }
     })
 }
 
@@ -67,8 +67,7 @@ pub fn invoke(
     use Value as V;
     if matches!(
         name,
-        "__pattern"
-            | "__match_region"
+        "__match_region"
             | "__match_step"
             | "__line_bounds"
             | "__word_bounds"
@@ -78,12 +77,12 @@ pub fn invoke(
         return crate::grammar::cursor_operation(ctx, name, &args, site);
     }
     match (name, args.as_slice()) {
-        (
-            "__recognize",
-            [V::Text(text, origin), V::Grammar(pattern), V::Int(pos), V::Bool(whole), some, none],
-        ) => {
+        ("__recognize", [subject, driver, V::Int(pos), V::Bool(whole), some, none]) => {
+            let (text, origin) = subject
+                .as_text()
+                .ok_or_else(|| ctx.error(site, "type", "recognition requires Text"))?;
             let (next, item) =
-                crate::grammar::attempt(ctx, pattern, text, origin.as_ref(), pos, *whole)?;
+                crate::grammar::attempt(ctx, driver, text, origin, pos, *whole, site)?;
             let wrapped = match item {
                 Some(value) => ctx.call(some.clone(), vec![value], site)?,
                 None => none.clone(),
@@ -93,30 +92,10 @@ pub fn invoke(
         ("__cursor", [domain, some, none]) => {
             return ctx.storage_cursor(domain.clone(), some.clone(), none.clone(), site)
         }
-        ("__pack_chars", [V::Array(chars)]) => {
-            let mut text = String::with_capacity(chars.len());
-            for ch in chars.iter() {
-                let V::Char(ch) = ch else {
-                    return Err(ctx.error(site, "type", "expected characters").into());
-                };
-                text.push(*ch);
-            }
-            return Ok(V::Text(text.into(), None));
-        }
-        ("__join_text", [V::Array(parts), V::Text(separator, _)]) => {
-            let mut text = String::new();
-            for (i, part) in parts.iter().enumerate() {
-                let V::Text(part, _) = part else {
-                    return Err(ctx.error(site, "type", "expected text parts").into());
-                };
-                if i > 0 {
-                    text.push_str(separator);
-                }
-                text.push_str(part);
-            }
-            return Ok(V::Text(text.into(), None));
-        }
-        ("__slice_text", [V::Text(text, origin), V::Int(start), V::Int(end)]) => {
+        ("__slice_text", [value, V::Int(start), V::Int(end)]) => {
+            let (text, origin) = value
+                .as_text()
+                .ok_or_else(|| ctx.error(site, "type", "slice requires Text"))?;
             let bounds = || {
                 ctx.error(
                     site,
@@ -142,14 +121,17 @@ pub fn invoke(
             } else {
                 offsets.nth(last - first - 1).ok_or_else(bounds)?
             };
-            return Ok(V::Text(
+            return Ok(V::text(
                 Rc::from(&text[lo..hi]),
-                origin.as_ref().map(|o| o.shift(lo)),
+                origin.map(|o| o.shift(lo)),
             ));
         }
         ("__empty_map", []) => return Ok(V::OrderedMap(Rc::new(IndexMap::new()))),
-        ("__fail", [V::Text(message, _)]) => {
-            return Err(ctx.error(site, "requirement", message.as_ref()).into())
+        ("__fail", [value]) => {
+            let (msg, _) = value
+                .as_text()
+                .ok_or_else(|| ctx.error(site, "type", "fail requires Text"))?;
+            return Err(ctx.error(site, "requirement", msg.as_ref()).into());
         }
         ("__len" | "__dense_len", [v]) => {
             if let Some(n) = size(v) {

@@ -1,6 +1,10 @@
-import { List, Map } from "./storage.rl"
-import { Option, map, set, len, add, fail } from "./collections.rl"
-import { push, pop_last, reversed } from "./list.rl"
+import { match } from "./syntax/match.rl"
+import { Option } from "./option.rl"
+import { fail } from "./failure.rl"
+import { len } from "./collections/iterable.rl"
+import { List, push, pop_last, reversed } from "./collections/array.rl"
+import { Map, map } from "./collections/map.rl"
+import { set, add } from "./collections/set.rl"
 
 export type Edge<S> = { to: S, cost: Int }
 type BfsTree<S> = { start: S, distances: Map<S, Int>, parents: Map<S, S> }

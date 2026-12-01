@@ -2,7 +2,7 @@
 
 This specification tracks the compiler and standard library on `main`. Sections 1–10 define the language and host boundary. Section 11 describes conformance tests. For the first tagged release, see the [v0.1.0 specification](https://github.com/yabalaban/ravel-lang/blob/v0.1.0/SPEC.md).
 
-On the current development branch, `pattern { … }` introduces the reusable text recognizer spelled `grammar { … }` in v0.1.0. Its type is `Grammar<T>`. See [RE-0005](evolution/proposals/0005-pattern-keyword.md).
+On the current development branch, `pattern { … }` introduces the reusable text recognizer spelled `grammar { … }` in v0.1.0. Its current type is `Pattern<T>`. The bundled prelude supplies both `pattern` and `match` as source-defined syntax. See [RE-0024](evolution/proposals/0024-namespaced-source-syntax.md).
 
 ## 1. Compilation unit
 
@@ -30,7 +30,7 @@ On the current development branch, `pattern { … }` introduces the reusable tex
 | Layout | Space, tab, LF and CRLF. A `//` comment ends before the next line ending or EOF. Longest token wins. A file may start with a UTF-8 BOM; ignore it in source. Resource text preserves it. |
 | Namespaces | Uppercase initial for nominal types and constructors. Lowercase or underscore initial for declared values. Type and value names resolve separately. |
 
-Reserved words: `import from export type constraint let var fn extension part return if else while for case in break continue yield collect match pattern syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
+Reserved words: `import from export type constraint let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
 
 Separate statements with a newline or semicolon; the closing brace or EOF ends the last statement. Ignore newlines within parentheses or brackets, after an unfinished operator or arrow, before a chained dot, and within grammar sequences. Blank lines separate nothing. Each grammar or match clause has its **own mandatory final semicolon**, including the last clause. A newline cannot terminate a clause. A semicolon between ordinary statements discards the preceding value; a semicolon terminating an arm belongs to the arm.
 
@@ -48,8 +48,8 @@ typeDecl    = "type" name ["<" csv(name) ">"] "="
 constraintDecl = "constraint" name ["<" csv(name) ">"] "{" requirement {requirement} "}" ;
 requirement = name "(" [csv([name ":"] ty)] ")" "->" ty | ty | "type" ty
             | "self" ("<" | "==") "self" ;
-syntaxDecl  = "syntax" valueName ["(" valueName ")"] "{" syntaxRule {syntaxRule} "}"
-            | "syntax" "fragment" valueName "=" (valueName | "contents" "(" valueName ")") ;
+syntaxDecl  = "syntax" valueName [("(" valueName ")") | ("[" valueName "]")] "{" syntaxRule {syntaxRule} "}"
+            | "syntax" "fragment" valueName "=" (valueName | ("contents" | "clauses") "(" valueName ")") ;
 syntaxRule  = {string | valueName "=" valueName ["{" syntaxRule {syntaxRule} "}"]} "=>" body ";" ;
 fieldType   = name ":" ty ;
 ctor        = name ["(" csv(ty) ")"] ;
@@ -84,13 +84,14 @@ arg         = [name ":"] expr ;
 atom        = literal | name | "()" | "(" expr ")" | "(" expr "," csv(expr) ")"
             | "[" [csv(expr)] "]" | "{" [csv(field)] "}" | name "{" csv(field) "}"
             | ifExpr
-            | "collect" block | matchExpr | textPatternExpr | query
-            | syntaxName "{" clauseTokens "}"
+            | "collect" block | query
+            | syntaxName [expr] "{" clauseTokens "}"
             | "#resource" "(" string ")" ;
 condition   = ["case" pat "="] expr ;
 ifExpr      = "if" condition block ["else" (block | ifExpr)] ;
 field       = name ":" expr ;
 literal     = integer | string | character | "true" | "false" ;
+(* In the default prelude the match form expands the following syntax. *)
 matchExpr   = "match" [expr] "{" arm { arm } "}" ;
 arm         = pat ["where" expr] "=>" body ";" ;
 body        = assign | expr | block ;
@@ -106,6 +107,7 @@ pat         = "_" | name | literal | "-" integer | "()"
             | "(" pat "," csv(pat) ")" | "{" csv(name) "}"
             | "[" [pat {"," pat} ["," ".." pat] | ".." pat] "]"
             | name "(" [csv(pat)] ")" ;
+(* The prelude declares the pattern form with a sequence of recognition clauses. *)
 textPatternExpr = "pattern" "{" rule { rule } "}" ;
 rule        = seq ["=>" expr] ";" ;
 seq         = term { term } ;
@@ -143,9 +145,13 @@ The prelude defines `Countable`, `Comparable`, `Hashable` and `Iterable<Item>`. 
 
 ### Module-defined syntax
 
-A syntax fragment names a rule for reading source tokens. Fragments are compile-time declarations with their own namespace. A fragment can alias a previously declared or imported fragment. Only the trusted `std/syntax.rl` module can bind raw parser handlers. The default source vocabulary is `expr`, `ident`, `block`, `place`, `match_arm`, `text_pattern`, `many`, and `statements`. The host's prelude selects which names a project sees. A fragment and a brace form can share a spelling. In a capture position the compiler selects the fragment.
+A syntax fragment names a rule for reading source tokens. Fragments are compile-time declarations with their own namespace. A fragment can alias a previously declared or imported fragment. Only the trusted `std/syntax/fragments.rl` module can bind raw parser handlers. The default source vocabulary is `expr`, `ident`, `block`, `place`, `match_arm`, `text_pattern`, `many`, `statements`, `match_arms`, and `pattern_rules`. The host's prelude selects which names a project sees. A fragment and a brace form can share a spelling. In a capture position the compiler selects the fragment.
 
 `contents(block)` derives a fragment from a braced block fragment. It consumes the rest of the enclosing body and produces one zero-argument closure. All captured statements share a scope. An empty body returns Unit. A captured return exits the closure. A captured break or continue needs a loop inside the closure. The shipped `statements` fragment uses this rule.
+
+`clauses(text_pattern)` captures one or more recognition clauses, each with an optional projection and a final semicolon. `clauses(match_arm)` captures one or more guarded value-pattern arms with their final semicolons. Bindings in a clause are visible to its own guard and body. A projection that directly returns its captured clause list preserves the caller’s lexical scope.
+
+A declaration such as `syntax choose [expr] { arms=match_arms => arms; }` accepts either `choose { ... }` or `choose subject { ... }`. The first produces the projection value. The second evaluates the subject once before applying the projection to it. For a directly projected arm list the selected body executes in the caller’s control-flow context. A receiver form cannot also declare a prefix argument. The standard prelude supplies `match` and `pattern` through the same import mechanism as other forms.
 
 A declaration introduces a named brace form for subsequent expressions in its module. Use `export syntax` and ordinary selective imports or re-exports to share it. The prelude supplies exported forms implicitly. A visible syntax name followed by a brace takes precedence over a trailing closure. An ordinary call with parentheses keeps its meaning.
 
@@ -168,7 +174,7 @@ The compiler recognizes six ordinary native data type names: `Unit`, `Bool`, `In
 
 A transparent alias introduces a type name with its target's identity. For example, `type Names = alias Array<Text>` permits an array of text wherever `Names` is expected. An alias may take type parameters and refer to a later declaration in its module. A cycle of alias expansions is a compile-time error. `type Flag = Raised` declares a nominal variant with one constructor.
 
-The fields in `type Box<T> = opaque { value: T }` are private to the declaring module. Only code in that module may construct, destructure or access the record representation. Exported methods can expose the operations a caller needs. The bundled `Set<T>`, `Grid<T>` and `Graph<V>` use this form. `Range` is an ordinary record with public integer fields `start` and `end`. The fieldless spelling `= opaque` declares an engine-backed nominal type in trusted library source. The bundled library uses it for `Text` and `Grammar<T>`.
+The fields in `type Box<T> = opaque { value: T }` are private to the declaring module. Only code in that module may construct, destructure or access the record representation. Exported methods can expose the operations a caller needs. The bundled `Set<T>`, `Grid<T>`, `Graph<V>`, `Text` and `Pattern<T>` use this form. `Range` is an ordinary record with public integer fields `start` and `end`. The fieldless spelling `= opaque` declares an engine-backed nominal type in trusted library source. The runtime shim uses it for its bounded input cursor, `PatternInput`.
 
 | Type or operation | Normative rule |
 |---|---|
@@ -227,7 +233,7 @@ In value and function annotations, each `_` represents a fresh inferred type. Fo
 
 A recognizer starts at a scalar boundary inside a bounded text region. Its outcomes are **match** (new cursor and value), **mismatch** (furthest position and expectations), and **fatal error**. Only mismatch permits another alternative. Whole-region recognition requires the cursor to reach the region end.
 
-An in-scope syntax form can serve as a term when its projection produces `Grammar<T>`. Its declaration determines the body tokens. A receiver form takes one parenthesized expression before the brace. Evaluate the read-only projection when the matcher reaches the term, and match the returned grammar within the current boundary. The term captures its result. Repetition, line, section and word forms below are exported from the standard library.
+An in-scope syntax form can serve as a term when its projection produces `Pattern<T>`. Its declaration determines the body tokens. A receiver form takes one parenthesized expression before the brace. Evaluate the read-only projection when the matcher reaches the term, and match the returned grammar within the current boundary. The term captures its result. Repetition, line, section and word forms below are exported from the standard library. The canonical `Pattern<T>` holds a read-only recognizer function. Its declaring module must initialize that field with a read-only driver and may not reassign the field. A fatal error in a driver propagates.
 
 ```rl
 syntax csv { field=text_pattern => pattern { sep(",") { field }; }; }
@@ -258,7 +264,7 @@ part 1 = "1,2\n3,4".parse { lines { csv { int } } }
 
 ## 8. Standard library contract
 
-The compiler supplies scalar operations, checked storage, bounded recognition, source spans and host bundle lookup. Trusted `std/runtime.rl` binds the raw runtime symbols; projects cannot import that module. Trusted `std/syntax.rl` binds parser fragments; its exported vocabulary is available by ordinary imports. `std/parser.rl` implements the public text combinators, parse and scan in Ravel. A project filename never grants library privileges. Native and browser hosts compile the same .rl source tree. The [type and module boundary review](evolution/proposals/0023-standard-library-boundary.md) identifies the remaining Rust-backed behavior.
+The compiler supplies scalar operations, checked storage, bounded recognition, source spans and host bundle lookup. Trusted `std/runtime/intrinsics.rl` binds the raw runtime symbols; projects cannot import that module. Trusted `std/syntax/fragments.rl` binds parser fragments; its exported vocabulary is available by ordinary imports. `std/syntax/pattern.rl` defines the public recognizer type, pattern syntax, text combinators, parse and scan. `std/syntax/match.rl` defines the default value-pattern dispatch form. A project filename never grants library privileges. Native and browser hosts compile the same .rl source tree. The [source syntax and module layout decision](evolution/proposals/0024-namespaced-source-syntax.md) identifies the remaining Rust-backed behavior.
 
 `extension fn f(self: T, …)` in library source defines a receiver-first extension. `xs.f(a)` passes xs first. A project module can declare a method on a nominal record or variant it defines. Annotate the receiver, e.g. `extension fn head(self: Batch<_>) { self.values[0] }`. Within the module, all its methods are visible. Importing or re-exporting a type carries its exported methods. A method name can be reused on a different type. Direct calls and bound method references use the statically known receiver type. A record field of the same name takes precedence. Each project type has one declaration per method name. The primitive calling convention inside a particular compiler/library pair is private. The following public operations are portable. T, U, K and S are signature metavariables; hashable constraints apply to keys and search states.
 

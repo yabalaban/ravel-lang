@@ -35,6 +35,22 @@ def check_completion(page, editor):
     editor.press("Control+Space")
     expect(options).to_be_hidden()
 
+    editor.fill("part 1 = matc")
+    editor.press("End")
+    editor.press("Control+Space")
+    brace_form = options.get_by_role("option", name="match { … }", exact=True)
+    expect(brace_form).to_be_visible()
+    options.get_by_role("option", name="match value { … }", exact=True).click()
+    editor.press_sequentially("42")
+    expect(editor).to_have_value("part 1 = match 42 {  }")
+    expect(page.locator(".editor-highlight .tok-builtin", has_text="match")).to_be_attached()
+
+    editor.fill("let classify = matc")
+    editor.press("End")
+    editor.press("Control+Space")
+    brace_form.click()
+    editor.press_sequentially("value => value;")
+    expect(editor).to_have_value("let classify = match { value => value; }")
 
 def check_ide(page, base):
     page.goto(base + "ide.html")
@@ -67,7 +83,10 @@ def check_ide(page, base):
     editor.press("Control+Space")
     expect(files.get_by_role("option", name="pattern", exact=True)).to_be_visible()
     editor.press("Tab")
-    expect(editor).to_have_value("pattern")
+    expect(editor).to_have_value("pattern {  }")
+    editor.press_sequentially("n=int;")
+    expect(editor).to_have_value("pattern { n=int; }")
+    expect(files.locator(".editor-highlight .tok-builtin", has_text="int")).to_be_attached()
 
     check_completion(page, editor)
 

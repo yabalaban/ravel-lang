@@ -5,6 +5,8 @@
 | Status | Accepted on main |
 | First tagged release | Pending |
 
+The layout and the Text and recognizer representations in this decision were revised by [RE-0024](0024-namespaced-source-syntax.md). The source links below refer to this decision’s original commit.
+
 ## Decision
 
 A Ravel author should be able to open a library type's declaration and see what gives it its identity. The compiler needs a small core of native data, language constructs for products, variants and functions, and two distinct interfaces for the parser and runtime.
@@ -12,18 +14,18 @@ A Ravel author should be able to open a library type's declaration and see what 
 | Owner | Definitions |
 |---|---|
 | Rust data types | `Unit`, `Bool`, arbitrary-precision `Int`, Unicode scalar `Char`, `Array<T>` and insertion-ordered `OrderedMap<K,V>` |
-| [storage.rl](../../std/storage.rl) | Source aliases `List<T>` and `Map<K,V>` |
-| [collections.rl](../../std/collections.rl) | The ordered-membership type `Set<T>`, the integer interval `Range`, and `Option<T>` |
-| [grid.rl](../../std/grid.rl) and [graph.rl](../../std/graph.rl) | Nominal grid and graph types with row and adjacency storage |
-| [types.rl](../../std/types.rl) | Opaque nominal `Text` and `Grammar<T>`; Rust backs them with provenance-preserving UTF-8 and a captured recognizer, respectively |
+| [storage.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/storage.rl) | Source aliases `List<T>` and `Map<K,V>` |
+| [collections.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/collections.rl) | The ordered-membership type `Set<T>`, the integer interval `Range`, and `Option<T>` |
+| [grid.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/grid.rl) and [graph.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/graph.rl) | Nominal grid and graph types with row and adjacency storage |
+| [types.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/types.rl) | Opaque nominal `Text` and `Grammar<T>`; Rust backs them with provenance-preserving UTF-8 and a captured recognizer, respectively |
 
 A literal refers to its canonical type even if a project declares another type with the same spelling. A transparent alias such as `type List<T> = alias Array<T>` shares its target's identity. An ordinary record such as `Range` exposes its fields. The declaring module alone can construct or open an `opaque { ... }` record. This lets the grid constructor enforce equal row widths and prevents a caller from inserting a non-Unit value into set storage. Changing the public type vocabulary is a source-library decision; allocation, copy-on-write, checked scalar operations, diagnostics and the Wasm boundary remain implementation responsibilities.
 
 ## Three module boundaries
 
-- [syntax.rl](../../std/syntax.rl) binds the compiler's token readers and derives named fragments. `many` in a syntax declaration repeats **source tokens at compile time**. A project can export and re-export its own fragments.
-- [parser.rl](../../std/parser.rl) defines the combinators that consume **input text at run time**. `many { int }` here repeatedly applies an integer recognizer. A mismatch retains the input location. A fatal failure terminates the run.
-- [runtime.rl](../../std/runtime.rl) is the private module that can bind raw runtime operations. Other library modules import only the operations they use. Adding a Ravel module under `std/` includes it in the native and browser source bundles; the prelude selects public names.
+- [syntax.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/syntax.rl) binds the compiler's token readers and derives named fragments. `many` in a syntax declaration repeats **source tokens at compile time**. A project can export and re-export its own fragments.
+- [parser.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/parser.rl) defines the combinators that consume **input text at run time**. `many { int }` here repeatedly applies an integer recognizer. A mismatch retains the input location. A fatal failure terminates the run.
+- [runtime.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/runtime.rl) is the private module that can bind raw runtime operations. Other library modules import only the operations they use. Adding a Ravel module under `std/` includes it in the native and browser source bundles; the prelude selects public names.
 
 For example, a project can use the source-defined `statements` fragment to capture a delayed lexical block:
 

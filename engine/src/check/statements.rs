@@ -219,10 +219,8 @@ impl Cx<'_> {
                         "opaque representation declarations require a standard-library module",
                     ));
                 }
-                match id.as_str() {
-                    TEXT_TYPE => self.require_opaque(&id, 0, st.span)?,
-                    crate::GRAMMAR_TYPE => self.require_opaque(&id, 1, st.span)?,
-                    _ => {}
+                if id == crate::PATTERN_INPUT {
+                    self.require_opaque(&id, 0, st.span)?;
                 }
                 self.add_type(n, id.clone(), st.span)?;
                 let vars = ps
@@ -312,6 +310,14 @@ impl Cx<'_> {
                 }
             })
             .collect::<Vec<_>>();
+        for (id, site) in &nominal_declarations {
+            if id == crate::PATTERN_TYPE {
+                self.require_pattern(*site)?;
+            }
+            if id == TEXT_TYPE {
+                self.text_type(*site)?;
+            }
+        }
         self.infer_represented_parameters(&nominal_declarations);
         self.infer_key_parameters(&nominal_declarations)?;
         for top in &m.body {

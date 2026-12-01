@@ -91,7 +91,12 @@ part 2 = original
 part 3 = copy
 part 4 = 2 in copy
 part 5 = copy == set([3,2,1])
-part 6 = collect { for x in copy { yield x } }"#;
+part 6 = collect { for x in copy { yield x } }
+var nested = [copy]
+let erase = nested[0].remove
+let insert = nested[0].add
+insert(8)
+part 7 = (erase(8), erase(8), nested[0])"#;
     let library = standard_library();
     let p = compile_bundle("main.rl", &files("main.rl", source), &library).unwrap();
     assert_eq!(
@@ -101,7 +106,8 @@ part 6 = collect { for x in copy { yield x } }"#;
             {"label":"2","value":{"Set":[{"Int":"3"},{"Int":"1"}]}},
             {"label":"3","value":{"Set":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}},
             {"label":"4","value":{"Bool":true}}, {"label":"5","value":{"Bool":true}},
-            {"label":"6","value":{"List":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}}
+            {"label":"6","value":{"List":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}},
+            {"label":"7","value":{"Tuple":[{"Bool":true},{"Bool":false},{"Set":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}]}}
         ])
     );
     for source in [
@@ -131,12 +137,8 @@ part 1 = match Only { Only => increment(p.x); }
 part 2 = p == { x: 4 }
 part 3 = p
 part 4 = pair"#;
-    let project = compile_bundle(
-        "main.rl",
-        &files("main.rl", source),
-        &files(PRELUDE_PATH, ""),
-    )
-    .unwrap();
+    let project =
+        compile_bundle("main.rl", &files("main.rl", source), &standard_library()).unwrap();
     let out = eval::run(&project, &Files::new()).unwrap();
     assert_eq!(out["parts"][0]["value"], json!({"Int":"5"}));
     assert_eq!(out["parts"][1]["value"], json!({"Bool":true}));
@@ -158,4 +160,24 @@ part 4 = pair"#;
         .code,
         "syntax"
     );
+}
+
+#[test]
+fn transparent_storage_alias_does_not_capture_an_extensions_identity() {
+    let library = Files::from([
+        (PRELUDE_PATH.into(), "export import { Bag, first } from \"std/bag.rl\"".into()),
+        ("std/bag.rl".into(), "export type Bag<T> = alias Array<T>\nexport extension fn first(self: Bag<_>) { self[0] }".into()),
+    ]);
+    let source = "let values: Bag<Int> = [7]\npart 1 = (values.first(), [9].first())";
+    let program = compile_bundle("main.rl", &files("main.rl", source), &library).unwrap();
+    let result = eval::run(&program, &Files::new()).unwrap();
+    assert_eq!(
+        result["parts"][0]["value"],
+        json!({"Tuple":[{"Int":"7"},{"Int":"9"}]})
+    );
+
+    // Project aliases cannot establish ownership of a foreign receiver.
+    let forged = "type Local<T> = alias Array<T>\nextension fn first(self: Local<_>) { self[0] }";
+    let error = compile_bundle("main.rl", &files("main.rl", forged), &library).unwrap_err();
+    assert_eq!(error.phase, "compile");
 }

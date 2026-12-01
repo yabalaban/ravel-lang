@@ -209,10 +209,10 @@ impl Cx<'_> {
                 self.fresh()
             }
             // Lowering a text-pattern syntax capture creates an annotation with
-            // the unspellable qualified identity. A caller may shadow Grammar.
-            T::Named(n, args) if n == crate::GRAMMAR_TYPE => {
-                self.require_opaque(crate::GRAMMAR_TYPE, 1, t.span)?;
-                app(crate::GRAMMAR_TYPE, rec(self, args)?)
+            // the unspellable qualified identity. A caller may shadow Pattern.
+            T::Named(n, args) if n == crate::PATTERN_TYPE => {
+                self.require_pattern(t.span)?;
+                app(crate::PATTERN_TYPE, rec(self, args)?)
             }
             T::Named(n, args) => {
                 if let Some(p) = params.and_then(|p| p.get(n)) {
@@ -532,7 +532,7 @@ impl Cx<'_> {
         if t == &Y::Never {
             if matches!(
                 r.kind,
-                Check::Index(..) | Check::Field(_) | Check::Member(..)
+                Check::Index(..) | Check::Field(_) | Check::WritableField(_) | Check::Member(..)
             ) {
                 self.unify(s, r.args.last().unwrap(), t)?;
             }
@@ -586,7 +586,13 @@ impl Cx<'_> {
                     false
                 }
             }
-            Check::Field(field) => {
+            Check::Field(field) | Check::WritableField(field) => {
+                if matches!(&r.kind, Check::WritableField(_))
+                    && field == "run"
+                    && matches!(t, Y::Named(id,_) if id == crate::PATTERN_TYPE)
+                {
+                    return Err(self.error(s, "effect", "a pattern driver cannot be reassigned"));
+                }
                 if let Some(v) = self
                     .fields_from(t, &r.access)
                     .and_then(|mut fs| fs.remove(field))
@@ -661,7 +667,11 @@ impl Cx<'_> {
             Y::Tuple(a) => children = a.clone(),
             Y::Record(fs) => children.extend(fs.values().cloned()),
             Y::Named(n, a) => {
-                if matches!(n.as_str(), crate::GRAMMAR_TYPE | "@pattern/input")
+                // The scalar sequence, including the empty sequence, is hashable.
+                if n == TEXT_TYPE {
+                    return Ok(());
+                }
+                if matches!(n.as_str(), crate::PATTERN_INPUT)
                     || (matches!(kind, Check::Print)
                         && self.decls.get(n).is_some_and(|d| !d.host_visible))
                 {
@@ -722,13 +732,13 @@ mod counter_tests {
     fn execute(source: &str, prelude: &str) -> Result<Value, Diagnostic> {
         let project = Files::from([("main.rl".into(), source.into())]);
         let mut library = Files::from([(
-            "std/types.rl".into(),
-            include_str!("../../../std/types.rl").into(),
+            "std/text.rl".into(),
+            include_str!("../../../std/text.rl").into(),
         )]);
-        let mut imports = String::from("export import {Text} from \"std/types.rl\"\n");
+        let mut imports = String::from("export import {Text} from \"std/text.rl\"\n");
         if !prelude.is_empty() {
-            library.insert("std/counter.rl".into(), prelude.into());
-            imports.push_str("export import {Counter} from \"std/counter.rl\"");
+            library.insert("std/collections/counter.rl".into(), prelude.into());
+            imports.push_str("export import {Counter} from \"std/collections/counter.rl\"");
         }
         library.insert(PRELUDE_PATH.into(), imports);
         let program = compile_bundle("main.rl", &project, &library)?;

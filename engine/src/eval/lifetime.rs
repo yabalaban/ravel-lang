@@ -98,17 +98,11 @@ impl Env {
             if Rc::strong_count(&binding.cell) != 1 {
                 continue;
             }
-            match &*binding.cell.borrow() {
-                Value::Fn(f) if Rc::ptr_eq(&f.env.0, &self.0) && Rc::strong_count(f) == 1 => {
-                    private += 1
+            let value = binding.cell.borrow();
+            if let Value::Fn(f) = value.pattern_driver().unwrap_or(&value) {
+                if Rc::ptr_eq(&f.env.0, &self.0) && Rc::strong_count(f) == 1 {
+                    private += 1;
                 }
-                Value::Grammar(g)
-                    if matches!(&g.body, GrammarBody::Rules(_, env) if Rc::ptr_eq(&env.0, &self.0))
-                        && Rc::strong_count(g) == 1 =>
-                {
-                    private += 1
-                }
-                _ => {}
             }
         }
         if private != 0 && Rc::strong_count(&self.0) == 1 + private {

@@ -56,8 +56,6 @@ const RESERVED: &[&str] = &[
     "continue",
     "yield",
     "collect",
-    "match",
-    "pattern",
     "syntax",
     "constraint",
     "expect",
@@ -227,12 +225,16 @@ impl Parser {
     }
     fn finish_local(mut self) -> Result<Module> {
         let imports = self.imports()?;
-        // Standalone parsing uses the shipped dialect. Bundle compilation always
-        // gets its vocabulary through that bundle's actual module imports.
-        let mut kernel = Parser::new(include_str!("../../std/syntax.rl"))?;
-        kernel.syntax_kernel = true;
-        let imports_kernel = kernel.imports()?;
-        let (_, vocabulary) = kernel.module(imports_kernel, Forms::default(), Forms::default())?;
+        // Resolve the shipped prelude through the same source import graph as a
+        // bundle. Only this standalone entry point uses a cached dialect.
+        thread_local! {
+            static DIALECT: Result<Forms> = crate::shipped_syntax().map_err(|diagnostic| {
+                Error::new([0, 0], format!(
+                    "{}:{}: {}", diagnostic.source.path, diagnostic.source.start[0], diagnostic.message
+                ))
+            });
+        }
+        let vocabulary = DIALECT.with(Clone::clone)?;
         Ok(self.module(imports, vocabulary, Forms::default())?.0)
     }
     pub(crate) fn imports(&mut self) -> Result<Vec<Node<Import>>> {
@@ -281,7 +283,15 @@ impl Parser {
             let stmt = self.statement(true)?;
             body.push(self.finish_statement(stmt)?);
         }
-        let fragments = self.published.fragments.keys().cloned().collect();
+        // Some syntax forms expand directly to caller AST and have no
+        // runtime helper. Their names must still count as valid imports.
+        let fragments = self
+            .published
+            .fragments
+            .keys()
+            .chain(self.published.rules.keys())
+            .cloned()
+            .collect();
         Ok((
             Module {
                 imports,

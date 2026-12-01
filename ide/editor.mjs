@@ -98,7 +98,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
     editor.setAttribute('aria-controls', suggestions.id);
     const unsaved = new Map();
     let id, project, path, points = {}, pause, locked = false, offsets = [0];
-    let revision = 0, dirty = false, timer, gutterSignature, library = [], vocabulary = highlightVocabulary();
+    let revision = 0, dirty = false, timer, gutterSignature, library = [], librarySources = {}, vocabulary = highlightVocabulary();
     let offered = [], active = 0, prefixStart = 0, prefixEnd = 0;
     const measure = document.createElement('canvas').getContext('2d');
 
@@ -277,7 +277,8 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         closeSuggestions();
         if (locked || !isSource() || editor.value.length > highlightLimit || editor.selectionStart !== editor.selectionEnd) return;
         const matches = completions({
-            source: editor.value, caret: editor.selectionStart, path, resources: project.resources, sources: project.sources, library, explicit,
+            source: editor.value, caret: editor.selectionStart, path, resources: project.resources,
+            sources: {...project.sources, ...librarySources}, library, explicit,
         });
         if (!matches || (!explicit && !matches.items.length)) return;
         offered = matches.items;
@@ -290,7 +291,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
             option.tabIndex = -1;
             option.id = suggestions.id + '-' + i;
             option.setAttribute('role', 'option');
-            option.setAttribute('aria-label', item.name);
+            option.setAttribute('aria-label', item.subject ? item.label : item.name);
             option.setAttribute('aria-description', item.label + ', ' + item.kind);
             const label = document.createElement('span'), kind = document.createElement('span');
             label.className = 'completion-label';
@@ -457,6 +458,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
             if (locked) { closeSuggestions(); form.hidden = true; }
         },
         setLibrary(sources) {
+            librarySources = sources;
             library = libraryCompletions(sources);
             vocabulary = highlightVocabulary(library, fragmentTargets(library));
             if (project) drawText();
