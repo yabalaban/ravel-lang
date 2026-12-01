@@ -22,7 +22,7 @@ Use **New file** for another module or input file. Select an input tab and use *
 
 In the [IDE](ide.html), type `readings.wi` in the starter program. Choose `windows(k)` with **Tab** or **Enter**, then type the window size between the parentheses. Inside `#resource("`, suggestions come from input files in your project. **Ctrl+Space** or the **Suggest** button opens suggestions on demand. Use the arrow keys to choose an item and **Escape** to dismiss the list.
 
-For a Ravel-specific example, define `let point = pattern { x=int "," y=int; }` and `let p = "3,5".parse { point }`. Typing `p.` offers the captured fields `x` and `y`. Method signatures come from the project’s standard library. The compiler checks the receiver and arguments when you run.
+For a Ravel-specific example, define `let point = pattern { x=int "," y=int; }` and `let p = "3,5".parse { point }`. Typing `p.` offers the captured fields `x` and `y`. Inside `readings.sort(fi`, accepting `first:` inserts the label and a space. Inside `order { des`, completion offers `descending`. Signatures and ordering clauses come from the standard-library source. The compiler checks the receiver and arguments when you run.
 
 ## Resize the workspace
 
@@ -38,26 +38,17 @@ Choose a year and day and click **Load puzzle**. Each day has its own saved file
 
 ## Run locally
 
-For desktop editing, [download the VS Code extension](ravel-language.vsix). Open the Command Palette, choose **Extensions: Install from VSIX…**, and select the download. Open a `.rl` file and type `turns.fo` for `fold(seed, step)`. Press **Ctrl+Space** to request suggestions at the cursor.
-
-Download the CLI archive for your operating system from [Ravel releases](https://github.com/yabalaban/ravel-lang/releases/latest). Extract it, save your program as `main.rl`, and put any input it reads beside it. With the executable and program in the current directory, use the command for your platform.
-
-| Platform | Command |
-|---|---|
-| macOS or Linux | `./ravel run main.rl` |
-| Windows PowerShell | `.\ravel.exe run main.rl` |
-
-The CLI prints one JSON entry per part. For the original Depth readings sample, the two `Int` values are `"2"` and `"1"`. The decimal strings preserve integer precision. To build the compiler from source, follow the [repository instructions](https://github.com/yabalaban/ravel-lang#run-the-examples).
-
-For changes on `main`, including counters and stable sorting, use the compiler **and** prelude from the same revision. From a checkout of [ravel-lang on main](https://github.com/yabalaban/ravel-lang/tree/main), run:
+The examples here target the current development compiler and its bundled standard library. From a Ravel checkout with Rust, Node.js, and the VS Code `code` command available, run the following in the integrated terminal.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo build --release --locked --bin ravel
+./scripts/rebuild-vscode.sh
 target/release/ravel run examples/signal-ranking/main.rl
 ```
 
-The Pages playground picks up the matching WebAssembly compiler and library when the `main` deployment completes. [Open Signal ranking](index.html?example=signal-ranking#playground) to run the same example in the browser.
+The script rebuilds the native CLI under `target/release/` and installs the matching VS Code extension in your current profile. Open a folder containing `.rl` files for editing and resource-path completion. From that folder, run `/path/to/ravel-lang/target/release/ravel run main.rl` with your checkout’s actual path. The CLI prints ordered JSON parts with exact integers encoded as decimal strings.
+
+For an editor-only installation, download the [VS Code extension](ravel-language.vsix) and choose **Extensions: Install from VSIX…**. For an earlier tagged toolchain, use the corresponding [release archive and notes](https://github.com/yabalaban/ravel-lang/releases).
 
 ## Read a grid
 
@@ -113,20 +104,18 @@ The answers are **2** and **0**. Reading `"west"` with a default leaves the map 
 
 ## Rank signal IDs
 
-[Signal ranking](index.html?example=signal-ranking#playground) reads one integer ID per line. Count the IDs, take the two most frequent, and unpack the `(item, frequency)` pairs:
+Count the IDs, take the two most frequent, and sum the ID from each `(id, frequency)` pair.
 
-```rl
-let readings = #resource("readings.txt").parse { lines { int } }
-let counts = counter(readings)
-let frequent = counts.most_common(2).map { (item, _) => item }
-
-part 1 = sum(frequent)
-part 2 = sum(readings.sort(first: 2))
-```
+{{program:signal-ranking}}
 
 In the sample, 8 appears three times. IDs 3, 5 and 10 appear twice; 3 wins the second spot because it appeared first. Part 1 is **11**. The two smallest readings are both 3, so part 2 is **6**. `counts[99]` gives zero, and `counts.items()` still lists only the four observed IDs.
 
-You can also rank the pairs yourself with `counts.items().sort(key: match { (_, freq) => -freq; }, first: 2)`. The negative integer key puts the largest counts first. Omit `first` for the full stable ordering.
+Use `counts.least_common(2)` for the rarest IDs. To reuse an ordering elsewhere, give it a name and pass it to `rank`. Equal keys retain their input order.
+
+```rl
+let by_frequency = order { descending match { (_, frequency) => frequency; } }
+let leaders = counts.items().rank(by_frequency, first: 2)
+```
 
 ## Count events along a path
 

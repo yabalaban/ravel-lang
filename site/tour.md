@@ -38,7 +38,7 @@ The real tape also contains `quiet()` and `listen()`. Give each recognized event
 
 {{program:beacon-tape}}
 
-Open `tape.txt` in the playground. The four pulses carry `7, 90, 3, -2`. Part 1 includes all four and returns **98**. Part 2 walks the same events in order. Its `var` binding remembers the most recent switch, so it skips the muted `90` and returns **8**. The browser supplies this input through `#resource`.
+Open `tape.txt` in the playground. The four pulses carry `7, 90, 3, -2`. Part 1 uses `select { Pulse(n) => n }` to feed only pulse readings to `sum`, giving **98**. Part 2 walks the same events in order. The guard `where listening` adds a pulse only while the receiver is on. The wildcard skips the muted `90`, giving **8**. The browser supplies this input through `#resource`.
 
 > **Try it.** Replace the first `quiet()` in the input with `listen()`. Both answers become **98**. The source and its pattern stay the same.
 
@@ -48,7 +48,7 @@ The dish sends its next pulse at tick 7. Each relay takes one tick to forward it
 
 {{program:tour-relays}}
 
-`fn` defines a named function. The parameter `hops: Option<Int>` can hold `Some(n)` when the destination is reachable or `None` when it is isolated. The match keeps that distinction in the return value. Harbor is two hops away, so part 1 reports **Some(9)**. Island is isolated, so part 2 reports **None**.
+`fn` defines a named function. The parameter `hops: Option<Int>` can hold `Some(n)` when the destination is reachable or `None` when it is isolated. The `if case` branch unwraps a reachable distance and adds it to the send time. The `else` branch returns `None`. Harbor is two hops away, so part 1 reports **Some(9)**. Island is isolated, so part 2 reports **None**.
 
 > **Try it.** Replace the standalone `"island";` line with `"ridge" -> "island";`. Part 2 becomes **Some(9)**.
 

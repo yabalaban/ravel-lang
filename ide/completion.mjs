@@ -1,5 +1,5 @@
 // Lightweight completion for half-written source. The compiler remains authoritative for types.
-const keywords = '#resource import from export type constraint let var fn extension part return if else while for case in break continue yield collect match pattern syntax expect and or not div where count any all graph digraph default true false'.split(' ');
+const keywords = '#resource import from export type constraint let var fn extension readonly part return if else while for case in break continue yield collect match pattern syntax expect and or not div where count any all default true false'.split(' ');
 const types = 'Int Bool Text Char Unit Range List Set Map Graph Grid Grammar'.split(' ');
 const patternNames = 'int ident hspace rest chars'.split(' ');
 const word = /^[A-Za-z_]\w*$/;
@@ -51,6 +51,24 @@ function functionAt(tokens, i, kind) {
     return {item: entry(name, kind, kind === 'method' ? params.slice(1) : params), end: args.end, bindings};
 }
 
+function syntaxItem(tokens, i) {
+    const name = tokens[i + 1].text;
+    const receiver = tokens[i + 2]?.text === '(';
+    const body = receiver ? (group(tokens, i + 2)?.end ?? tokens.length) + 1 : i + 2;
+    const starters = [];
+    if (tokens[body]?.text === '{') {
+        let depth = 1, first = true;
+        for (let j = body + 1; depth && j < tokens.length; j++) {
+            const t = tokens[j].text;
+            if (first && /^"[A-Za-z_]\w*"$/.test(t)) starters.push(t.slice(1, -1));
+            if (t === '{') depth++;
+            if (t === '}') depth--;
+            first = depth === 1 && t === ';';
+        }
+    }
+    return {...entry(name, receiver ? 'receiverSyntax' : 'syntax'), starters};
+}
+
 export function libraryCompletions(library) {
     const modules = new Map();
     function published(path) {
@@ -80,18 +98,20 @@ export function libraryCompletions(library) {
                 const item = declaration.item;
                 const canonical = ext && methods.get(item.name);
                 if (canonical) {
+                    canonical.signatures.push(item.params);
                     for (const param of canonical.params) {
                         if (!item.params.includes(param)) canonical.optional.add(param);
                     }
                 } else {
                     if (ext) {
                         item.optional = new Set();
+                        item.signatures = [item.params];
                         methods.set(item.name, item);
                     }
                     items.push(item);
                 }
             } else if (tokens[k]?.text === 'syntax' && tokens[k + 1]) {
-                items.push(entry(tokens[k + 1].text, tokens[k + 2]?.text === '(' ? 'receiverSyntax' : 'syntax'));
+                items.push(syntaxItem(tokens, k));
             } else if (['type', 'constraint', 'let'].includes(tokens[k]?.text) && tokens[k + 1]) {
                 items.push(entry(tokens[k + 1].text, tokens[k].text === 'let' ? 'binding' : 'type'));
                 // Variant constructors are exported with their type.
@@ -204,15 +224,15 @@ function scopeAt(tokens, source, caret) {
             } else add(next, tokens[i + 3]?.text === 'pattern' ? 'pattern' : 'binding', bindingFields(tokens, i, lookup));
         } else if (text === 'constraint') {
             add(next, 'type');
-        } else if (text === 'syntax') {
-            add(next, tokens[i + 2]?.text === '(' ? 'receiverSyntax' : 'syntax');
+        } else if (text === 'syntax' && word.test(next ?? '')) {
+            current.names.set(next, syntaxItem(tokens, i));
         } else if (text === 'type') {
             const fields = tokens[i + 2]?.text === '=' && tokens[i + 3]?.text === '{' ? recordFields(tokens, i + 3) : undefined;
             add(next, 'type', fields);
         } else if (text === 'fn') {
-            const fn = functionAt(tokens, i, 'function');
+            const fn = functionAt(tokens, i, prev?.text === 'extension' ? 'method' : 'function');
             if (!fn) continue;
-            current.names.set(fn.item.name, fn.item);
+            current.names.set(fn.item.kind === 'method' ? '.' + fn.item.name : fn.item.name, fn.item);
             let body = fn.end + 1;
             while (body < tokens.length && tokens[body].text !== '{') body++;
             bodyNames.set(body, fn.bindings.map(name => entry(name, 'binding')));
@@ -308,18 +328,51 @@ function resourceOptions(source, caret, token, path, resources) {
     return {from, to, items};
 }
 
+// Only offer an argument label at the start of an argument in a known call.
+function argumentLabels(tokens, locals, library) {
+    if (!['(', ','].includes(tokens.at(-1)?.text)) return [];
+    const separators = [];
+    let depth = 0;
+    for (let i = tokens.length - 1; i >= 0; i--) {
+        const t = tokens[i].text;
+        if ([')', ']', '}'].includes(t)) depth++;
+        else if (['(', '[', '{'].includes(t)) {
+            if (depth) { depth--; continue; }
+            if (t !== '(') break;
+            const name = tokens[i - 1]?.text;
+            const kind = tokens[i - 2]?.text === '.' ? 'method' : 'function';
+            const fn = [...locals, ...library].find(item => item.name === name &&
+                (kind === 'method' ? item.kind === 'method' : !['method', 'receiverSyntax'].includes(item.kind)));
+            if (fn?.kind !== kind) break;
+            const completed = [i, ...separators.reverse()].slice(0, -1).map(start =>
+                tokens[start + 2]?.text === ':' ? tokens[start + 1].text + ':' : null);
+            const signatures = fn.signatures ?? [fn.params];
+            return signatures.filter(params => completed.every((arg, n) =>
+                n < params.length && (params[n].endsWith(':') ? params[n] : null) === arg))
+                .map(params => params[completed.length]).filter(p => p?.endsWith(':'))
+                .map(p => entry(p.slice(0, -1), 'label'));
+        } else if (!depth && t === ',') {
+            separators.push(i);
+        }
+    }
+    return [];
+}
+
 function insertion(item, following) {
     const {name, params} = item;
     const label = params ? name + '(' + params.map(p => item.optional?.has(p) ? (p.endsWith(':') ? p.slice(0, -1) + '?:' : p + '?') : p).join(', ') + ')' : name;
     let insert = name, cursor = name.length;
-    if (item.kind === 'method' && !/^\s*[({]/.test(following)) {
+    if (item.kind === 'label' && !/^\s*:/.test(following)) {
+        insert += ': ';
+        cursor = insert.length;
+    } else if (item.kind === 'method' && !/^\s*[({]/.test(following)) {
         insert += '()';
         cursor += params.length ? 1 : 2;
     } else if (['syntax', 'receiverSyntax'].includes(item.kind) && !/^\s*\{/.test(following)) {
         insert += ' {  }';
         cursor += 3;
     }
-    return {...item, insert, cursor, label};
+    return {...item, insert, cursor, label: item.kind === 'label' ? name + ':' : label};
 }
 
 export function completions({source, caret, path, resources, library, explicit = false}) {
@@ -348,20 +401,27 @@ export function completions({source, caret, path, resources, library, explicit =
         const receiver = before.at(-3)?.text === '.' ? null : context.names.find(n => n.name === before.at(-2)?.text);
         const fields = receiver?.kind === 'binding' ? (receiver.fields ?? []).map(name => entry(name, 'field')) : [];
         candidates = fields.length && !explicit ? fields : [
-            ...fields, ...context.names.filter(item => item.kind === 'receiverSyntax'),
+            ...fields, ...context.names.filter(item => ['method', 'receiverSyntax'].includes(item.kind)),
             ...library.filter(item => ['method', 'receiverSyntax'].includes(item.kind)),
         ];
     } else {
         const pattern = patternNames.map(n => entry(n, 'pattern'));
         candidates = context.pattern ?
             [...context.names.filter(n => ['pattern', 'import', 'binding', 'syntax', 'receiverSyntax'].includes(n.kind)), ...library.filter(n => ['syntax', 'receiverSyntax'].includes(n.kind)), ...pattern] :
-            [...context.names.filter(n => n.kind !== 'receiverSyntax'), ...library.filter(n => !['method', 'receiverSyntax'].includes(n.kind)), ...keywords.map(n => entry(n, 'keyword')),
+            [...argumentLabels(before, context.names, library), ...context.names.filter(n => !['method', 'receiverSyntax'].includes(n.kind)), ...library.filter(n => !['method', 'receiverSyntax'].includes(n.kind)), ...keywords.map(n => entry(n, 'keyword')),
              ...types.map(n => entry(n, 'type')), ...pattern];
+    }
+    if (!member && before.at(-1)?.text === '{') {
+        const form = before.at(-2)?.text;
+        const kind = before.at(-3)?.text === '.' ? 'receiverSyntax' : 'syntax';
+        const declaration = [...context.names, ...library].find(item => item.kind === kind && item.name === form);
+        if (declaration) candidates = [...declaration.starters.map(name => entry(name, 'keyword')), ...candidates];
     }
     const seen = new Set(), items = [];
     for (const candidate of candidates) {
-        if (seen.has(candidate.name) || !candidate.name.startsWith(prefix)) continue;
-        seen.add(candidate.name);
+        const key = ['syntax', 'label'].includes(candidate.kind) ? candidate.kind + ' ' + candidate.name : candidate.name;
+        if (seen.has(key) || !candidate.name.startsWith(prefix)) continue;
+        seen.add(key);
         if (!member && context.pattern && candidate.kind === 'receiverSyntax' && !/^\s*\(/.test(source.slice(to))) {
             items.push({...candidate, label: candidate.name, insert: candidate.name + '() {  }', cursor: candidate.name.length + 1});
         } else {

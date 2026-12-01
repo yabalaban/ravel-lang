@@ -1,5 +1,7 @@
 import {readLibrary} from './stdlib.mjs';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {highlight} from '../site/highlight.mjs';
 import {completions, libraryCompletions} from '../ide/completion.mjs';
 
 const library = libraryCompletions({...await readLibrary(), 'std/other.rl': 'export fn hidden_helper() { 1 }'});
@@ -105,4 +107,41 @@ assert.ok(names('while case Some(payload) = pull() { pay|').includes('payload'))
 assert.ok(names('data.select { Some(payload) where pay|').includes('payload'));
 assert.ok(names('data.select { Some(payload) where payload > 3 => pay|').includes('payload'));
 
-console.log('Completion contexts, signatures, lexical scopes, resource paths, record fields and insertion ranges passed.');
+assert.equal(insert('readings.sel|', 'select'), 'readings.select { | }');
+assert.equal(insert('order { des|', 'descending'), 'order { descending|');
+assert.ok(!names('des|').includes('descending'));
+assert.equal(insert('syntax choose { "prefer" x=expr => x; }\nchoose { pre|', 'prefer'),
+    'syntax choose { "prefer" x=expr => x; }\nchoose { prefer|');
+assert.equal(insert('xs.sort(fi|)', 'first'), 'xs.sort(first: |)');
+assert.equal(insert('xs.sort(fi|rst: 2)', 'first'), 'xs.sort(first|: 2)');
+assert.ok(!names('xs.sort(first: 2, fi|)').includes('first'));
+assert.ok(!names('xs.sort(key: fi|)').includes('first'));
+assert.equal(insert('dijkstra(start, moves, go|)', 'goal'), 'dijkstra(start, moves, goal: |)');
+assert.equal(insert('xs.sort(key: f({x: 1}, 2), fi|)', 'first'), 'xs.sort(key: f({x: 1}, 2), first: |)');
+const method = 'type Bag = { n: Int }\nextension fn scale(self: Bag, by factor: Int) { self.n * factor }\n';
+assert.equal(query(method + 'b.sca|').items[0].label, 'scale(by:)');
+assert.ok(!names(method + 'sca|').includes('scale'));
+assert.equal(insert(method + 'b.scale(by|)', 'by'), method + 'b.scale(by: |)');
+assert.ok(query('gra|').items.some(i => i.name === 'graph' && i.insert === 'graph {  }'));
+
+// Exercise both shipped highlighters with the same source fragments.
+const grammar = JSON.parse(await readFile(new URL('../editors/vscode/ravel.tmLanguage.json', import.meta.url)));
+for (const [source, token, html, scope] of [
+    ['xs.select {', 'select', 'builtin', 'support.function'],
+    ['order {', 'order', 'builtin', 'support.function'],
+    ['matching {', 'matching', 'builtin', 'support.function'],
+    ['sum(xs)', 'sum', 'builtin', 'support.function'],
+    ['readonly fn', 'readonly', 'keyword', 'keyword.control'],
+    ['first: 2', 'first', 'parameter', 'variable.parameter'],
+]) {
+    assert.ok(highlight(source).includes(`class="tok-${html}">${token}</span>`), source);
+    const fragment = source.slice(source.indexOf(token));
+    const rule = grammar.patterns.find(p => new RegExp('^(?:' + (p.match ?? p.begin) + ')').test(fragment));
+    assert.equal(rule?.name ?? rule?.beginCaptures?.[1]?.name, scope + '.ravel', source);
+}
+const orderRule = grammar.patterns.find(p => p.endCaptures?.[1]?.name === 'keyword.other.order.ravel');
+assert.ok(new RegExp(orderRule.begin).test('order {'));
+assert.equal(new RegExp(orderRule.end).exec('    descending f')[1], 'descending');
+assert.match(highlight('order {\n    descending f }'), /tok-keyword">descending</);
+assert.doesNotMatch(highlight('let descending = 2'), /tok-keyword">descending</);
+console.log('Completion, insertion, scope, resource path and highlighting checks passed.');

@@ -206,7 +206,7 @@ main:has(> .workspace) { width: min(98%, 156rem); }
 .workspace .tok-function { color: #245d88; }
 .workspace .tok-directive { color: #904024; }
 .workspace .tok-builtin { color: #49578b; }
-.workspace .tok-type { color: #1e6375; }
+.workspace .tok-type, .workspace .tok-parameter { color: #1e6375; }
 .workspace .tok-number, .workspace .tok-literal { color: #944626; }
 .workspace .tok-string { color: #386b33; }
 .workspace .tok-operator { color: #544c5e; }

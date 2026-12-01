@@ -7,7 +7,7 @@ const itemKind = {
     binding: kinds.Variable, import: kinds.Reference, keyword: kinds.Keyword,
     type: kinds.Class, constructor: kinds.Constructor, field: kinds.Field,
     function: kinds.Function, method: kinds.Method, pattern: kinds.Function,
-    receiverSyntax: kinds.Method, resource: kinds.File,
+    syntax: kinds.Keyword, receiverSyntax: kinds.Method, label: kinds.Field, resource: kinds.File,
 };
 
 function asItem(option, range) {

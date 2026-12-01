@@ -7,11 +7,7 @@ let event = pattern {
 }
 
 let events = #resource("tape.txt").scan { event }
-let reading = match {
-    Pulse(n) => n;
-    _ => 0;
-}
-part 1 = sum(events.map(reading))
+part 1 = sum(events.select { Pulse(n) => n })
 
 var listening = true
 var heard = 0
@@ -19,7 +15,8 @@ for e in events {
     match e {
         Quiet => listening = false;
         Listen => listening = true;
-        Pulse(n) => { if listening { heard += n } };
+        Pulse(n) where listening => heard += n;
+        _ => ();
     }
 }
 part 2 = heard

@@ -46,7 +46,7 @@ Patterns can also unpack structured values. [Assembly interpreter](examples.html
 
 Collections have value semantics. Assigning one to another binding gives a logical copy. A closure that captures a mutable binding sees its value when called.
 
-The prelude supplies extensions on base types as Ravel source. For example, `events.map(reading)` passes `events` as `self` and `reading` as `transform`. Each `yield` appends one value to the result of `collect`.
+The prelude re-exports the collection, ordering, graph, text, and search modules. Their functions can accept structural constraints. An `Iterable<T>` supplies `iter()`, which returns a cursor yielding `Some(item)` until it returns `None`. A type with that operation can use `map` without declaring conformance. For example, `events.map(reading)` passes `events` as `self` and `reading` as `transform`. Each `yield` appends one value to the result of `collect`.
 
 ```rl
 export extension fn map(self: Iterable<_>, _ transform) {
@@ -66,13 +66,29 @@ export extension fn map(self: Iterable<_>, _ transform) {
 | `counts[key, default: 0] += 1` | Increments a count, inserting a missing key | [How-to · Count repeated values](guide.html#count-repeated-values) |
 | `xs.windows(k)` | Produces complete consecutive windows eagerly | [Signal marker](examples.html#signal-marker) |
 
-The current playground and source prelude include `fold`. For example, `[1, 2, 3].fold(0, (acc, digit) => acc * 10 + digit)` gives **123**. In [Dial rotations](index.html?example=dial-rotations#playground), the items are turns and the seed is a tuple. Each step returns the next position and two running counts. The v0.1.0 binary can run the [fold-era prelude at `9a5952a`](https://github.com/yabalaban/ravel-lang/blob/9a5952a/std/prelude.rl). For the current prelude, including counter and sort, [build the matching toolchain](guide.html#run-locally).
+Use `select` to test a pattern, apply an optional guard, and project a value in one traversal. The example yields `[8, 14]`. Taking two results stops before the last reading. Traversing the selection again starts a fresh cursor.
+
+```rl
+let readings = [None, Some(-2), Some(4), Some(7), Some(11)]
+part 1 = readings.select { Some(n) where n > 0 => n * 2 }.take(2)
+```
+
+For one optional value, use `if case Some(n) = value { … }`. To pull successive values until the first mismatch, use `while case Some(n) = next() { … }`. In both forms the binding belongs to the successful body.
 
 [Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Prelude source](https://github.com/yabalaban/ravel-lang/blob/main/std/prelude.rl)
 
+## Function arguments
+
+A bare parameter name is the call-site label. Write `_ local` for a positional argument or `label local` for a different external name. This function takes the reading positionally and names the threshold at the call site.
+
+```rl
+fn exceeds(_ reading: Int, above threshold: Int) { reading > threshold }
+part 1 = exceeds(12, above: 10)
+```
+
 ## Graph search
 
-Use `graph` for undirected edges and `digraph` for directed edges. For a puzzle whose legal moves depend on the current state, supply a function that produces the neighbors as needed.
+Use `graph` for undirected edges and `digraph` for directed edges. `g.vertices()` includes isolated vertices. `g.arcs()` lists traversable `(from, to)` pairs in vertex order, then neighbor order. An undirected link contributes both directions and a self-loop contributes one pair. For a puzzle whose legal moves depend on the current state, supply a function that produces the neighbors as needed.
 
 | Search | Edge costs | Result used by a puzzle |
 |---|---|---|

@@ -150,7 +150,7 @@ def page(slug, body):
 <header><div class="container mast"><a class="brand" href="index.html" aria-label="Ravel home"><i aria-hidden="true"></i>ravel</a>
 <nav aria-label="Main">{links}</nav><a class="github" href="https://github.com/yabalaban/ravel-lang">GitHub <span aria-hidden="true">→</span></a></div></header>
 <main id="main" class="container">{highlight_examples(body)}</main>
-<footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a>{page_link("embedding", "Embedding Ravel")}{page_link("release", "Release notes")}<a href="https://github.com/yabalaban/ravel-lang/tree/main/evolution">Evolution</a>{page_link("spec", "Specification v0.1.0")}</div></footer>
+<footer><div class="container"><a class="foot-brand" href="index.html">Ravel</a>{page_link("embedding", "Embedding Ravel")}{page_link("release", "Release notes")}<a href="https://github.com/yabalaban/ravel-lang/tree/main/evolution">Evolution</a>{page_link("spec", "Specification")}</div></footer>
 </body></html>"""
     (OUT / f"{slug}.html").write_text(doc)
 
@@ -215,7 +215,8 @@ home = home.replace("{{starter-key}}", starter_key).replace("{{starter-title}}",
 page("index", home.replace("{{starter-source}}", escape(starter["sources"]["main.rl"])))
 page("guide", lesson_page("guide.md", examples))
 page("examples", examples_page(examples))
-page("spec", markdown((ROOT / "SPEC.md").read_text()))
+spec = (ROOT / "SPEC.md").read_text().replace("](evolution/", "](https://github.com/yabalaban/ravel-lang/blob/main/evolution/")
+page("spec", markdown(spec))
 embedding = (ROOT / "docs/embedding.md").read_text()
 embedding = embedding.replace("../web/compiler.mjs", "compiler.mjs").replace("../SPEC.md", "spec.html")
 page("embedding", markdown(embedding))

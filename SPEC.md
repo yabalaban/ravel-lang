@@ -1,6 +1,6 @@
-# Ravel language specification v0.1.0
+# Ravel language specification
 
-This specification defines Ravel v0.1.0. Sections 1–10 define the language and its host boundary. Section 11 defines the executable conformance tests. The post-release additions in §8 describe the current `main` toolchain, including standard-library extension call forms and inferred type holes in annotations.
+This specification tracks the compiler and standard library on `main`. Sections 1–10 define the language and host boundary. Section 11 describes conformance tests. For the first tagged release, see the [v0.1.0 specification](https://github.com/yabalaban/ravel-lang/blob/v0.1.0/SPEC.md).
 
 On the current development branch, `pattern { … }` introduces the reusable text recognizer spelled `grammar { … }` in v0.1.0. Its type is `Grammar<T>`. See [RE-0005](evolution/proposals/0005-pattern-keyword.md).
 

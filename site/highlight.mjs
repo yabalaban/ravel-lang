@@ -1,8 +1,12 @@
 // Used by the live editor and by the static documentation build.
 const keywords = new Set(
-    'import from export type constraint let var fn extension part return if else while for case in break continue yield collect match pattern syntax expect and or not div where count any all graph digraph default'.split(' ')
+    'import from export type constraint let var fn extension readonly part return if else while for case in break continue yield collect match pattern syntax expect and or not div where count any all default'.split(' ')
 );
-const primitives = new Set('int ident hspace rest chars parse scan many line lines section sections words sep'.split(' '));
+const primitives = new Set('sum int ident hspace rest chars parse scan many line lines section sections words sep'.split(' '));
+const syntaxForms = new Set('graph digraph order matching select'.split(' '));
+const orderDirection = /(?<=\border\s*\{\s*)(?:ascending|descending)\b/y;
+const beforeBrace = /[ \t]*\{/y;
+const beforeColon = /[ \t]*:/y;
 const tokens = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#resource\b|[A-Za-z_][A-Za-z0-9_]*|\d[\d_]*|=>|->|--|\.\.|==|!=|<=|>=|\+=|-=|[=+*%!<>|\-]/g;
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const beforeCall = /[ \t]*\(/y;
@@ -20,7 +24,14 @@ function category(word, source, end, language) {
     }
     if (word === 'true' || word === 'false') return 'literal';
     if (keywords.has(word)) return 'keyword';
-    if (primitives.has(word)) return 'builtin';
+    if (word === 'ascending' || word === 'descending') {
+        orderDirection.lastIndex = end - word.length;
+        if (orderDirection.test(source)) return 'keyword';
+    }
+    beforeBrace.lastIndex = end;
+    if (primitives.has(word) || (syntaxForms.has(word) && beforeBrace.test(source))) return 'builtin';
+    beforeColon.lastIndex = end;
+    if (/^[a-z_]/.test(word) && beforeColon.test(source)) return 'parameter';
     if (/^[A-Z]/.test(word)) return 'type';
     beforeCall.lastIndex = end;
     return beforeCall.test(source) ? 'function' : '';

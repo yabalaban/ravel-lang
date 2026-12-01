@@ -19,7 +19,7 @@ The [implementation plan](implementation-plan.md) tracks dependencies and accept
 | RE-0007 | [Structural constraints for the source standard library](proposals/0007-structural-constraints.md) | Draft | Pending |
 | RE-0008 | [Library syntax and the expression core](proposals/0008-library-syntax.md) (native query lowering) | Draft | Pending |
 | RE-0009 | [Selective module re-exports](proposals/0009-module-reexports.md) | Accepted | Pending a tag |
-| RE-0010 | [Declaration-site argument labels](proposals/0010-argument-labels.md) | Accepted | Pending a tag |
+| RE-0010 | [Declaration-site argument labels](proposals/0010-argument-labels.md) · [Call examples](../site/features.md#function-arguments) | Accepted | Pending a tag |
 | RE-0011 | [Type-owned receiver methods](proposals/0011-type-owned-methods.md) | Accepted | Pending a tag |
 | RE-0012 | [Delimited and receiver syntax clauses](proposals/0012-syntax-clauses.md) | Accepted | Pending a tag |
 | RE-0013 | [Structural parameter constraints, associated items and traversal](proposals/0013-structural-parameters.md) | Accepted | Pending a tag |

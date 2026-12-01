@@ -1,5 +1,22 @@
 # Ravel for VS Code
 
-Open a `.rl` file for syntax highlighting and project-aware suggestions. Try `turns.fo` for `fold(seed, step)`, or press **Ctrl+Space** to see suggestions at the cursor. Open your puzzle folder to complete input filenames inside `#resource("`.
+Open a folder containing `.rl` files. The extension highlights Ravel source and shares its completion engine with the browser IDE. Press **Ctrl+Space** to request a suggestion.
 
-The package includes the completion engine from the Ravel browser IDE and the Ravel prelude. Build it from the repository root with `sh scripts/package-vscode.sh /tmp/ravel-language.vsix`. In VS Code, run **Extensions: Install from VSIX…** and select that file.
+| Type | Suggested completion |
+|---|---|
+| `readings.sel` | `select { … }` with the cursor inside the braces |
+| `order { des` | `descending` from the library’s ordering clauses |
+| `readings.sort(fi` | The named argument `first: ` |
+| `#resource("` | Input paths relative to the current module |
+
+## Install and run
+
+From the Ravel checkout, run `./scripts/rebuild-vscode.sh` to build the CLI and install the matching extension in your current VS Code profile. The script requires Rust with the `wasm32-unknown-unknown` target, Node.js with `npx`, and the `code` command. To install just the extension, choose **Extensions: Install from VSIX…** and select the [packaged extension](https://yabalaban.github.io/ravel-lang/ravel-language.vsix).
+
+Run a program in VS Code’s integrated terminal. From the repository root:
+
+```sh
+target/release/ravel run examples/beacon-tape/main.rl
+```
+
+From another workspace, use the absolute path to that binary followed by `run main.rl`. Results appear as JSON in the terminal.

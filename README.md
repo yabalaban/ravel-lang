@@ -1,6 +1,6 @@
 # Ravel
 
-Ravel is a small language for programming puzzles. Describe an input format once, use it to recognize text in a match arm, and solve the puzzle with exact integers, collections, or graph search. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
+Ravel is a small programming language with exact integers, composable text patterns, and a standard library written in Ravel. Use the same pattern to parse input, match a value, or select items from a collection. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
 
 **[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [AoC workspace](https://yabalaban.github.io/ravel-lang/aoc.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md)**
 
@@ -15,6 +15,8 @@ part 2 = rises(depths.windows(3).map(sum))
 ## Run the examples
 
 For syntax highlighting and completions in desktop VS Code, download [Ravel for VS Code](https://yabalaban.github.io/ravel-lang/ravel-language.vsix) and choose **Extensions: Install from VSIX…** in the Command Palette. Open any `.rl` file.
+
+In the VS Code integrated terminal, run `target/release/ravel run examples/depths/main.rl` from the checkout, or use the absolute path to the binary in another workspace.
 
 When developing locally, run `./scripts/rebuild-vscode.sh` from the repo root to rebuild `target/release/ravel` and reinstall the matching extension. The script uses the Rust setup below, Node.js with `npx`, and the VS Code `code` command.
 
