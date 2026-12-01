@@ -94,9 +94,18 @@ impl Cx<'_> {
                         self.error(imp.span, "module", format!("duplicate import {n}"))
                     })?;
                 }
-                if let Some(v) = exports.methods.get(n) {
+                for (method, v) in exports
+                    .methods
+                    .iter()
+                    .filter(|(method, _)| crate::overloads::member_of(method, n))
+                {
                     found = true;
-                    if self.scope().methods.insert(n.clone(), v.clone()).is_some() {
+                    if self
+                        .scope()
+                        .methods
+                        .insert(method.clone(), v.clone())
+                        .is_some()
+                    {
                         return Err(self.error(
                             imp.span,
                             "module",
@@ -178,7 +187,7 @@ impl Cx<'_> {
                     .collect();
                 match def {
                     TypeDef::Record(fs) => {
-                        let fields = self.declared_fields(fs, &params)?;
+                        let fields = self.declared_fields(fs, Some(&params))?;
                         self.decls.get_mut(&id).unwrap().fields = Some(fields);
                     }
                     TypeDef::Variant(cs) => {
@@ -192,7 +201,7 @@ impl Cx<'_> {
                             }
                             let args = a
                                 .iter()
-                                .map(|t| self.translate(t, &params))
+                                .map(|t| self.translate(t, Some(&params)))
                                 .collect::<Result<Vec<_>>>()?;
                             let t = app(&id, vs.iter().copied().map(Y::Var).collect());
                             let t = if args.is_empty() {

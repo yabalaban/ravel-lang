@@ -79,4 +79,41 @@ part 1 = routes.cost
 part 2 = routes.states_on_any_best_path().len()`}, runs};
 }
 
-export const generated = () => [arithmetic(), weightedGraphs()];
+// Include the original position in each value. Equal sort keys must keep these
+// positions in input order, including when a tie straddles the requested prefix.
+function rankedPrefixes() {
+    const draw = random(0x5017);
+    const runs = [];
+    for (const [size, limit] of [[0, 9], [1, 0], [6, 99], [16, 7], [17, 8], [23, 1], [44, 4], [45, 23], [70, 70]]) {
+        const keys = Array.from({length:size}, () => draw(9) - 4);
+        const tagged = keys.map((key, position) => [key, position]);
+        const ranked = [...tagged].sort(([a, i], [b, j]) => a - b || i - j);
+        // Count and rank independently from sorting the original items.
+        const frequency = new Map();
+        for (const key of keys) frequency.set(key, (frequency.get(key) ?? 0) + 1);
+        const counted = Array.from(frequency);
+        const common = [...counted].sort(([a, n], [b, m]) => m - n || keys.indexOf(a) - keys.indexOf(b));
+        const results = [ranked, ranked.slice(0, limit), counted, common.slice(0, limit)];
+        runs.push({
+            resources: {'keys.txt':keys.join(' '), 'limit.txt':String(limit)},
+            expect: {parts:results.map((pairs, index) => ({
+                label: String(index + 1),
+                value: {List: pairs.map(pair => ({Tuple:pair.map(n => ({Int:String(n)}))}))},
+            }))},
+        });
+    }
+    return {
+        id:'Order12', title:'seeded stable sort prefixes and frequency rankings',
+        files:{'main.rl':`let keys = #resource("keys.txt").parse { words { int } }
+let k = #resource("limit.txt").parse { int }
+let tagged = collect { for i in keys.indices() { yield (keys[i], i) } }
+let by_first = match { (value, _) => value; }
+let counts = counter(keys)
+part 1 = tagged.sort(key: by_first)
+part 2 = tagged.sort(key: by_first, first: k)
+part 3 = counts.items()
+part 4 = counts.most_common(k)`}, runs,
+    };
+}
+
+export const generated = () => [arithmetic(), weightedGraphs(), rankedPrefixes()];

@@ -49,6 +49,19 @@ impl<'a> Context<'a> {
     ) -> EvalResult<Option<Value>> {
         Ok(match base {
             Value::Map(m) => m.get(key).cloned(),
+            Value::Record(Some(id), fields) if id == "std/prelude.rl::Counter" => {
+                let Some(Value::Map(counts)) = fields.get("counts") else {
+                    return Err(self
+                        .error(site, "type", "Counter requires a counts map")
+                        .into());
+                };
+                Some(
+                    counts
+                        .get(key)
+                        .cloned()
+                        .unwrap_or_else(|| Value::Int(0.into())),
+                )
+            }
             Value::List(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
             Value::Grid(rows) => {
                 let (x, y) = self.coordinate(key, rows, site)?;
@@ -184,10 +197,24 @@ impl<'a> Context<'a> {
         &mut self,
         target: &Expr,
         method: &str,
+        args: Option<&[Arg]>,
         env: &Env,
         site: Range,
     ) -> EvalResult<Value> {
-        let fun = env.method(method);
+        let mut fun = env.method(method);
+        if let (Some(arguments), Some(Value::Fn(f))) = (args, &fun) {
+            if let FunctionBody::Lambda(params, _) = &f.body {
+                let labels = params.iter().skip(1).map(|(p, _)| match &p.kind {
+                    P::Name(n) => Some(n.as_str()),
+                    _ => None,
+                });
+                if let Some(selector) = crate::overloads::call_selector(method, labels, arguments) {
+                    if let Some(variant) = env.method(&selector) {
+                        fun = Some(variant);
+                    }
+                }
+            }
+        }
         let mutator = matches!(method, "push" | "pop_last" | "add")
             && fun.as_ref().is_some_and(|v| is_mutator(v, method));
         let mut root = target;

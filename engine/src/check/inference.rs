@@ -153,15 +153,27 @@ impl Cx<'_> {
         b.vars = vars;
         Ok(())
     }
-    pub(super) fn translate(&self, t: &Ty, params: &Map<String, Y>) -> Result<Y> {
-        let rec = |a: &[Ty]| {
+    /// Declarations supply their named parameters and must fix their entire shape.
+    /// Annotations may introduce a fresh inference variable at each underscore.
+    pub(super) fn translate(&mut self, t: &Ty, params: Option<&Map<String, Y>>) -> Result<Y> {
+        let rec = |cx: &mut Self, a: &[Ty]| {
             a.iter()
-                .map(|x| self.translate(x, params))
+                .map(|x| cx.translate(x, params))
                 .collect::<Result<Vec<_>>>()
         };
         Ok(match &t.kind {
+            T::Named(n, _) if n == "_" => {
+                if params.is_some() {
+                    return Err(self.error(
+                        t.span,
+                        "type",
+                        "an inferred type is only allowed in an annotation",
+                    ));
+                }
+                self.fresh()
+            }
             T::Named(n, args) => {
-                if let Some(p) = params.get(n) {
+                if let Some(p) = params.and_then(|p| p.get(n)) {
                     if !args.is_empty() {
                         return Err(self.error(
                             t.span,
@@ -193,10 +205,10 @@ impl Cx<'_> {
                         ),
                     ));
                 }
-                app(&name, rec(args)?)
+                app(&name, rec(self, args)?)
             }
-            T::Fn(a, r) => fun(rec(a)?, self.translate(r, params)?),
-            T::Tuple(a) => Y::Tuple(rec(a)?),
+            T::Fn(a, r) => fun(rec(self, a)?, self.translate(r, params)?),
+            T::Tuple(a) => Y::Tuple(rec(self, a)?),
             T::Record(fs) => Y::Record(self.declared_fields(fs, params)?),
         })
     }
@@ -245,7 +257,7 @@ impl Cx<'_> {
         }
     }
     pub(super) fn annotation(&mut self, node: &Ty) -> Result<Y> {
-        let ty = self.translate(node, &Map::new())?;
+        let ty = self.translate(node, None)?;
         self.storage_bounds(&ty, node.span);
         Ok(ty)
     }
@@ -309,9 +321,9 @@ impl Cx<'_> {
         Ok(())
     }
     pub(super) fn declared_fields(
-        &self,
+        &mut self,
         fs: &[(String, Ty)],
-        ps: &Map<String, Y>,
+        ps: Option<&Map<String, Y>>,
     ) -> Result<Map<String, Y>> {
         let mut m = Map::new();
         for (n, t) in fs {
@@ -365,6 +377,16 @@ impl Cx<'_> {
         self.path = path;
         Ok(())
     }
+    fn counter_key(&self, args: &[Y]) -> Option<Y> {
+        let [key] = args else { return None };
+        let declaration = self.decls.get("std/prelude.rl::Counter")?;
+        let [param] = declaration.vars.as_slice() else {
+            return None;
+        };
+        let fields = declaration.fields.as_ref()?;
+        let storage = app("Map", vec![Y::Var(*param), atom("Int")]);
+        (fields.len() == 1 && fields.get("counts") == Some(&storage)).then(|| key.clone())
+    }
     fn step(&mut self, r: &Req) -> Result<bool> {
         let t = &r.args[0];
         if matches!(t, Y::Var(_)) {
@@ -414,6 +436,14 @@ impl Cx<'_> {
             Check::Index(defaulted) => {
                 let v = match name {
                     "Map" => Some((args[0].clone(), args[1].clone())),
+                    "std/prelude.rl::Counter" => {
+                        match self.counter_key(args) {
+                            Some(_) if *defaulted => {
+                                return Err(self.error(s, "type", "Counter already returns zero for a missing key; use counter[key]"));
+                            }
+                            key => key.map(|key| (key, atom("Int"))),
+                        }
+                    }
                     "List" if !defaulted => Some((atom("Int"), args[0].clone())),
                     "Grid" if !defaulted => Some((pos, args[0].clone())),
                     "Text" if !defaulted => Some((atom("Int"), atom("Char"))),
@@ -447,6 +477,11 @@ impl Cx<'_> {
                     self.unify(s, &r.args[1], &fun(ps, *out))?;
                 }
                 true
+            }
+            Check::WritableIndex
+                if name == "std/prelude.rl::Counter" && self.counter_key(args).is_some() =>
+            {
+                return Err(self.error(s, "type", "Counter subscripts are read-only"));
             }
             Check::WritableIndex => matches!(name, "Map" | "Grid" | "List"),
             Check::Indices => matches!(name, "List" | "Text"),
@@ -530,5 +565,84 @@ impl Cx<'_> {
         let ty = app(&id, (0..count).map(|_| self.fresh()).collect());
         self.storage_bounds(&ty, s);
         Ok(ty)
+    }
+}
+
+#[cfg(test)]
+mod counter_tests {
+    use crate::{compile_bundle, eval, Diagnostic, Files, PRELUDE_PATH};
+    use serde_json::{json, Value};
+
+    const COUNTER: &str = "export type Counter<K> = { counts: Map<K, Int> }";
+
+    fn execute(source: &str, prelude: &str) -> Result<Value, Diagnostic> {
+        let project = Files::from([("main.rl".into(), source.into())]);
+        let library = Files::from([(PRELUDE_PATH.into(), prelude.into())]);
+        let program = compile_bundle("main.rl", &project, &library)?;
+        eval::run(&program, &Files::new())
+    }
+
+    #[test]
+    fn zero_default_is_specific_to_counter_and_does_not_insert() {
+        let result = execute(
+            r#"
+var m: Map<Text,Int> = {}
+m["present"] = 4
+let c = Counter { counts: m }
+fn get(xs, k) { xs[k] }
+part 1 = (get(c,"present"), get(c,"missing"), c.counts == m)
+"#,
+            COUNTER,
+        )
+        .unwrap();
+        assert_eq!(
+            result["parts"][0]["value"],
+            json!({"Tuple":[{"Int":"4"},{"Int":"0"},{"Bool":true}]})
+        );
+        let error = execute(
+            "let m: Map<Text,Int> = {}\npart 1 = m[\"missing\"]",
+            COUNTER,
+        )
+        .unwrap_err();
+        assert_eq!((error.phase, error.code), ("run", "key"));
+    }
+
+    #[test]
+    fn counter_keys_are_typed_and_its_subscript_is_read_only() {
+        for access in [
+            "part 1 = c[2]",
+            "part 1 = c[\"x\", default: 9]",
+            "c[\"x\"] += 1",
+            "c[\"x\"] = 1",
+        ] {
+            let program = format!("var c: Counter<Text> = Counter {{ counts: {{}} }}\n{access}");
+            let e = execute(&program, COUNTER).unwrap_err();
+            assert_eq!((e.phase, e.code), ("compile", "type"), "{access}: {e:?}");
+        }
+    }
+
+    #[test]
+    fn a_counter_requires_its_standard_nominal_identity_and_storage_shape() {
+        let project_decl = r#"type Counter<K> = {counts: Map<K, Int>}
+let c:Counter<Text> = Counter {counts: {}}
+part 1 = c["absent"]"#;
+        for (src, lib) in [
+            (project_decl, ""),
+            (
+                "let c:Counter<Text> = Counter {counts: 42}\npart 1 = c[\"absent\"]",
+                "export type Counter<K> = {counts:Int}",
+            ),
+            (
+                "let c:Counter<Text> = Counter {counts: {}}\npart 1 = c[\"absent\"]",
+                "export type Counter<K> = {counts:Map<K,Bool>}",
+            ),
+            (
+                "let c = Counter {counts: 42}\npart 1 = c[\"absent\"]",
+                "export type Counter = {counts:Int}",
+            ),
+        ] {
+            let e = execute(src, lib).unwrap_err();
+            assert_eq!((e.phase, e.code), ("compile", "type"), "{src}: {e:?}");
+        }
     }
 }

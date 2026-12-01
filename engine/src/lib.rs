@@ -4,6 +4,7 @@ mod builtins;
 mod check;
 pub mod eval;
 mod grammar;
+mod overloads;
 pub mod syntax;
 
 use serde::{Deserialize, Serialize};
@@ -221,8 +222,12 @@ pub fn compile_with(
         active.insert(path.into());
         let source = load(path).map_err(|e| bundle_error(path, e))?;
         p.sources.insert(path.into(), source);
-        let module = syntax::parse(&p.sources[path])
+        let mut module = syntax::parse(&p.sources[path])
             .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+        if path.starts_with("std/") {
+            overloads::normalize(&mut module)
+                .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
+        }
         for import in &module.imports {
             let next = resolve(path, &import.kind.path)
                 .map_err(|e| p.error(path, import.span, "compile", "module", e))?;

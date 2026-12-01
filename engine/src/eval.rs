@@ -91,28 +91,46 @@ impl Env {
             .or_else(|| self.0.parent.as_ref()?.ty(name))
     }
     fn method(&self, name: &str) -> Option<Value> {
-        self.0
-            .methods
-            .borrow()
-            .get(name)
-            .cloned()
-            .or_else(|| self.0.parent.as_ref()?.method(name))
+        let methods = self.0.methods.borrow();
+        if let Some(found) = methods.get(name) {
+            return Some(found.clone());
+        }
+        if name
+            .split_once('/')
+            .is_some_and(|(base, _)| methods.contains_key(base))
+        {
+            return None;
+        }
+        self.0.parent.as_ref()?.method(name)
     }
     fn import(&self, name: &str, source: &Self) {
-        if let Some(method) = source.method(name) {
-            self.0.methods.borrow_mut().insert(name.to_owned(), method);
+        for (method, value) in source
+            .0
+            .methods
+            .borrow()
+            .iter()
+            .filter(|(method, _)| crate::overloads::member_of(method, name))
+        {
+            self.0
+                .methods
+                .borrow_mut()
+                .insert(method.clone(), value.clone());
         }
+        self.import_type(name, source);
+        self.import_value(name, source);
+    }
+    fn import_type(&self, name: &str, source: &Self) {
         if let Some((id, ctors)) = source.ty(name) {
             self.0
                 .types
                 .borrow_mut()
                 .insert(name.to_owned(), (id, ctors.clone()));
             for ctor in ctors {
-                if let Some(binding) = source.lookup(&ctor) {
-                    self.0.names.borrow_mut().insert(ctor, binding);
-                }
+                self.import_value(&ctor, source);
             }
         }
+    }
+    fn import_value(&self, name: &str, source: &Self) {
         if let Some(binding) = source.lookup(name) {
             self.0.names.borrow_mut().insert(name.to_owned(), binding);
         }
@@ -275,10 +293,20 @@ fn run_inner<'a>(
         for stmt in &module.body {
             if let S::Export(inner) = &stmt.kind {
                 match &inner.kind {
-                    S::Fn { name, .. } | S::Type(name, ..) => published.import(name, &env),
+                    S::Type(name, ..) => published.import_type(name, &env),
+                    S::Fn {
+                        name,
+                        extension: true,
+                        ..
+                    } => {
+                        if let Some(f) = env.method(name) {
+                            published.0.methods.borrow_mut().insert(name.clone(), f);
+                        }
+                    }
+                    S::Fn { name, .. } => published.import_value(name, &env),
                     S::Let(pat, ..) => {
                         for name in pattern_names(pat) {
-                            published.import(&name, &env)
+                            published.import_value(&name, &env)
                         }
                     }
                     _ => {}
@@ -748,11 +776,16 @@ impl<'a> Context<'a> {
                 }
             }
             E::Call(f, args) => {
-                let f = self.eval(f, env)?;
+                let f = match &f.kind {
+                    E::Field(receiver, name) => {
+                        self.field(receiver, name, Some(args), env, f.span)?
+                    }
+                    _ => self.eval(f, env)?,
+                };
                 let args = self.eval_args(args, env)?;
                 self.call(f, args, site)?
             }
-            E::Field(base, n) => self.field(base, n, env, site)?,
+            E::Field(base, n) => self.field(base, n, None, env, site)?,
             E::Index(base, key, default) => {
                 let base = self.eval(base, env)?;
                 let k = self.eval(key, env)?;

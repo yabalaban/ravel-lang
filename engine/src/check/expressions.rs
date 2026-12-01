@@ -125,6 +125,47 @@ impl Cx<'_> {
         };
         self.call_type(&signature, args, s)
     }
+    // A record field takes precedence over every call shape of an extension.
+    fn member(
+        &mut self,
+        receiver: &Expr,
+        name: &str,
+        args: Option<&[Arg]>,
+        span: Range,
+    ) -> Result<(Y, Option<Binding>)> {
+        let recv = self.expr(receiver)?;
+        let result = self.fresh();
+        let field = self
+            .fields(&self.norm(&recv))
+            .is_some_and(|fs| fs.contains_key(name));
+        let mut method = self.method(name).filter(|_| !field);
+        if let (Some(arguments), Some(labels)) =
+            (args, method.as_ref().and_then(|b| b.labels.as_ref()))
+        {
+            if let Some(selector) = crate::overloads::call_selector(
+                name,
+                labels.iter().skip(1).map(|s| s.as_deref()),
+                arguments,
+            ) {
+                if let Some(variant) = self.method(&selector) {
+                    method = Some(variant);
+                }
+            }
+        }
+        let constraint = if let Some(b) = &method {
+            if let Y::Fn(inputs, _) = self.norm(&b.ty) {
+                self.bind_method_effect(receiver, &recv, name, b.effect, inputs.len() - 1, span)?;
+            }
+            Check::Member(name.to_owned(), Box::new(b.clone()))
+        } else {
+            Check::Field(name.to_owned())
+        };
+        self.require(span, constraint, vec![recv, result.clone()]);
+        if let Some(labels) = method.as_mut().and_then(|b| b.labels.as_mut()) {
+            labels.remove(0);
+        }
+        Ok((result, method))
+    }
     fn call(&mut self, callee: &Expr, args: &[Arg], s: Range) -> Result<Y> {
         if let E::Name(n) = &callee.kind {
             if n.starts_with("__") && self.path.starts_with("std/") && self.find(n).is_none() {
@@ -135,19 +176,11 @@ impl Cx<'_> {
                 return self.trusted(n, &types, s);
             }
         }
-        let binding = match &callee.kind {
-            E::Name(n) => self.find(n),
-            E::Field(_, n) => self.method(n).map(|mut b| {
-                if let Some(labels) = &mut b.labels {
-                    if !labels.is_empty() {
-                        labels.remove(0);
-                    }
-                }
-                b
-            }),
-            _ => None,
+        let (ty, binding) = match &callee.kind {
+            E::Field(receiver, name) => self.member(receiver, name, Some(args), callee.span)?,
+            E::Name(n) => (self.expr(callee)?, self.find(n)),
+            _ => (self.expr(callee)?, None),
         };
-        let ty = self.expr(callee)?;
         if args.iter().any(|(l, _)| l.is_some()) {
             let labels = binding.as_ref().and_then(|b| b.labels.as_ref());
             for (i, (l, _)) in args.iter().enumerate() {
@@ -264,30 +297,7 @@ impl Cx<'_> {
                 }
             }
             E::Call(c, args) => self.call(c, args, s)?,
-            E::Field(x, n) => {
-                let recv = self.expr(x)?;
-                let result = self.fresh();
-                let field = self
-                    .fields(&self.norm(&recv))
-                    .is_some_and(|fs| fs.contains_key(n));
-                let cap = if let Some(method) = self.method(n).filter(|_| !field) {
-                    if let Y::Fn(inputs, _) = self.norm(&method.ty) {
-                        self.bind_method_effect(
-                            x,
-                            &recv,
-                            n,
-                            method.effect,
-                            inputs.len().saturating_sub(1),
-                            s,
-                        )?;
-                    }
-                    Check::Member(n.clone(), Box::new(method))
-                } else {
-                    Check::Field(n.clone())
-                };
-                self.require(s, cap, vec![recv, result.clone()]);
-                result
-            }
+            E::Field(x, n) => self.member(x, n, None, s)?.0,
             E::Index(x, k, d) => {
                 let recv = self.expr(x)?;
                 let key = self.expr(k)?;

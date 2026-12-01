@@ -44,6 +44,7 @@ function functionAt(tokens, i, kind) {
 
 export function libraryCompletions(library) {
     const items = [];
+    const methods = new Map();
     const source = library['std/prelude.rl'] ?? '';
     const tokens = lex(source).filter(t => !t.text.startsWith('//'));
     for (let i = 0; i < tokens.length; i++) {
@@ -52,7 +53,20 @@ export function libraryCompletions(library) {
         const k = i + (ext ? 2 : 1);
         if (tokens[k]?.text === 'fn') {
             const declaration = functionAt(tokens, k, ext ? 'method' : 'function');
-            if (declaration) items.push(declaration.item);
+            if (!declaration) continue;
+            const item = declaration.item;
+            const canonical = ext && methods.get(item.name);
+            if (canonical) {
+                for (const param of canonical.params) {
+                    if (!item.params.includes(param)) canonical.optional.add(param);
+                }
+            } else {
+                if (ext) {
+                    item.optional = new Set();
+                    methods.set(item.name, item);
+                }
+                items.push(item);
+            }
         } else if (['type', 'let'].includes(tokens[k]?.text) && tokens[k + 1]) {
             items.push(entry(tokens[k + 1].text, tokens[k].text === 'type' ? 'type' : 'binding'));
             // Variant constructors are exported with their type.
@@ -240,7 +254,7 @@ function resourceOptions(source, caret, token, path, resources) {
 
 function insertion(item, following) {
     const {name, params} = item;
-    const label = params ? name + '(' + params.join(', ') + ')' : name;
+    const label = params ? name + '(' + params.map(p => item.optional?.has(p) ? p + '?' : p).join(', ') + ')' : name;
     let insert = name, cursor = name.length;
     if (item.kind === 'method' && !/^\s*[({]/.test(following)) {
         insert += '()';

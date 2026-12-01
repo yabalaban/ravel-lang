@@ -1,6 +1,6 @@
 # Ravel language specification v0.1.0
 
-This specification defines Ravel v0.1.0. Sections 1–10 define the language and its host boundary. Section 11 defines the executable conformance tests.
+This specification defines Ravel v0.1.0. Sections 1–10 define the language and its host boundary. Section 11 defines the executable conformance tests. The post-release additions in §8 describe the current `main` toolchain, including standard-library extension call forms and inferred type holes in annotations.
 
 ## 1. Compilation unit
 
@@ -45,7 +45,7 @@ typeDecl    = "type" name ["<" csv(name) ">"] "="
               ( "{" csv(fieldType) "}" | ctor { "|" ctor } ) ;
 fieldType   = name ":" ty ;
 ctor        = name ["(" csv(ty) ")"] ;
-ty          = name ["<" csv(ty) ">"] | "{" csv(fieldType) "}"
+ty          = "_" | name ["<" csv(ty) ">"] | "{" csv(fieldType) "}"
             | "(" ty "," csv(ty) ")" | "fn" "(" [csv(ty)] ")" "->" ty ;
 fnDecl      = "fn" name "(" [csv(param)] ")" ["->" ty] block ;
 extDecl     = "extension" fnDecl ;
@@ -127,9 +127,9 @@ comb        = ("many" | "line" | "lines" | "section" | "sections" | "words")
 | Inference | Generate type and operation constraints from the body. Unify types including occurs-check. Generalize free type variables of immutable syntactic values that are absent from the enclosing type environment. Each use instantiates independently. |
 | Value restriction | Immutable literals, constructors of syntactic values, lambda, named match and grammar values are syntactic values. Captured cells, mutable bindings, and call results remain monomorphic. Recursive references have one type inside their definition. |
 | Overloads | Use receiver, arguments and expected result to select one applicable declaration. A shared spelling does not imply a common interface. Reject remaining ambiguity and unconstrained empty collections; the author may annotate. |
-| Function calls | Require exact arity. Arguments evaluate once in source order. Explicit labels match formal parameter names at those positions. A bound method evaluates its receiver once. |
+| Function calls | Require exact arity. Arguments evaluate once in source order. Explicit labels match formal parameter names at those positions. Standard-library extensions with reduced call forms follow §8. A bound method evaluates its receiver once. |
 
-Annotations are constraints and introduce no conversions. A function parameter pattern must match at every call or execution fails. Function types distinguish arities: fn((Int,Int)) takes one pair when followed by a result arrow, while fn(Int,Int) takes two arguments. No implicit casts. Type mismatch, unresolved names, writes through an immutable binding and unsupported operations are static errors. A type such as `Box<T>` may recursively contain values through variants or collections; each constructed runtime value is finite.
+In value and function annotations, each `_` represents a fresh inferred type. For example, `self: Counter<_>` requires the nominal counter type and lets its use constrain the key. Nominal type declarations must fully specify their field and payload types. Annotations are constraints and introduce no conversions. A function parameter pattern must match at every call or execution fails. Function types distinguish arities: fn((Int,Int)) takes one pair when followed by a result arrow, while fn(Int,Int) takes two arguments. No implicit casts. Type mismatch, unresolved names, writes through an immutable binding and unsupported operations are static errors. A type such as `Box<T>` may recursively contain values through variants or collections; each constructed runtime value is finite.
 
 ## 5. Evaluation and state
 
@@ -206,6 +206,21 @@ The compiler supplies scalar operations, checked storage access, grammar cursors
 ### Current prelude additions since v0.1.0
 
 `xs.fold(seed, step)` is a seeded left fold over any receiver that supports `for` iteration (§5). Given an item type `T` and seed type `S`, the callback has type `fn(S, T) -> S` and the result has type `S`. Evaluate the receiver, seed and callback once in call order. Start with the seed and call `step(state, item)` once per item in the receiver’s iteration order, passing each result to the next call. For an empty receiver return the seed without calling the callback. Callback failures abort the run at the failing operation.
+
+### Counters and stable ordering on main
+
+`counter(xs)` counts a finite iterable of hashable keys and returns the nominal type `Counter<K>`. Reading `c[k]` returns its integer frequency, or zero for an unseen key without inserting it. Counter subscripts are read-only: `c[k] = v`, compound writes and `c[k, default: v]` are compile-time errors. Map subscript semantics in §5 remain available for a mutable tally.
+
+| Operation | Result and order |
+|---|---|
+| `c.items()` | A list of distinct `(key, frequency)` pairs in the order each key first appeared. |
+| `c.most_common()`, `c.most_common(n)` | Pairs in decreasing frequency. Equal frequencies retain first-seen order, including ties at the cutoff. Omitting `n` returns all pairs. |
+| `xs.sort()`, `xs.sort(key: f)` | A new list of input items in ascending order. The default key is the identity function. Equal keys preserve the source iteration order. |
+| `xs.sort(first: n)`, `xs.sort(key: f, first: n)` | The same first `n` items as the full stable ordering. A cutoff larger than the input length returns all items. Sorting leaves the receiver unchanged. |
+
+The limit for either operation must be a nonnegative `Int`; a negative limit fails at runtime and zero returns an empty list. For a positive sort limit or an unlimited sort, compute the key once per source item in iteration order. For a zero limit, make no key calls. Sort keys must have the same ordered type: `Int`, `Char` or `Text` (§4). To rank pairs by decreasing frequency, pass the unary key `match { (_, freq) => -freq; }`.
+
+In the trusted source standard library, a family of extension call forms declares the full signature first. A reduced signature retains an ordered subset of its parameters after the receiver. Unlabeled arguments bind positionally starting at the first canonical parameter. Explicit labels identify which parameters remain in a reduced call. Thus `xs.sort(f)` supplies the key and `xs.sort(first: n)` omits it. `xs.sort(n)` does not select `first` by argument type. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name.
 
 ## 9. Failure and diagnostics
 

@@ -18,4 +18,4 @@ For a receiver of items of type `T`, the seed determines the state type `S`. The
 
 A loop with a mutable binding expresses this operation directly. A `collect` loop also lets the author inspect intermediate states, at the cost of storing them. An explicit seed makes empty input meaningful and lets a tuple accumulate a sequence of turns.
 
-The [dial example](../../examples/dial-rotations/) and [conformance projects](../../scripts/conformance/projects.mjs) exercise the operation in native and Wasm hosts. The extension ships as Ravel source and works with the v0.1.0 compiler when supplied the current prelude.
+The [dial example](../../examples/dial-rotations/) and [conformance projects](../../scripts/conformance/projects.mjs) exercise the operation in native and Wasm hosts. The v0.1.0 compiler can run this extension when supplied the [fold-era prelude at `9a5952a`](https://github.com/yabalaban/ravel-lang/blob/9a5952a/std/prelude.rl). For the current prelude, use the matching compiler built from `main`.

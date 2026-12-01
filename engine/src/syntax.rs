@@ -388,7 +388,9 @@ impl Parser {
     fn ty(&mut self) -> Result<Ty> {
         self.lines();
         let start = self.start();
-        let kind = if self.eat("fn") {
+        let kind = if self.eat("_") {
+            T::Named("_".into(), vec![])
+        } else if self.eat("fn") {
             self.need("(")?;
             let args = self.many_csv(")", Self::ty)?;
             self.need("->")?;

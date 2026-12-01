@@ -212,10 +212,14 @@ impl Cx<'_> {
             .cloned()
     }
     fn method(&self, n: &str) -> Option<Binding> {
+        // An explicit import shadows the entire prelude extension family.
+        let base = n.split_once('/').map_or(n, |(base, _)| base);
         self.scopes
             .iter()
             .rev()
-            .find_map(|s| s.methods.get(n))
+            .find(|scope| scope.methods.contains_key(base))?
+            .methods
+            .get(n)
             .cloned()
     }
     fn typename(&self, n: &str) -> Option<String> {

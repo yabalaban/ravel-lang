@@ -6,6 +6,8 @@ const bool = v => ({Bool: v});
 const text = v => ({Text: v});
 const list = (...items) => ({List: items});
 const tuple = (...items) => ({Tuple: items});
+const ints = (...xs) => list(...xs.map(int));
+const intPairs = (...xs) => list(...xs.map(([a, b]) => tuple(int(a), int(b))));
 const record = fields => ({Record: {type: null, fields}});
 const answers = (...values) => ({parts: values.map((value, i) => ({label: String(i + 1), value}))});
 const run = (expect, resources = {}) => ({resources, expect});
@@ -259,5 +261,74 @@ part 9 = pairs.fold(0, append_value)`, run(answers(...[7, 0, 4123, 3, 6, 567, 1,
 part 1 = [1, 2, 0].fold(12, step)`, run(errRun('arithmetic', at(3)))),
         staticCase('E35', 'fold callback result must match the seed', 'part 1 = [1].fold(0, (s, x) => true)', 'type', at(1)),
         staticCase('E36', 'fold callback takes two arguments', 'part 1 = [1].fold(0, s => s)', 'type', at(1)),
+        project('Order01', 'counter lookup and stable frequency ranking', `let counts = counter([7, 2, 9, 2, 7, 9, 2, 4])
+part 1 = counts[2]
+part 2 = counts[99]
+part 3 = counts.items()
+part 4 = counts.most_common()
+part 5 = counts.most_common(2)
+part 6 = counts.most_common(0)`, run(answers(int(3), int(0),
+            intPairs([7, 2], [2, 3], [9, 2], [4, 1]),
+            intPairs([2, 3], [7, 2], [9, 2], [4, 1]),
+            intPairs([2, 3], [7, 2]), list()))),
+        project('Order02', 'identity sort with optional prefix preserves input', `var xs = [5, -2, 9, -2, 1]
+part 1 = xs.sort()
+part 2 = xs.sort(first: 2)
+part 3 = xs.sort(first: 0)
+part 4 = xs.sort(first: 99999999999999999999999999)
+part 5 = xs`, run(answers(ints(-2, -2, 1, 5, 9), ints(-2, -2), list(),
+            ints(-2, -2, 1, 5, 9), ints(5, -2, 9, -2, 1)))),
+        project('Order03', 'key sort accepts labeled and positional callback forms', `let pairs = [(4, 8), (1, 7), (3, 7), (6, 8), (9, 7)]
+let by_second = match { (_, n) => n; }
+part 1 = pairs.sort(key: by_second, first: 2)
+part 2 = pairs.sort(by_second, 2)
+part 3 = pairs.sort(key: by_second)
+part 4 = pairs.sort(by_second)`, run(answers(
+            intPairs([1,7],[3,7]), intPairs([1,7],[3,7]),
+            intPairs([1,7],[3,7],[9,7],[4,8],[6,8]),
+            intPairs([1,7],[3,7],[9,7],[4,8],[6,8])))),
+        project('Order04', 'Char and Text keys use scalar ordering', `let words = ["🙂z", "λ", "🙂a", "𐀀", "Ａ"]
+part 1 = words.sort()
+part 2 = words.sort(key: word => word[0])
+part 3 = words.sort(key: word => word[0], first: 4)`, run(answers(
+            list(...['λ','Ａ','𐀀','🙂a','🙂z'].map(text)),
+            list(...['λ','Ａ','𐀀','🙂z','🙂a'].map(text)),
+            list(...['λ','Ａ','𐀀','🙂z'].map(text))))),
+        project('Order05', 'zero skips sort keys and positive prefixes visit the snapshot once', `var xs = [5, 2, 8, 3]
+var seen: List<Int> = []
+fn by_parity(n: Int) {
+    seen.push(n)
+    xs.push(11)
+    n % 2
+}
+part 1 = xs.sort(key: by_parity, first: 0)
+part 2 = seen
+part 3 = xs.sort(key: by_parity, first: 2)
+part 4 = seen
+part 5 = xs`, run(answers(list(), list(), ints(2,8), ints(5,2,8,3), ints(5,2,8,3,11,11,11,11)))),
+        project('Order06', 'negative sort limit fails fast', 'part 1 = [1,2].sort(first: -1)', run(errRun('requirement'))),
+        staticCase('Order07', 'keyed sort rejects unorderable keys', 'part 1 = [3,2].sort(key: n => [n])', 'type', at(1)),
+        staticCase('Order08', 'sort limit must be Int', 'part 1 = [3,2].sort(first: "2")', 'type', at(1)),
+        project('Order09', 'record function named sort remains callable', `let data = { sort: n => n + 4 }
+part 1 = data.sort(6)`, run(answers(int(10)))),
+        project('Order10', 'counter lookup keeps ordinary maps strict', `let cs = counter([1,2])
+let d: Map<Int,Int> = {}
+part 1 = cs[3]
+part 2 = d[3]`, run(errRun('key', at(4)))),
+        staticCase('Order11', 'identity sort rejects unorderable elements', 'part 1 = [[1],[2]].sort()', 'type', at(1)),
+        await example('Order13', 'signal-ranking',
+            run(answers(int(8), int(-2)), {'readings.txt':'9\n-1\n9\n-1\n2\n2\n'})),
+        project('Order14', 'negative frequency limit fails fast',
+            'part 1 = counter([2,3]).most_common(-1)', run(errRun('requirement'))),
+        staticCase('Order15', 'unlabeled single argument supplies the sort key',
+            'part 1 = [9,8,7].sort(2)', 'type', at(1)),
+        project('Order16', 'bound sort keeps its canonical positional call form',
+            'let order = [1,4,8].sort\npart 1 = order(n => -n, 2)', run(answers(ints(8,4)))),
+        staticCase('Order17', 'counter subscripts reject writes even through a var',
+            'var counts = counter([1])\ncounts[1] = 7', 'type', at(2)),
+        staticCase('Order18', 'counter subscripts reject compound writes',
+            'var counts = counter([1])\ncounts[1] += 1', 'type', at(2)),
+        staticCase('Order19', 'counter subscripts cannot override the zero fallback',
+            'part 1 = counter([1])[9, default: 7]', 'type', at(1)),
     ];
 }
