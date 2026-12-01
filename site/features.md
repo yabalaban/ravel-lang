@@ -22,7 +22,7 @@ let vertical = pattern { "fold x=" int; }
 
 A repeated pattern must consume input on each successful iteration. A whole-text parse of `01,2oops` with `point` fails at the first `o`. Diagnostics for resource text include its filename, line, and column. A pattern clause can construct a value from its captures, as in `"pulse(" n=int ")" => Pulse(n);`.
 
-[Pattern source](https://github.com/yabalaban/ravel-lang/blob/main/std/syntax/pattern.rl) · [Open Beacon tape in the playground](index.html?example=beacon-tape#playground) · [Specification · Text recognition](spec.html#7-text-recognition)
+[Pattern source](library-syntax-pattern.html) · [Open Beacon tape in the playground](index.html?example=beacon-tape#playground) · [Specification · Text recognition](spec.html#7-text-recognition)
 
 ## Match
 
@@ -40,7 +40,7 @@ The result is a unary function. If an input such as `fold z=3` matches no arm, t
 
 Patterns can also unpack structured values. [Assembly interpreter](examples.html#assembly) combines a constructor and a named match in `Add(dst, read(n))`. The outer pattern recognizes the instruction. The inner match resolves a literal or register operand and binds its numeric value to `n`.
 
-[Match source](https://github.com/yabalaban/ravel-lang/blob/main/std/syntax/match.rl) · [Open Paper folds in the playground](index.html?example=paper-folds#playground) · [Specification · Pattern selection](spec.html#6-pattern-selection)
+[Match source](library-syntax-match.html) · [Open Paper folds in the playground](index.html?example=paper-folds#playground) · [Specification · Pattern selection](spec.html#6-pattern-selection)
 
 ## Standard library
 
@@ -88,7 +88,7 @@ part 1 = readings.select { Some(n) where n > 0 => n * 2 }.take(2)
 
 For one optional value, use `if case Some(n) = value { … }`. To pull successive values until the first mismatch, use `while case Some(n) = next() { … }`. In both forms the binding belongs to the successful body.
 
-[Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Standard library source guide](https://github.com/yabalaban/ravel-lang/blob/main/std/README.md)
+[Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Standard library source guide](library.html)
 
 ## Type declarations
 
@@ -103,7 +103,7 @@ part 1 = board[(1, 0)]
 
 The standard library uses this same syntax for `List<T>` and `Map<K,V>`. A declaration such as `type Grid<T> = opaque { rows: List<List<T>> }` instead gives the type its own identity. Only the grid module can construct that record or access its rows directly. Its public constructor checks that every row has the same width.
 
-[Array](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/array.rl) · [Map](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/map.rl) · [Set](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/set.rl) · [Grid declaration](https://github.com/yabalaban/ravel-lang/blob/main/std/grid/grid.rl) · [Specification · Types and bindings](spec.html#4-types-and-bindings)
+[Array](library-collections-array.html) · [Map](library-collections-map.html) · [Set](library-collections-set.html) · [Grid declaration](library-grid-grid.html) · [Specification · Types and bindings](spec.html#4-types-and-bindings)
 
 ## Function arguments
 

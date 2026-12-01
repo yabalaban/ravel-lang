@@ -30,10 +30,12 @@ def site():
 
 
 def check_docs(docs, base):
-    nav = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
+    nav = {"tour": "Tour", "guide": "How-to", "features": "Features", "library": "Library", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
     page_ids, links = {}, []
-    examples = docs.request.get(urljoin(base, "bundle.json")).json()["examples"]
-    for slug in ("index", *nav, "embedding", "release"):
+    bundle = docs.request.get(urljoin(base, "bundle.json")).json()
+    examples = bundle["examples"]
+    modules = {"library-" + path[4:-3].replace("/", "-"): source for path, source in bundle["library"].items()}
+    for slug in ("index", *nav, "embedding", "release", *modules):
         url = urljoin(base, f"{slug}.html")
         docs.goto(url)
         menu = docs.get_by_role("navigation", name="Main")
@@ -42,7 +44,11 @@ def check_docs(docs, base):
         expect(docs.locator("h1")).to_have_count(1)
         if slug in nav:
             expect(menu.locator('[aria-current="page"]')).to_have_text(nav[slug])
-        if slug not in ("index", "ide", "aoc"):
+        if slug in modules:
+            expect(menu.locator('[aria-current="location"]')).to_have_text("Library")
+            assert docs.locator(".module-source pre code").text_content() == modules[slug]
+            assert docs.evaluate("document.documentElement.scrollWidth <= innerWidth"), slug
+        elif slug not in ("index", "ide", "aoc"):
             title = docs.locator("h1")
             expect(docs).to_have_title(f"{title.inner_text()} · Ravel")
             assert title.bounding_box()["y"] < docs.locator(".contents").bounding_box()["y"]
@@ -136,6 +142,7 @@ with site() as base, sync_playwright() as playwright:
         ("tour-readings", "Part 1: 98\nPart 2: 1", "90", "9", "Part 1: 17\nPart 2: 1"),
         ("tour-recognition", "Part 1: 3\nPart 2: 10", "pulse(?)", "pulse(5)", "Part 1: 3\nPart 2: 15"),
         ("tour-dispatch", "Part 1: 7", "    _ => 0;\n", "", "[run/match]"),
+        ("tour-concepts", "Part 1: (3, 15)\nPart 2: (3, 18)", "5..8", "5..5", "Part 2: (0, 0)"),
         ("tour-relays", "Part 1: Some(9)\nPart 2: None", '"island";', '"ridge" -> "island";', "Part 2: Some(9)"),
     ]
     for key, answer, old, new, changed in lessons:

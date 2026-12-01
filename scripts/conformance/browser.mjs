@@ -22,7 +22,8 @@ async function chromePath() {
 async function connectDebugger(process) {
     const endpoint = await new Promise((resolve, reject) => {
         let log = '';
-        const timer = setTimeout(() => reject(Error('Chromium did not open a debugger: ' + log)), 15000);
+        // A cold hosted runner can take longer to start Chrome than to run a project.
+        const timer = setTimeout(() => reject(Error('Chromium did not open a debugger: ' + log)), 60000);
         process.once('exit', code => { clearTimeout(timer); reject(Error('Chromium exited (' + code + '): ' + log)); });
         process.once('error', error => { clearTimeout(timer); reject(error); });
         process.stderr.on('data', chunk => {
@@ -113,7 +114,7 @@ export async function offlineBrowser(compilerPath) {
     await once(server, 'listening');
     const profile = await mkdtemp(join(tmpdir(), 'ravel-chromium-'));
     const chrome = spawn(binary, ['--headless', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-        '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], {stdio:['ignore','ignore','pipe']});
+        '--no-first-run', '--disable-background-networking', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], {stdio:['ignore','ignore','pipe']});
     const exited = once(chrome, 'exit').catch(() => {});
     let cdp;
     async function close() {

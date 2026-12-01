@@ -54,6 +54,7 @@ TOUR_LESSONS = {
     "readings": "Values and answers",
     "recognition": "Recognize a reading",
     "dispatch": "Match a reading with a text pattern",
+    "concepts": "Describe a traversal with a concept",
     "relays": "Follow a pulse through a network",
 }
 HOW_TO = {
@@ -73,7 +74,7 @@ OLD_IDS = {
         "find-every-tile-on-a-shortest-path": "choose-a-graph-search",
     },
 }
-NAV = {"tour": "Tour", "guide": "How-to", "features": "Features", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
+NAV = {"tour": "Tour", "guide": "How-to", "features": "Features", "library": "Library", "examples": "Examples", "spec": "Specification", "ide": "IDE", "aoc": "AoC"}
 
 
 def markdown(text):
@@ -122,7 +123,7 @@ def highlight_examples(body):
 
 def page(slug, body):
     def page_link(key, label):
-        current = ' aria-current="page"' if key == slug else ''
+        current = ' aria-current="page"' if key == slug else (' aria-current="location"' if key == 'library' and slug.startswith('library-') else '')
         return f'<a href="{key}.html"{current}>{label}</a>'
 
     links = "".join(page_link(key, label) for key, label in NAV.items())
@@ -132,6 +133,8 @@ def page(slug, body):
     if slug in ("ide", "aoc"):
         extra_style = f'<link rel="stylesheet" href="{workspace_style}">'
         body += f'<script type="module" src="{workspace_url}"></script>'
+    elif slug.startswith("library-"):
+        body = f'<article class="module-source">{body}</article>'
     elif slug != "index":
         contents = toc(body)
         for current, previous in OLD_IDS.get(slug, {}).items():
@@ -175,7 +178,7 @@ def collect_bundle():
     library = {p.relative_to(ROOT).as_posix(): p.read_text() for p in sorted((ROOT / "std").rglob("*.rl"))}
     (OUT / "stdlib.json").write_text(json.dumps(library, ensure_ascii=False))
     (OUT / "bundle.json").write_text(json.dumps(dict(examples=examples, library=library), ensure_ascii=False))
-    return examples
+    return examples, library
 
 
 def examples_page(examples):
@@ -205,7 +208,21 @@ def lesson_page(filename, examples):
     return markdown(re.sub(r"^\{\{program:([a-z-]+)\}\}$", program, text, flags=re.MULTILINE))
 
 
-examples = collect_bundle()
+def library_pages(library):
+    paths = {path.removeprefix("std/"): "library-" + path[4:-3].replace("/", "-") for path in library}
+    guide = (ROOT / "std/README.md").read_text()
+    guide = re.sub(r"\]\(([^)]+\.rl)\)", lambda m: "](" + paths[m[1]] + ".html)", guide)
+    page("library", markdown(guide))
+    for relative, slug in paths.items():
+        path = "std/" + relative
+        body = ('<a href="library.html">← Standard library</a>'
+                f'<h1>{escape(relative)}</h1>'
+                f'<p><code>{escape(path)}</code> · <a href="https://github.com/yabalaban/ravel-lang/blob/main/{escape(path)}">View on GitHub</a></p>')
+        page(slug, body + code(library[path], "rl"))
+
+
+examples, library = collect_bundle()
+library_pages(library)
 page("tour", lesson_page("tour.md", examples))
 page("features", markdown((SITE / "features.md").read_text()))
 starter_key = "tour-recognition"
@@ -216,10 +233,10 @@ page("index", home.replace("{{starter-source}}", escape(starter["sources"]["main
 page("guide", lesson_page("guide.md", examples))
 page("examples", examples_page(examples))
 spec = (ROOT / "SPEC.md").read_text().replace("](evolution/", "](https://github.com/yabalaban/ravel-lang/blob/main/evolution/")
-page("spec", markdown(spec))
+page("spec", markdown(spec.replace("https://github.com/yabalaban/ravel-lang/blob/main/std/README.md", "library.html")))
 embedding = (ROOT / "docs/embedding.md").read_text()
 embedding = embedding.replace("../web/compiler.mjs", "compiler.mjs").replace("../SPEC.md", "spec.html")
-page("embedding", markdown(embedding))
+page("embedding", markdown(embedding.replace("../std/README.md", "library.html")))
 release = (ROOT / "docs/releases/v0.1.0.md").read_text()
 release = re.sub(r"\.\./\.\./examples/([\w-]+)/", r"examples.html#\1", release)
 release = release.replace("https://yabalaban.github.io/ravel-lang/guide.html", "guide.html").replace("../embedding.md","embedding.html")

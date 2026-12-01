@@ -2,7 +2,7 @@ import {readLibrary} from './stdlib.mjs';
 import assert from 'node:assert/strict';
 import {vscodeGrammar} from './vscode-grammar.mjs';
 import {highlight, highlightVocabulary} from '../site/highlight.mjs';
-import {completions, fragmentTargets, libraryCompletions} from '../ide/completion.mjs';
+import {completions, fragmentTargets, libraryCompletions, moduleImports} from '../ide/completion.mjs';
 
 const standard = await readLibrary();
 const library = libraryCompletions({...standard, 'std/other.rl': 'export fn hidden_helper() { 1 }'});
@@ -64,6 +64,20 @@ assert.equal(insert('#resource("in|) + 1', 'input.txt'), '#resource("input.txt"|
 assert.equal(insert('#resource("./da|")', 'data/readings.txt'), '#resource("./data/readings.txt|")');
 assert.equal(insert('#resource("|")', '../input.txt', {path:'lib/read.rl'}), '#resource("../input.txt|")');
 assert.equal(insert('#resource("da|")', 'data/part"2".txt'), '#resource("data/part\\"2\\".txt|")');
+
+assert.deepEqual(moduleImports(String.raw`import { score } from "./a\"\u{3bb}.rl"`),
+    [{path:'./a"λ.rl', names:['score']}]);
+const imports = {sources: {...standard, 'main.rl':'', 'lib/nested.rl':'', 'lib/local.rl':''}, path:'lib/nested.rl'};
+assert.equal(insert('import { bfs } from "std/graph/b|', 'std/graph/bfs.rl', imports),
+    'import { bfs } from "std/graph/bfs.rl"|');
+assert.equal(insert('export import { Grid } from "std/grid/g|rid.rl"', 'std/grid/grid.rl', imports),
+    'export import { Grid } from "std/grid/grid.rl|"');
+assert.equal(insert('import { x } from "./lo|', 'local.rl', imports), 'import { x } from "./local.rl"|');
+assert.equal(insert('import { x } from "../ma|', '../main.rl', imports), 'import { x } from "../main.rl"|');
+assert.deepEqual(names('import { x } from "./|', imports), ['local.rl']);
+assert.deepEqual(names('import { x } from "std/runtime/|', imports), []);
+assert.deepEqual(names('let text = "std/graph/|', imports), []);
+assert.deepEqual(names('// import { bfs } from "std/graph/|', imports), []);
 
 assert.deepEqual(names('// #resource("in|'), []);
 assert.deepEqual(names('let unused = "some // win|'), []);

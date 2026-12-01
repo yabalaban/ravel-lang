@@ -7,12 +7,12 @@ const itemKind = {
     binding: kinds.Variable, import: kinds.Reference, keyword: kinds.Keyword,
     type: kinds.Class, constructor: kinds.Constructor, field: kinds.Field,
     function: kinds.Function, method: kinds.Method, pattern: kinds.Function,
-    fragment: kinds.TypeParameter, syntax: kinds.Keyword, receiverSyntax: kinds.Method, label: kinds.Field, resource: kinds.File,
+    fragment: kinds.TypeParameter, syntax: kinds.Keyword, receiverSyntax: kinds.Method, label: kinds.Field, resource: kinds.File, module: kinds.Module,
 };
 
 function asItem(option, range) {
     const item = new vscode.CompletionItem(option.label, itemKind[option.kind]);
-    item.filterText = option.kind === 'resource' ? option.insert : option.name;
+    item.filterText = ['resource', 'module'].includes(option.kind) ? option.insert : option.name;
     item.range = range;
     if (option.cursor === option.insert.length) {
         item.insertText = option.insert;
@@ -66,6 +66,19 @@ async function activate(context) {
             const folder = vscode.workspace.getWorkspaceFolder(document.uri);
             const path = folder ? posix.relative(folder.uri.path, document.uri.path) : document.uri.path;
             const resources = Object.create(null);
+            let modulePaths;
+            if (/\bfrom\s*"(?:\\[^\r\n]|[^"\\\r\n])*$/.test(source.slice(0, caret))) {
+                modulePaths = Object.keys(sources);
+                if (folder) {
+                    const files = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*.rl'),
+                        '**/{.git,node_modules,target,_site}/**', undefined, token);
+                    if (token.isCancellationRequested) return;
+                    for (const file of files) {
+                        const name = posix.relative(folder.uri.path, file.path);
+                        if (!name.startsWith('std/')) modulePaths.push(name);
+                    }
+                }
+            }
             if (folder && /#resource\s*\(\s*"(?:\\[^\r\n]|[^"\\\r\n])*$/.test(source.slice(0, caret))) {
                 const files = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*'),
                     '**/{.git,node_modules,target,_site}/**', undefined, token);
@@ -77,7 +90,7 @@ async function activate(context) {
             const explicit = trigger.triggerKind === vscode.CompletionTriggerKind.Invoke;
             const modules = folder ? await importedSources(folder, path, source, token) : {};
             if (token.isCancellationRequested) return;
-            const result = completions({source, caret, path, resources, sources:modules, library, explicit});
+            const result = completions({source, caret, path, resources, sources:{...sources, ...modules}, modulePaths, library, explicit});
             if (!result) return;
             const range = new vscode.Range(document.positionAt(result.from), document.positionAt(result.to));
             return result.items.map(option => asItem(option, range));

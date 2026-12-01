@@ -24,6 +24,8 @@ In the [IDE](ide.html), type `readings.wi` in the starter program. Choose `windo
 
 For a Ravel-specific example, define `let point = pattern { x=int "," y=int; }` and `let p = "3,5".parse { point }`. Typing `p.` offers the captured fields `x` and `y`. Inside `readings.sort(fi`, accepting `first:` inserts the label and a space. Inside `order { des`, completion offers `descending`. Signatures and ordering clauses come from the standard-library source. The compiler checks the receiver and arguments when you run.
 
+When writing an import, type `import { bfs } from "std/graph/` and select `std/graph/bfs.rl`. Accepting the suggestion completes the quoted path. Type `./` to see modules alongside the current source file. Both the IDE and VS Code read standard paths from their bundled library. [Browse the module index](library.html).
+
 ## Resize the workspace
 
 Drag the divider between two panes to give the puzzle, editor, output or locals more room. You can also focus a divider with **Tab** and adjust it with the arrow keys. Double-click a divider to restore its original position. The IDE and AoC remember their own sizes across visits.

@@ -2,7 +2,7 @@
 
 Ravel is a small programming language with exact integers, composable text patterns, and a standard library written in Ravel. Use the same pattern to parse input, match a value, or select items from a collection. Programs run locally or in the browser with the same Rust compiler and Ravel standard library.
 
-**[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [AoC workspace](https://yabalaban.github.io/ravel-lang/aoc.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md) · [Standard library source](std/README.md)**
+**[IDE](https://yabalaban.github.io/ravel-lang/ide.html) · [AoC workspace](https://yabalaban.github.io/ravel-lang/aoc.html) · [Try Ravel in your browser](https://yabalaban.github.io/ravel-lang/) · [Tour](https://yabalaban.github.io/ravel-lang/tour.html) · [How-to](https://yabalaban.github.io/ravel-lang/guide.html) · [Features](https://yabalaban.github.io/ravel-lang/features.html) · [Examples](https://yabalaban.github.io/ravel-lang/examples.html) · [Specification](SPEC.md) · [Library reference](https://yabalaban.github.io/ravel-lang/library.html)**
 
 ```rl
 let depths = #resource("depths.txt").parse { lines { int } }
@@ -14,7 +14,7 @@ part 2 = rises(depths.windows(3).map(sum))
 
 ## Run the examples
 
-For syntax highlighting and completions in desktop VS Code, download [Ravel for VS Code](https://yabalaban.github.io/ravel-lang/ravel-language.vsix) and choose **Extensions: Install from VSIX…** in the Command Palette. Open any `.rl` file.
+For syntax highlighting and completions in desktop VS Code, download [Ravel for VS Code](https://yabalaban.github.io/ravel-lang/ravel-language.vsix) and choose **Extensions: Install from VSIX…** in the Command Palette. Open a folder with `.rl` files, then type `import { bfs } from "std/graph/` to complete the module path. [Extension guide](editors/vscode/README.md) · [Library source guide](std/README.md)
 
 In the VS Code integrated terminal, run `target/release/ravel run examples/depths/main.rl` from the checkout, or use the absolute path to the binary in another workspace.
 
