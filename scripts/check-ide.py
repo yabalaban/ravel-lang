@@ -11,6 +11,11 @@ from playwright.sync_api import expect, sync_playwright
 
 
 def check_completion(page, editor):
+    editor.fill('import { bfs } from "std/graph/b')
+    editor.press("End")
+    editor.press("Control+Space")
+    page.get_by_role("option", name="std/graph/bfs.rl", exact=True).click()
+    expect(editor).to_have_value('import { bfs } from "std/graph/bfs.rl"')
     options = page.get_by_role("listbox", name="Completions")
     editor.fill("let xs = [1, 2]\npart 1 = xs")
     editor.press("End")

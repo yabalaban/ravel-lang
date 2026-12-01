@@ -1,6 +1,6 @@
 # Tour
 
-A radio receiver has recorded four readings. One arrived while the receiver was muted. Start with the numbers, recover them from a noisy tape, then work out which readings the listener actually heard. Each of the five stops gives you a complete program to run and one change to try.
+A radio receiver has recorded four readings. One arrived while the receiver was muted. Start with the numbers, recover them from a noisy tape, then work out which readings the listener actually heard. Each stop gives you a complete program to run and one change to try.
 
 ## Values and answers
 
@@ -41,6 +41,16 @@ The real tape also contains `quiet()` and `listen()`. Give each recognized event
 Open `tape.txt` in the playground. The four pulses carry `7, 90, 3, -2`. Part 1 uses `select { Pulse(n) => n }` to feed only pulse readings to `sum`, giving **98**. Part 2 walks the same events in order. The guard `where listening` adds a pulse only while the receiver is on. The wildcard skips the muted `90`, giving **8**. The browser supplies this input through `#resource`.
 
 > **Try it.** Replace the first `quiet()` in the input with `listen()`. Both answers become **98**. The source and its pattern stay the same.
+
+## Describe a traversal with a concept
+
+`summary` needs two things from its input. It asks for a length and a traversal of integers. Name those requirements once with `concept`. An array of readings and a half-open integer range both satisfy them.
+
+{{program:tour-concepts}}
+
+The two answers are **(3, 15)** and **(3, 18)**. The import shows where the collection concepts live. The shipped prelude also makes them available automatically.
+
+> **Try it.** Change `5..8` to `5..5`. The empty range gives **(0, 0)**.
 
 ## Follow a pulse through a network
 

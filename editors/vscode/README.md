@@ -7,12 +7,16 @@ Open a folder containing `.rl` files. The extension highlights Ravel source and 
 | `readings.sel` | `select { … }` with the cursor inside the braces |
 | `order { des` | `descending` from the library’s ordering clauses |
 | `readings.sort(fi` | The named argument `first: ` |
+| `import { bfs } from "std/graph/` | The published graph module paths, including `std/graph/bfs.rl` |
+| `import { doubled } from "./` | Ravel modules relative to the current file |
 | `#resource("` | Input paths relative to the current module |
 | `syntax choose { value=te` | The imported `text_pattern` syntax fragment |
 | `matc` | `match value { … }` with the cursor at the subject, or `match { … }` with the cursor inside the braces |
 | `patt` | `pattern { … }` for a reusable text recognizer |
 | `let counts: Ordered` | The core storage type `OrderedMap` |
 | `type Rows<T> = al` | The contextual keyword `alias`, as in `type Rows<T> = alias Array<T>` |
+
+The extension bundles the same standard-library source as the browser compiler. Browse a module and its imports in the [library reference](https://yabalaban.github.io/ravel-lang/library.html).
 
 Type names come from the six core types and the exports of the bundled Ravel prelude. For example, `Text` and `Pattern<T>` are opaque records declared in Ravel source. Syntax fragments appear in clause captures, optional subject positions such as `syntax choose [expr]`, and fragment declarations. Locally declared and explicitly imported fragments work in those positions too.
 

@@ -18,9 +18,9 @@ Set `RAVEL_CHROME` to a Chrome or Chromium executable if it is outside your PATH
 2. The native CLI runs programs and emits independent Wasm executables. The ABI tests instantiate those executables with zero imports and compare their output with fixture answers.
 3. The differential suite compiles source bundles inside Chromium with the network disabled. It runs the resulting executables, compares them with native runs and native-built modules, and validates positive and negative outcomes against an independent expectation.
 4. Seeded cases compare exact Ravel arithmetic expressions against a JavaScript BigInt oracle, and weighted shortest paths and optimal-state unions against a Bellman–Ford oracle.
-5. The Pages workflow runs the release gate before publishing documentation from main.
+5. The Pages workflow exercises the IDE and playground in Chromium, checks the runnable tour and all published library sources, and packages the VS Code extension before deployment. The local browser checks are `python3 scripts/check-ide.py` and `python3 scripts/check-playground.py` after the release gate builds the site.
 
-The [conformance table](SPEC.md#11-conformance) defines the v0.1.0 contract. The [test projects](scripts/conformance/projects.mjs) specify executable inputs and expected observations. See the [release notes](docs/releases/v0.1.0.md) for the recorded run.
+The [conformance table](SPEC.md#11-conformance) defines the current development contract. The [test projects](scripts/conformance/projects.mjs) specify executable inputs and expected observations. See the [release notes](docs/releases/v0.1.0.md) for the recorded run.
 
 ## Following releases
 

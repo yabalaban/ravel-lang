@@ -90,6 +90,20 @@ function syntaxItem(tokens, i) {
     return {...entry(name, receiver ? 'receiverSyntax' : 'syntax'), starters, captures, passthrough, subject};
 }
 
+// Filenames can contain a quote or a Unicode scalar escape in Ravel source.
+function importPath(token) {
+    if (!token || !/^"(?:[^"\\\r\n]|\\(?:["\\nrt]|u\{[a-fA-F0-9]{1,6}\}))*"$/.test(token)) return null;
+    let valid = true;
+    const path = token.slice(1, -1).replace(/\\(u\{([a-fA-F0-9]+)\}|.)/g, (_, escape, hex) => {
+        if (!hex) return {n:'\n', r:'\r', t:'\t'}[escape] ?? escape;
+        const scalar = parseInt(hex, 16);
+        if (scalar <= 0x10ffff && (scalar < 0xd800 || scalar > 0xdfff)) return String.fromCodePoint(scalar);
+        valid = false;
+        return '';
+    });
+    return valid ? path : null;
+}
+
 // Read imports without evaluating a project; only their explicitly selected exports enter scope.
 export function moduleImports(source) {
     const imports = [];
@@ -99,8 +113,9 @@ export function moduleImports(source) {
         if (tokens[i]?.text !== 'import' || tokens[i + 1]?.text !== '{') break;
         const names = group(tokens, i + 1);
         const file = names && tokens[names.end + 2]?.text;
-        if (tokens[names?.end + 1]?.text !== 'from' || !file?.endsWith('"') || !file.startsWith('"')) break;
-        imports.push({path: file.slice(1, -1), names: names.pieces.map(piece => piece[0].text)});
+        const path = importPath(file);
+        if (tokens[names?.end + 1]?.text !== 'from' || !path) break;
+        imports.push({path, names: names.pieces.filter(piece => piece.length).map(piece => piece[0].text)});
         i = names.end + 3;
         if (tokens[i]?.text === ';') i++;
     }
@@ -177,8 +192,8 @@ export function libraryCompletions(library, entryPath = 'std/prelude.rl') {
             if (tokens[i + 1]?.text === 'import') {
                 const names = group(tokens, i + 2);
                 const target = names && tokens[names.end + 2]?.text;
-                if (!target?.startsWith('"')) continue;
-                const file = target.slice(1, -1);
+                const file = importPath(target);
+                if (!file) continue;
                 const resolved = resolveImport(path, file);
                 if (!resolved) continue;
                 const selected = new Set(names.pieces.map(piece => piece[0]?.text));
@@ -350,7 +365,8 @@ function scopeAt(tokens, source, caret, path, sources, library) {
             const names = group(tokens, i + 1);
             if (names) {
                 const target = tokens[names.end + 2]?.text;
-                const module = target?.startsWith('"') && resolveImport(path, target.slice(1,-1));
+                const file = importPath(target);
+                const module = file && resolveImport(path, file);
                 if (module === 'std/runtime/intrinsics.rl' && !path.startsWith('std/')) {
                     i = names.end;
                     continue;
@@ -483,23 +499,29 @@ function relativePath(module, resource) {
     return '../'.repeat(base.length - shared) + target.slice(shared).join('/');
 }
 
-function resourceOptions(source, caret, token, path, resources) {
+function pathOptions(source, caret, token, path, files, kind) {
     const from = token.at + 1;
     const escaped = source.slice(from, caret);
-    const prefix = escaped.startsWith('./') ? escaped.slice(2) : escaped;
+    const relative = escaped.startsWith('./');
+    const prefix = relative ? escaped.slice(2) : escaped;
     const right = source.slice(caret);
     const quotedTail = right.match(/^(?:\\[^\r\n]|[^"\\\r\n])*"/)?.[0];
-    // With an unfinished string, leave following call delimiters and expressions in place.
     const tail = quotedTail ? quotedTail.slice(0, -1) : right.match(/^[\w./-]*/)[0];
     const to = caret + tail.length;
-    const hasQuote = Boolean(quotedTail);
     const items = [];
-    for (const file of Object.keys(resources).sort()) {
-        const name = relativePath(path, file), quoted = JSON.stringify(name).slice(1, -1);
+    for (const file of files.sort()) {
+        const absolute = kind === 'module' && file.startsWith('std/');
+        const name = absolute ? file : relativePath(path, file);
+        if (relative && kind === 'module' && (absolute || name.startsWith('../'))) continue;
+        const quoted = JSON.stringify(name).slice(1, -1);
         if (!quoted.startsWith(prefix)) continue;
-        let insert = (escaped.startsWith('./') ? './' : '') + quoted;
-        if (!hasQuote) insert += /^\s*\)/.test(source.slice(to)) ? '"' : '")';
-        items.push({...entry(name, 'resource'), insert, cursor: insert.length, label: name});
+        const needsDot = kind === 'module' && !absolute && name.startsWith('std/');
+        let insert = (relative || needsDot ? './' : '') + quoted;
+        if (!quotedTail) {
+            insert += '"';
+            if (kind === 'resource' && !/^\s*\)/.test(source.slice(to))) insert += ')';
+        }
+        items.push({...entry(name, kind), insert, cursor: insert.length, label: name});
     }
     return {from, to, items};
 }
@@ -554,7 +576,7 @@ function insertion(item, following) {
     return {...item, insert, cursor, label: item.kind === 'label' ? name + ':' : label};
 }
 
-export function completions({source, caret, path, resources, sources = {}, library, explicit = false}) {
+export function completions({source, caret, path, resources, sources = {}, modulePaths, library, explicit = false}) {
     const left = source.slice(0, caret);
     const tokens = lex(left);
     const last = tokens.at(-1);
@@ -563,7 +585,13 @@ export function completions({source, caret, path, resources, sources = {}, libra
         if (/^["']/.test(last.text)) {
             const closed = /^"(?:\\.|[^"\\])*"$|^'(?:\\.|[^'\\])*'$/.test(last.text);
             if (!closed && last.text[0] === '"' && tokens.at(-2)?.text === '(' && tokens.at(-3)?.text === '#resource') {
-                return resourceOptions(source, caret, last, path, resources);
+                return pathOptions(source, caret, last, path, Object.keys(resources), 'resource');
+            }
+            if (!closed && last.text[0] === '"' && tokens.at(-2)?.text === 'from' && tokens.at(-3)?.text === '}') {
+                const paths = modulePaths ?? Object.keys(sources);
+                const files = paths.filter(file => file.endsWith('.rl') && file !== path &&
+                    (file !== 'std/runtime/intrinsics.rl' || path.startsWith('std/')));
+                return pathOptions(source, caret, last, path, files, 'module');
             }
             if (!closed) return null;
         }
