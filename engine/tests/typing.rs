@@ -123,3 +123,29 @@ fn unused_annotations_and_nominal_types_require_hashable_keys() {
     check("type Inner<K> = { values:Map<K,Bool> }\ntype Tree<T> = Branch(Tree<T>,Tree<T>) | Leaf(Inner<T>) | Value(T)\nlet make = x => Value(x)\npart 1 = (make(7),make(\"txt\"))").unwrap();
     check("type Key = { id:Int, flags:(Bool,Text) }\nfn f(x:Map<Key,Int>) { 0 }").unwrap();
 }
+
+#[test]
+fn annotation_holes_are_independent_and_preserve_nominal_types() {
+    check(
+        "type Box<T> = { value:T }
+fn unbox(b:Box<_>) { b.value }
+part 1 = (unbox(Box{value:1}),unbox(Box{value:true}))",
+    )
+    .unwrap();
+    check(
+        "let pair: (_, _) = (1, true)
+let f: fn(_, _) -> _ = (a, b) => (a,b)
+part 1 = f(pair, false)",
+    )
+    .unwrap();
+    for source in [
+        "type Bad = { field:List<_> }",
+        "type Bad<T> = Payload(_)",
+        "type Box<T> = { value:T }
+fn unbox(b:Box<_>) { b.value }
+part 1 = unbox({value:42})",
+    ] {
+        let error = check(source).expect_err(source);
+        assert_eq!((error.phase, error.code), ("compile", "type"), "{source}");
+    }
+}

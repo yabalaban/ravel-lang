@@ -49,6 +49,16 @@ Download the CLI archive for your operating system from [Ravel releases](https:/
 
 The CLI prints one JSON entry per part. For the original Depth readings sample, the two `Int` values are `"2"` and `"1"`. The decimal strings preserve integer precision. To build the compiler from source, follow the [repository instructions](https://github.com/yabalaban/ravel-lang#run-the-examples).
 
+For changes on `main`, including counters and stable sorting, use the compiler **and** prelude from the same revision. From a checkout of [ravel-lang on main](https://github.com/yabalaban/ravel-lang/tree/main), run:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --release --locked --bin ravel
+target/release/ravel run examples/signal-ranking/main.rl
+```
+
+The Pages playground picks up the matching WebAssembly compiler and library when the `main` deployment completes. [Open Signal ranking](index.html?example=signal-ranking#playground) to run the same example in the browser.
+
 ## Read a grid
 
 Read each line as characters and call `.grid()` on the rows. This map marks its start with `S` and its exit with `E`.
@@ -100,6 +110,23 @@ Start a mutable map and increment the count for each stop. A new key starts at z
 {{program:howto-counts}}
 
 The answers are **2** and **0**. Reading `"west"` with a default leaves the map unchanged. The update inside the loop inserts a missing key. Append another `"north"` to the list and the first answer becomes **3**.
+
+## Rank signal IDs
+
+[Signal ranking](index.html?example=signal-ranking#playground) reads one integer ID per line. Count the IDs, take the two most frequent, and unpack the `(item, frequency)` pairs:
+
+```rl
+let readings = #resource("readings.txt").parse { lines { int } }
+let counts = counter(readings)
+let frequent = counts.most_common(2).map { (item, _) => item }
+
+part 1 = sum(frequent)
+part 2 = sum(readings.sort(first: 2))
+```
+
+In the sample, 8 appears three times. IDs 3, 5 and 10 appear twice; 3 wins the second spot because it appeared first. Part 1 is **11**. The two smallest readings are both 3, so part 2 is **6**. `counts[99]` gives zero, and `counts.items()` still lists only the four observed IDs.
+
+You can also rank the pairs yourself with `counts.items().sort(key: match { (_, freq) => -freq; }, first: 2)`. The negative integer key puts the largest counts first. Omit `first` for the full stable ordering.
 
 ## Count events along a path
 

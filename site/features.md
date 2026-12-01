@@ -60,10 +60,13 @@ export extension fn map(self, transform) {
 | `xs.fold(seed, step)` | Carries a state through the items in order. Empty input returns the seed. | [Dial rotations](examples.html#dial-rotations) |
 | `xs.map(f)`, `sum(xs)` | Transforms a sequence in order, or sums its values | [Beacon tape](examples.html#beacon-tape) |
 | `xs.to_set()` | Collapses equal elements | [Paper folds](examples.html#paper-folds) |
+| `counter(xs)`, `c[key]` | Counts occurrences of hashable items. A missing key reads as zero. | [Signal ranking](examples.html#signal-ranking) |
+| `c.items()`, `c.most_common(n)` | Lists distinct item/count pairs in first-seen order, or ranks them by decreasing frequency with stable ties. Omit `n` for all pairs. | [Rank signal IDs](guide.html#rank-signal-ids) |
+| `xs.sort()`, `xs.sort(key: f, first: n)` | Returns an ascending stable list. The key and limit are optional; `sort(first: n)` selects the smallest items by their own values. | [Rank signal IDs](guide.html#rank-signal-ids) |
 | `counts[key, default: 0] += 1` | Increments a count, inserting a missing key | [How-to · Count repeated values](guide.html#count-repeated-values) |
 | `xs.windows(k)` | Produces complete consecutive windows eagerly | [Signal marker](examples.html#signal-marker) |
 
-The current playground and source prelude include `fold`. For example, `[1, 2, 3].fold(0, (acc, digit) => acc * 10 + digit)` gives **123**. In [Dial rotations](index.html?example=dial-rotations#playground), the items are turns and the seed is a tuple. Each step returns the next position and two running counts. To use this addition with the v0.1.0 CLI, pass `--stdlib std` from a checkout of the current repository.
+The current playground and source prelude include `fold`. For example, `[1, 2, 3].fold(0, (acc, digit) => acc * 10 + digit)` gives **123**. In [Dial rotations](index.html?example=dial-rotations#playground), the items are turns and the seed is a tuple. Each step returns the next position and two running counts. The v0.1.0 binary can run the [fold-era prelude at `9a5952a`](https://github.com/yabalaban/ravel-lang/blob/9a5952a/std/prelude.rl). For the current prelude, including counter and sort, [build the matching toolchain](guide.html#run-locally).
 
 [Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Prelude source](https://github.com/yabalaban/ravel-lang/blob/main/std/prelude.rl)
 

@@ -1,5 +1,6 @@
 // Ravel v0.1.0. The host supplies checked storage and scalar primitives.
 export type Option<T> = None | Some(T)
+export type Counter<K> = { counts: Map<K, Int> }
 export type Direction = North | East | South | West
 export type Edge<S> = { to: S, cost: Int }
 type BfsTree<S> = { start: S, distances: Map<S, Int>, parents: Map<S, S> }
@@ -34,6 +35,80 @@ export extension fn fold(self, seed, step) {
     for item in self { state = step(state, item) }
     state
 }
+
+// A ticket orders equal keys by encounter, including ties at the selection limit.
+fn sort_before(a, b) {
+    a.priority < b.priority or (a.priority == b.priority and a.ticket < b.ticket)
+}
+
+export extension fn sort(self, key, first: Int) {
+    if first < 0 { fail("sort requires first >= 0") }
+    if first == 0 { return [] }
+
+    // The root is the worst retained item. Visit every input once and retain
+    // at most first items, caching each key before any heap comparisons.
+    var heap = []
+    var ticket = 0
+    fn sift_down(entry, end: Int) {
+        var i = 0
+        while i * 2 + 1 < end {
+            var child = i * 2 + 1
+            if child + 1 < end and sort_before(heap[child], heap[child + 1]) { child += 1 }
+            if not sort_before(entry, heap[child]) { break }
+            heap[i] = heap[child]
+            i = child
+        }
+        heap[i] = entry
+    }
+
+    for item in self {
+        let entry = { item: item, priority: key(item), ticket: ticket }
+        ticket += 1
+        if heap.len() < first {
+            var i = heap.len()
+            heap.push(entry)
+            while i > 0 {
+                let parent = (i - 1) div 2
+                if not sort_before(heap[parent], entry) { break }
+                heap[i] = heap[parent]
+                i = parent
+            }
+            heap[i] = entry
+        } else {
+            if sort_before(entry, heap[0]) { sift_down(entry, heap.len()) }
+        }
+    }
+
+    // Move each maximum to its final position, shrinking the unsorted prefix.
+    var end = heap.len()
+    while end > 1 {
+        end -= 1
+        let last = heap[end]
+        heap[end] = heap[0]
+        sift_down(last, end)
+    }
+    collect { for entry in heap { yield entry.item } }
+}
+
+export extension fn sort(self, key) { self.sort(key, self.len()) }
+export extension fn sort(self, first: Int) { self.sort(x => x, first) }
+export extension fn sort(self) { self.sort(x => x, self.len()) }
+
+export fn counter(xs) {
+    var counts = map()
+    for item in xs { counts[item, default: 0] += 1 }
+    Counter { counts: counts }
+}
+
+export extension fn items(self: Counter<_>) {
+    collect { for pair in self.counts { yield pair } }
+}
+
+export extension fn most_common(self: Counter<_>, n: Int) {
+    self.counts.sort(match { (_, count) => -count; }, first: n)
+}
+
+export extension fn most_common(self: Counter<_>) { self.most_common(self.counts.len()) }
 
 fn prefix(xs, size: Int) {
     collect {
