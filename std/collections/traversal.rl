@@ -41,12 +41,18 @@ export extension fn windows(self: Iterable<_>, _ k: Int) {
     var oldest = 0
     collect {
         for item in self {
-            if buffer.len() < k { buffer.push(item) } else {
+            if buffer.len() < k {
+                buffer.push(item)
+                if buffer.len() < k { continue }
+            } else {
                 buffer[oldest] = item
                 oldest = (oldest + 1) % k
             }
-            if buffer.len() == k {
-                yield collect { for i in 0..k { yield buffer[(oldest + i) % k] } }
+            if oldest == 0 { yield buffer } else {
+                yield collect {
+                    for i in oldest..k { yield buffer[i] }
+                    for i in 0..oldest { yield buffer[i] }
+                }
             }
         }
     }

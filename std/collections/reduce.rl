@@ -1,6 +1,6 @@
 import { Iterable } from "./concepts.rl"
 import { Comparable } from "../ordering/concepts.rl"
-import { Text } from "../text.rl"
+import { Text } from "../text/text.rl"
 import { Option } from "../option.rl"
 import { match } from "../syntax/match.rl"
 import { fail } from "../failure.rl"
@@ -15,17 +15,15 @@ export extension fn fold(self: Iterable<_>, _ seed, _ step) {
 export fn sum(_ xs: Iterable<Int>) { sum item for item in xs }
 
 fn extreme(_ xs: Iterable<Comparable>, _ prefer, _ empty: Text) {
-    var best = None
-    for item in xs {
-        best = match best {
-            None => Some(item);
-            Some(previous) => if prefer(item, previous) { Some(item) } else { best };
-        }
-    }
-    match best {
-        Some(value) => value;
+    let pull = xs.iter()
+    var best = match pull() {
+        Some(first) => first;
         None => fail(empty);
     }
+    while case Some(item) = pull() {
+        if prefer(item, best) { best = item }
+    }
+    best
 }
 
 export extension fn min(self: Iterable<Comparable>) {

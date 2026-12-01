@@ -2,7 +2,6 @@
 //! Higher-order functions, traversal and priority queue logic live in the source standard library.
 use crate::ast::Range;
 use crate::eval::{Context, EvalResult, Value};
-use indexmap::IndexMap;
 use num_bigint::BigInt;
 use std::rc::Rc;
 
@@ -28,7 +27,6 @@ pub fn primitive(name: &str) -> bool {
             | "__after_literal"
             | "__reject_region"
             | "__cursor"
-            | "__empty_map"
             | "__fail"
             | "__push"
             | "__pop_last"
@@ -126,7 +124,6 @@ pub fn invoke(
                 origin.map(|o| o.shift(lo)),
             ));
         }
-        ("__empty_map", []) => return Ok(V::OrderedMap(Rc::new(IndexMap::new()))),
         ("__fail", [value]) => {
             let (msg, _) = value
                 .as_text()

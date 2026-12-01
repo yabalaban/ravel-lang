@@ -732,10 +732,10 @@ mod counter_tests {
     fn execute(source: &str, prelude: &str) -> Result<Value, Diagnostic> {
         let project = Files::from([("main.rl".into(), source.into())]);
         let mut library = Files::from([(
-            "std/text.rl".into(),
-            include_str!("../../../std/text.rl").into(),
+            "std/text/text.rl".into(),
+            include_str!("../../../std/text/text.rl").into(),
         )]);
-        let mut imports = String::from("export import {Text} from \"std/text.rl\"\n");
+        let mut imports = String::from("export import {Text} from \"std/text/text.rl\"\n");
         if !prelude.is_empty() {
             library.insert("std/collections/counter.rl".into(), prelude.into());
             imports.push_str("export import {Counter} from \"std/collections/counter.rl\"");

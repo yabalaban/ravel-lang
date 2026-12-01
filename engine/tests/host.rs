@@ -126,8 +126,8 @@ fn stepping_stops_before_failure_and_limits_long_runs_and_previews() {
             "main.rl",
             &files(&[("main.rl", source)]),
             &files(&[
-                (PRELUDE_PATH, "export import {Text} from \"std/text.rl\""),
-                ("std/text.rl", include_str!("../../std/text.rl")),
+                (PRELUDE_PATH, "export import {Text} from \"std/text/text.rl\""),
+                ("std/text/text.rl", include_str!("../../std/text/text.rl")),
             ]),
         )
         .unwrap()

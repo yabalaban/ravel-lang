@@ -1,32 +1,35 @@
 import { Option } from "../option.rl"
 import { fail } from "../failure.rl"
 import { len } from "../collections/access.rl"
-import { Map, map } from "../collections/map.rl"
+import { Map, map, lookup } from "../collections/map.rl"
 import { push, reversed } from "../collections/array.rl"
 
 type BfsTree<S> = { start: S, distances: Map<S, Int>, parents: Map<S, S> }
 
 export fn bfs(_ start, _ neighbors) {
-    var queue = [start]
-    var head = 0
+    var frontier = [start]
+    var depth = 0
     var distances = map()
     var parents = map()
-    distances[start] = 0
-    while head < queue.len() {
-        let here = queue[head]
-        head += 1
-        for next in neighbors(here) {
-            if next in distances { continue }
-            distances[next] = distances[here] + 1
-            parents[next] = here
-            queue.push(next)
+    distances[start] = depth
+    while frontier.len() > 0 {
+        depth += 1
+        frontier = collect {
+            for here in frontier {
+                for next in neighbors(here) {
+                    if next in distances { continue }
+                    distances[next] = depth
+                    parents[next] = here
+                    yield next
+                }
+            }
         }
     }
     BfsTree { start: start, distances: distances, parents: parents }
 }
 
 export extension fn distance_to(self: BfsTree<_>, _ vertex) {
-    if vertex in self.distances { Some(self.distances[vertex]) } else { None }
+    self.distances.lookup(vertex)
 }
 
 export extension fn path_to(self: BfsTree<_>, _ vertex) {

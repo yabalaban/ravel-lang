@@ -88,7 +88,7 @@ part 1 = readings.select { Some(n) where n > 0 => n * 2 }.take(2)
 
 For one optional value, use `if case Some(n) = value { … }`. To pull successive values until the first mismatch, use `while case Some(n) = next() { … }`. In both forms the binding belongs to the successful body.
 
-[Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Prelude source](https://github.com/yabalaban/ravel-lang/blob/main/std/prelude.rl)
+[Open Signal marker in the playground](index.html?example=signal-marker#playground) · [Specification · Standard library](spec.html#8-standard-library-contract) · [Standard library source guide](https://github.com/yabalaban/ravel-lang/blob/main/std/README.md)
 
 ## Type declarations
 
@@ -103,7 +103,7 @@ part 1 = board[(1, 0)]
 
 The standard library uses this same syntax for `List<T>` and `Map<K,V>`. A declaration such as `type Grid<T> = opaque { rows: List<List<T>> }` instead gives the type its own identity. Only the grid module can construct that record or access its rows directly. Its public constructor checks that every row has the same width.
 
-[Array](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/array.rl) · [Map](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/map.rl) · [Set](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/set.rl) · [Grid declaration](https://github.com/yabalaban/ravel-lang/blob/main/std/grid.rl) · [Specification · Types and bindings](spec.html#4-types-and-bindings)
+[Array](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/array.rl) · [Map](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/map.rl) · [Set](https://github.com/yabalaban/ravel-lang/blob/main/std/collections/set.rl) · [Grid declaration](https://github.com/yabalaban/ravel-lang/blob/main/std/grid/grid.rl) · [Specification · Types and bindings](spec.html#4-types-and-bindings)
 
 ## Function arguments
 
