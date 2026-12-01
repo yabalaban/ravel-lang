@@ -60,7 +60,11 @@ impl Cx<'_> {
                 self.write_target(receiver)?;
                 let object = self.expr(receiver)?;
                 let field = self.fresh();
-                self.require(e.span, Check::Field(name.clone()), vec![object, field]);
+                self.require(
+                    e.span,
+                    Check::WritableField(name.clone()),
+                    vec![object, field],
+                );
             }
             E::Index(receiver, key, _) => {
                 self.write_target(receiver)?;
@@ -85,21 +89,9 @@ impl Cx<'_> {
     pub(super) fn intrinsic_signature(&mut self, n: &str, s: Range) -> Result<Y> {
         if matches!(
             n,
-            "__pattern" | "__recognize" | "__match_region" | "__match_step"
+            "__slice_text" | "__after_literal" | "__reject_region" | "__recognize" | "__fail"
         ) {
-            self.require_opaque(crate::GRAMMAR_TYPE, 1, s)?;
-        }
-        if matches!(
-            n,
-            "__pack_chars"
-                | "__join_text"
-                | "__slice_text"
-                | "__after_literal"
-                | "__reject_region"
-                | "__recognize"
-                | "__fail"
-        ) {
-            self.require_opaque(TEXT_TYPE, 0, s)?;
+            self.text_type(s)?;
         }
         let element = self.fresh();
         let pos = pair(atom("Int"), atom("Int"));
@@ -112,26 +104,15 @@ impl Cx<'_> {
                 self.require(s, Check::Indices, vec![element.clone()]);
                 fun(vec![element], atom("Int"))
             }
-            "__pack_chars" => fun(vec![list(atom("Char"))], atom(TEXT_TYPE)),
-            "__join_text" => fun(
-                vec![list(atom(TEXT_TYPE)), atom(TEXT_TYPE)],
-                atom(TEXT_TYPE),
-            ),
+
             "__slice_text" => fun(
                 vec![atom(TEXT_TYPE), atom("Int"), atom("Int")],
                 atom(TEXT_TYPE),
             ),
-            "__pattern" => fun(
-                vec![fun(
-                    vec![atom("@pattern/input"), atom("Int"), atom("Int")],
-                    pair(atom("Int"), element.clone()),
-                )],
-                app(crate::GRAMMAR_TYPE, vec![element]),
-            ),
             "__match_region" => fun(
                 vec![
-                    atom("@pattern/input"),
-                    app(crate::GRAMMAR_TYPE, vec![element.clone()]),
+                    atom(crate::PATTERN_INPUT),
+                    pattern_driver(element.clone()),
                     atom("Int"),
                     atom("Int"),
                 ],
@@ -141,8 +122,8 @@ impl Cx<'_> {
                 let wrapped = self.fresh();
                 fun(
                     vec![
-                        atom("@pattern/input"),
-                        app(crate::GRAMMAR_TYPE, vec![element.clone()]),
+                        atom(crate::PATTERN_INPUT),
+                        pattern_driver(element.clone()),
                         atom("Int"),
                         atom("Int"),
                         atom("Bool"),
@@ -152,12 +133,13 @@ impl Cx<'_> {
                     pair(atom("Int"), wrapped),
                 )
             }
-            "__line_bounds" | "__word_bounds" => {
-                fun(vec![atom("@pattern/input"), atom("Int"), atom("Int")], pos)
-            }
+            "__line_bounds" | "__word_bounds" => fun(
+                vec![atom(crate::PATTERN_INPUT), atom("Int"), atom("Int")],
+                pos,
+            ),
             "__after_literal" => fun(
                 vec![
-                    atom("@pattern/input"),
+                    atom(crate::PATTERN_INPUT),
                     atom("Int"),
                     atom("Int"),
                     atom(TEXT_TYPE),
@@ -165,7 +147,7 @@ impl Cx<'_> {
                 atom("Int"),
             ),
             "__reject_region" => fun(
-                vec![atom("@pattern/input"), atom("Int"), atom(TEXT_TYPE)],
+                vec![atom(crate::PATTERN_INPUT), atom("Int"), atom(TEXT_TYPE)],
                 Y::Never,
             ),
             "__recognize" => {
@@ -173,7 +155,7 @@ impl Cx<'_> {
                 fun(
                     vec![
                         atom(TEXT_TYPE),
-                        app(crate::GRAMMAR_TYPE, vec![element.clone()]),
+                        pattern_driver(element.clone()),
                         atom("Int"),
                         atom("Bool"),
                         fun(vec![element], wrapped.clone()),
@@ -333,7 +315,11 @@ impl Cx<'_> {
             }
             Check::Member(name.to_owned(), Box::new(b.clone()))
         } else {
-            self.field_origin(receiver, name, span);
+            if field && name == "run" && matches!(&ty,Y::Named(id,_) if id == crate::PATTERN_TYPE) {
+                self.origins.insert((self.path.clone(), span), 0);
+            } else {
+                self.field_origin(receiver, name, span);
+            }
             Check::Field(name.to_owned())
         };
         self.require(span, constraint, vec![recv, result.clone()]);
@@ -360,12 +346,13 @@ impl Cx<'_> {
                     .iter()
                     .map(|(_, e)| self.expr(e))
                     .collect::<Result<Vec<_>>>()?;
-                if n == "__pattern" && args.len() == 1 {
-                    let driver = &args[0].1;
-                    let id = self.origin(driver).ok_or_else(|| {
-                        self.error(driver.span, "effect", "expected a read-only pattern driver")
-                    })?;
-                    self.callsafe.push((id, self.path.clone(), driver.span));
+                if matches!(
+                    n.as_str(),
+                    "__recognize" | "__match_step" | "__match_region"
+                ) {
+                    if let Some((_, driver)) = args.get(1) {
+                        self.readonly_driver(driver)?;
+                    }
                 }
                 if matches!(n.as_str(), "__recognize" | "__match_step") {
                     if let Some((_, wrap)) = args.get(if n == "__recognize" { 4 } else { 5 }) {
@@ -479,6 +466,11 @@ impl Cx<'_> {
                             ),
                         ));
                     }
+                    if matches!(&ty,Y::Named(id,_) if id == crate::PATTERN_TYPE) {
+                        if let Some((_, driver)) = fs.iter().find(|(name, _)| name == "run") {
+                            self.readonly_driver(driver)?;
+                        }
+                    }
                     let fs = self
                         .fields(&ty)
                         .ok_or_else(|| self.error(s, "type", format!("{n} is not a record")))?;
@@ -589,7 +581,7 @@ impl Cx<'_> {
                 }
             }
             E::Grammar(rules) => {
-                self.require_opaque(crate::GRAMMAR_TYPE, 1, s)?;
+                self.require_pattern(s)?;
                 let out = self.fresh();
                 for (seq, proj) in rules {
                     self.scopes.push(Scope::default());
@@ -610,7 +602,7 @@ impl Cx<'_> {
                     self.unify(s, &out, &t)?;
                     self.scopes.pop();
                 }
-                app(crate::GRAMMAR_TYPE, vec![out])
+                app(crate::PATTERN_TYPE, vec![out])
             }
         })
     }

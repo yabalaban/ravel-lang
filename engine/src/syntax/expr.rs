@@ -235,24 +235,10 @@ impl Parser {
                     let body = self.block()?;
                     super::lowering::collect(start, self.end(), body)
                 }
-                "match" => {
-                    self.at += 1;
-                    self.match_expr()?
-                }
-                "pattern" => {
-                    self.at += 1;
-                    self.grammar()?
-                }
                 _ => {
                     let name = self.ident()?;
-                    if self
-                        .forms
-                        .rules
-                        .get(&name)
-                        .is_some_and(|form| !form.receiver)
-                        && self.syntax_brace(header)
-                    {
-                        self.syntax_call(&name, start, None)?
+                    if let Some(expansion) = self.head_form(&name, start, header)? {
+                        expansion
                     } else if name.starts_with(|c: char| c.is_ascii_uppercase())
                         && self.word() == "{"
                         && self.record_fields_ahead()
@@ -266,6 +252,96 @@ impl Parser {
             }
         };
         Ok(Node::new(start, self.end(), kind))
+    }
+    /// A form declared with [expr] accepts an optional expression before the
+    /// opening brace. Applying a literal arm table at the invocation site
+    /// keeps its control transfers in the enclosing function and loop.
+    fn head_form(&mut self, name: &str, start: usize, header: bool) -> Result<Option<E>> {
+        let Some(form) = self.forms.rules.get(name) else {
+            return Ok(None);
+        };
+        if form.receiver {
+            return Ok(None);
+        }
+        if !form.optional_head {
+            return if self.syntax_brace(header) {
+                self.syntax_call(name, start, None).map(Some)
+            } else {
+                Ok(None)
+            };
+        }
+        if self.word() == "{" && !self.record_fields_ahead() && !self.empty_map_subject() {
+            return if self.syntax_brace(header) {
+                self.syntax_call(name, start, None).map(Some)
+            } else {
+                Ok(None)
+            };
+        }
+        if !self.prefix_body_ahead() {
+            return Ok(None);
+        }
+        let saved = self.at;
+        let Ok(subject) = self.expression(true) else {
+            self.at = saved;
+            return Ok(None);
+        };
+        if !self.syntax_brace(header) {
+            self.at = saved;
+            return Ok(None);
+        }
+        let projection = self.syntax_call(name, start, None)?;
+        Ok(Some(match projection {
+            E::Match(None, arms) => E::Match(Some(Box::new(subject)), arms),
+            other => {
+                // The prefix appears first in source and may have effects. It
+                // is evaluated exactly once, before any brace captures.
+                let slot = format!("@prefix/{start}");
+                let span = subject.span;
+                let pattern = Node::new(span[0], span[1], P::Name(slot.clone()));
+                let value = Node::new(span[0], span[1], E::Name(slot));
+                let result = Node::new(start, self.end(), other);
+                let apply = Node::new(
+                    start,
+                    self.end(),
+                    E::Call(Box::new(result), vec![(None, value)]),
+                );
+                E::Block(vec![
+                    super::lowering::statement(span, S::Let(pattern, None, subject)),
+                    super::lowering::statement(apply.span, S::Expr(apply)),
+                ])
+            }
+        }))
+    }
+    // Avoid speculative recursive parsing of nested ordinary calls to a
+    // binding sharing the form's name (e.g. choose(choose(choose(x)))).
+    fn prefix_body_ahead(&self) -> bool {
+        let mut pos = self.at;
+        while let Some(token) = self.tokens.get(pos) {
+            match self.word_at(pos) {
+                "{" => return true,
+                "(" | "[" => {
+                    let Some(next) = self.after_group(pos) else {
+                        return false;
+                    };
+                    pos = next;
+                }
+                "," | ";" | "}" | ")" | "]" => return false,
+                _ if token.kind == Kind::End => return false,
+                _ if token.kind == Kind::Newline => {
+                    let previous = self.word_at(pos.saturating_sub(1));
+                    let next = self.nonline(pos);
+                    if precedence(previous) == 0
+                        && !matches!(previous, "not" | "=>")
+                        && self.word_at(next) != "."
+                    {
+                        return false;
+                    }
+                    pos = next;
+                }
+                _ => pos += 1,
+            }
+        }
+        false
     }
     fn syntax_brace(&self, header: bool) -> bool {
         if self.word() != "{" {
@@ -358,20 +434,13 @@ impl Parser {
         self.lines();
         Ok((pat, guard))
     }
-    fn match_expr(&mut self) -> Result<E> {
-        let subject =
-            if self.word() == "{" && !self.record_fields_ahead() && !self.empty_map_subject() {
-                None
-            } else {
-                Some(Box::new(self.expression(true)?))
-            };
-        self.need("{")?;
-        self.lines();
+    pub(super) fn capture_arm_list(&mut self) -> Result<Expr> {
+        let start = self.start();
         let mut arms = vec![];
         if self.word() == "}" {
             return Err(self.error("expected at least one match arm"));
         }
-        while !self.eat("}") {
+        while self.word() != "}" {
             let (pat, guard) = self.arm_head()?;
             let body = self.body()?;
             self.lines();
@@ -379,7 +448,7 @@ impl Parser {
             self.lines();
             arms.push(Arm(pat, body, guard));
         }
-        Ok(E::Match(subject, arms))
+        Ok(Node::new(start, self.end(), E::Match(None, arms)))
     }
     fn name_or_query(&mut self, name: String, header: bool, start: usize) -> Result<E> {
         let saved = self.at;

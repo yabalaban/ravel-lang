@@ -23,7 +23,7 @@ impl Env {
                             | Value::Cursor(..)
                             | Value::Primitive(..)
                             | Value::Ctor(..) => "function",
-                            Value::Grammar(..) => "grammar",
+                            v if v.pattern_driver().is_some() => "pattern",
                             _ => "opaque",
                         };
                         json!({"opaque":kind})
@@ -211,6 +211,9 @@ fn preview(value: &Value, depth: usize) -> String {
     if let Some((lo, hi)) = value.range_bounds() {
         return format!("{}..{}", integer(lo), integer(hi));
     }
+    if let Some((text, _)) = value.as_text() {
+        return format!("{:?}", clipped(text, 80));
+    }
     if let Some(entries) = value.set_members() {
         return format!(
             "Set {{{}}}",
@@ -226,7 +229,7 @@ fn preview(value: &Value, depth: usize) -> String {
         Bool(x) => x.to_string(),
         Int(n) => integer(n),
         Char(c) => format!("{c:?}"),
-        Text(text, _) => format!("{:?}", clipped(text, 80)),
+        v if v.pattern_driver().is_some() => "<pattern>".into(),
         Array(xs) => format!(
             "[{}]",
             sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
@@ -268,7 +271,6 @@ fn preview(value: &Value, depth: usize) -> String {
         Fn(_) | Cursor(_) | Method(..) | Mutator(_) | Primitive(_) | Ctor(..) => {
             "<function>".into()
         }
-        Grammar(_) => "<pattern>".into(),
         PatternInput(_) => "<pattern input>".into(),
         Uninitialized => "<uninitialized>".into(),
     }

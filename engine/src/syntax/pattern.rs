@@ -128,14 +128,16 @@ impl Parser {
         };
         Ok(Node::new(start, self.end(), kind))
     }
-    pub(super) fn grammar(&mut self) -> Result<E> {
-        self.need("{")?;
+    /// Capture projected clauses inside a syntax form's existing braces.
+    /// The form owns the closing delimiter; captures keep caller source spans.
+    pub(super) fn capture_pattern_rules(&mut self) -> Result<Expr> {
+        let start = self.start();
         self.lines();
         let mut rules = vec![];
         if self.word() == "}" {
             return Err(self.error("expected at least one text pattern rule"));
         }
-        while !self.eat("}") {
+        while self.word() != "}" {
             let seq = self.seq()?;
             let projection = if self.eat("=>") {
                 self.lines();
@@ -148,6 +150,6 @@ impl Parser {
             self.lines();
             rules.push((seq, projection));
         }
-        Ok(E::Grammar(rules))
+        Ok(Node::new(start, self.start(), E::Grammar(rules)))
     }
 }

@@ -52,13 +52,13 @@ impl Cx<'_> {
                 } else {
                     let captured = self.fresh();
                     let is_grammar =
-                        matches!(self.norm(&t), Y::Named(name, _) if name == crate::GRAMMAR_TYPE);
+                        matches!(self.norm(&t), Y::Named(name, _) if name == crate::PATTERN_TYPE);
                     if is_grammar {
                         self.unify(p.span, subject, &self.text_type(p.span)?)?;
                         self.unify(
                             p.span,
                             &t,
-                            &app(crate::GRAMMAR_TYPE, vec![captured.clone()]),
+                            &app(crate::PATTERN_TYPE, vec![captured.clone()]),
                         )?;
                     } else {
                         if !b.matcher {
@@ -151,7 +151,7 @@ impl Cx<'_> {
                     let output = self.fresh();
                     self.unify(
                         t.span,
-                        &app(crate::GRAMMAR_TYPE, vec![output.clone()]),
+                        &app(crate::PATTERN_TYPE, vec![output.clone()]),
                         &actual,
                     )?;
                     Some(output)
@@ -182,7 +182,7 @@ impl Cx<'_> {
                 let result = self.fresh();
                 self.unify(
                     expr.span,
-                    &app(crate::GRAMMAR_TYPE, vec![result.clone()]),
+                    &app(crate::PATTERN_TYPE, vec![result.clone()]),
                     &grammar,
                 )?;
                 Some(result)

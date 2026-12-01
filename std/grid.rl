@@ -1,7 +1,9 @@
-import { List } from "./storage.rl"
-import { storage_len } from "./runtime.rl"
-import { Option, Range, fail } from "./collections.rl"
-export import { graph, digraph, neighbors } from "./graph.rl"
+import { List } from "./collections/array.rl"
+import { storage_len } from "./runtime/intrinsics.rl"
+import { match } from "./syntax/match.rl"
+import { Range } from "./range.rl"
+import { Option } from "./option.rl"
+import { fail } from "./failure.rl"
 
 export type Grid<T> = opaque { rows: List<List<T>> }
 export type Direction = North | East | South | West

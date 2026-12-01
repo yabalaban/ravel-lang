@@ -17,3 +17,7 @@ export syntax fragment many = __rows          // Repeated token clauses up to th
 // no statement runs until the projection calls the closure. Use block instead
 // when the invocation must contain an additional pair of braces.
 export syntax fragment statements = contents(block)
+
+// A clause list keeps each pattern's bindings in scope for its guard and body.
+export syntax fragment match_arms = clauses(match_arm)
+export syntax fragment pattern_rules = clauses(text_pattern)

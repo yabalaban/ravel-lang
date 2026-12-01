@@ -35,7 +35,10 @@ impl<'a> Context<'a> {
         Ok(match base {
             Value::OrderedMap(m) => m.get(key).cloned(),
             Value::Array(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
-            Value::Text(s, _) => {
+            base => {
+                let (s, _) = base.as_text().ok_or_else(|| {
+                    self.error(site, "type", "value does not support subscripting")
+                })?;
                 let Value::Int(i) = key else {
                     return Err(self.error(site, "type", "index must be Int").into());
                 };
@@ -51,11 +54,6 @@ impl<'a> Context<'a> {
                     })?;
                 Some(Value::Char(ch))
             }
-            _ => {
-                return Err(self
-                    .error(site, "type", "value does not support subscripting")
-                    .into())
-            }
         })
     }
     pub(super) fn lookup_index(
@@ -65,7 +63,7 @@ impl<'a> Context<'a> {
         defaulted: bool,
         site: Range,
     ) -> EvalResult<Option<Value>> {
-        if !matches!(base, Value::Record(..) | Value::Variant(..)) {
+        if base.as_text().is_some() || !matches!(base, Value::Record(..) | Value::Variant(..)) {
             return self.storage_index(base, key, site);
         }
         let name = if defaulted { "lookup" } else { "at" };
@@ -320,8 +318,6 @@ impl<'a> Context<'a> {
             }
         }
         let owner = match &value {
-            Value::Text(..) => crate::TEXT_TYPE,
-            Value::Grammar(..) => crate::GRAMMAR_TYPE,
             Value::Record(Some(id), _) | Value::Variant(id, ..) => id.as_str(),
             _ => "",
         };

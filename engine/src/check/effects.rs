@@ -158,6 +158,33 @@ impl Cx<'_> {
         }
     }
 
+    pub(super) fn readonly_driver(&mut self, driver: &Expr) -> Result<()> {
+        let id = self.origin(driver).ok_or_else(|| {
+            self.error(
+                driver.span,
+                "effect",
+                "cannot establish a read-only pattern driver",
+            )
+        })?;
+        if self.effects[id].parameter {
+            if !self.effects.iter().any(|owner| {
+                owner
+                    .readonly_params
+                    .iter()
+                    .any(|i| owner.params.get(*i) == Some(&Some(id)))
+            }) {
+                return Err(self.error(
+                    driver.span,
+                    "effect",
+                    "a pattern driver parameter requires a readonly contract",
+                ));
+            }
+        } else {
+            self.callsafe.push((id, self.path.clone(), driver.span));
+        }
+        Ok(())
+    }
+
     /// Check known callbacks even in functions that are never called. A formal
     /// callback parameter is resolved against its actual argument by visit_effect.
     pub(super) fn callback_obligations(&mut self, callee: Option<Id>, args: &[Arg]) -> Result<()> {

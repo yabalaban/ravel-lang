@@ -1,7 +1,9 @@
-import { Map } from "./storage.rl"
-import { expr, many } from "./syntax.rl"
-import { keys } from "./keyed.rl"
-import { Set, Option, Iterable, map, set, add } from "./collections.rl"
+import { expr, many } from "./syntax/fragments.rl"
+import { match } from "./syntax/match.rl"
+import { Option } from "./option.rl"
+import { Iterable } from "./collections/iterable.rl"
+import { Map, map, keys } from "./collections/map.rl"
+import { Set, set, add } from "./collections/set.rl"
 
 // Keep the adjacency representation private at the host boundary.
 type Adjacency<V> = Outgoing(Map<V, Set<V>>)

@@ -9,15 +9,15 @@ fn types_library(definition: &str) -> Files {
     Files::from([
         (
             PRELUDE_PATH.into(),
-            "export import { Text } from \"./types.rl\"".into(),
+            "export import { Text } from \"./text.rl\"".into(),
         ),
-        ("std/types.rl".into(), definition.into()),
+        ("std/text.rl".into(), definition.into()),
     ])
 }
 
 #[test]
 fn text_storage_and_type_name_have_distinct_owners() {
-    let library = types_library("export type Text = opaque");
+    let library = types_library("export type Text = opaque { scalars:Array<Char> }");
     let src = r#"type Text = Label(Int)
 let subject = #resource("input.txt")
 let table = {word: subject}
@@ -53,21 +53,21 @@ fn a_text_literal_requires_its_reachable_opaque_declaration() {
         (
             "part 1 = \"a\"",
             types_library("export type Text = Fake"),
-            "std/types.rl",
+            "std/text.rl",
         ),
         (
             "part 1 = \"a\"",
             types_library("export type Text<T> = opaque"),
-            "std/types.rl",
+            "std/text.rl",
         ),
         (
             "let s = Text { data: 4 }",
-            types_library("export type Text = opaque"),
+            types_library("export type Text = opaque { scalars:Array<Char> }"),
             "main.rl",
         ),
         (
             "type Handle = opaque",
-            types_library("export type Text = opaque"),
+            types_library("export type Text = opaque { scalars:Array<Char> }"),
             "main.rl",
         ),
     ] {
@@ -84,11 +84,77 @@ fn a_text_literal_requires_its_reachable_opaque_declaration() {
 fn a_standard_library_constraint_can_be_used_with_a_text_literal() {
     let source = r#"fn tag(_ value: Tagged) { value.tag() }
 part 1 = tag("💥é")"#;
-    let mut lib = types_library("export type Text = opaque");
+    let mut lib = types_library("export type Text = opaque { scalars:Array<Char> }");
     lib.get_mut(PRELUDE_PATH).unwrap().push_str(
         "\nexport constraint Tagged { tag() -> Int }\nexport extension fn tag(self:Text) { 5 }",
     );
     let p = compile_bundle("main.rl", &project(source), &lib).unwrap();
     let out = eval::run(&p, &Files::new()).unwrap();
     assert_eq!(out["parts"][0]["value"], json!({"Int":"5"}));
+}
+
+#[test]
+fn text_really_contains_a_regular_value_semantic_scalar_array() {
+    let mut library = types_library(
+        r#"
+export type Text = opaque { scalars:Array<Char> }
+export fn pack(_ input:Array<Char>) { Text {scalars:input} }
+export fn unpack(_ value:Text) { value.scalars }
+"#,
+    );
+    library.insert(
+        PRELUDE_PATH.into(),
+        "export import { Text, pack, unpack } from \"std/text.rl\"".into(),
+    );
+    let source = r#"
+let input = #resource("name.txt")
+var letters = unpack(input)
+let same = pack(['é','🧩'])
+var table: OrderedMap<Text,Int> = {}
+table[input] = 3
+letters[0] = 'λ'
+part 1 = (input == same, input == pack(letters), table[same])
+part 2 = (pack(letters), input, unpack(same))
+part 3 = ('é' in input, pack(letters) > same)
+"#;
+    let prog = compile_bundle("main.rl", &project(source), &library).unwrap();
+    let out = eval::run(&prog, &Files::from([("name.txt".into(), "é🧩".into())])).unwrap();
+    assert_eq!(
+        out["parts"][0]["value"],
+        json!({"Tuple":[{"Bool":true},{"Bool":false},{"Int":"3"}]})
+    );
+    assert_eq!(
+        out["parts"][1]["value"],
+        json!({"Tuple":[{"Text":"λ🧩"},{"Text":"é🧩"},{"List":[{"Char":"é"},{"Char":"🧩"}]}]})
+    );
+    assert_eq!(
+        out["parts"][2]["value"],
+        json!({"Tuple":[{"Bool":true},{"Bool":true}]})
+    );
+}
+
+#[test]
+fn text_literals_do_not_depend_on_the_order_of_sibling_imports() {
+    let mut library = types_library("export type Text = opaque { scalars:Array<Char> }");
+    library.insert("std/early.rl".into(), r#"export let label = "é🧩""#.into());
+    for prelude in [
+        r#"export import { label } from "./early.rl"
+export import { Text } from "./text.rl""#,
+        r#"export import { Text } from "./text.rl"
+export import { label } from "./early.rl""#,
+    ] {
+        library.insert(PRELUDE_PATH.into(), prelude.into());
+        let source = project("part 1 = label");
+        let program = compile_bundle("main.rl", &source, &library).unwrap();
+        let out = eval::run(&program, &Files::new()).unwrap();
+        assert_eq!(out["parts"][0]["value"], json!({"Text":"é🧩"}));
+
+        let mut invalid = library.clone();
+        invalid.insert("std/text.rl".into(), "export type Text = Fake".into());
+        let error = compile_bundle("main.rl", &source, &invalid).unwrap_err();
+        assert_eq!(
+            (error.code, error.source.path.as_str()),
+            ("type", "std/text.rl")
+        );
+    }
 }

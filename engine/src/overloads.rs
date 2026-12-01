@@ -1,7 +1,7 @@
 //! Standard-library extensions may omit canonical parameters by defining
 //! additional source bodies. Selectors are internal method names; '/' cannot
 //! appear in a Ravel identifier.
-use crate::ast::{Arg, Module, Param, Range, Ty, P, S, T};
+use crate::ast::{Arg, Module, Param, Range, Ty, TypeDef, P, S, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn selector(name: &str, labels: &[&str]) -> String {
@@ -58,8 +58,11 @@ pub(crate) fn qualify_methods(module: &mut Module, path: &str) -> Result<(), (Ra
         } else {
             &stmt.kind
         };
-        if let S::Type(name, ..) = decl {
-            owners.insert(name.clone());
+        // A transparent alias shares its target's identity. Only nominal declarations own methods.
+        if let S::Type(name, _, def) = decl {
+            if !matches!(def, TypeDef::Alias(_)) {
+                owners.insert(name.clone());
+            }
         }
     }
     for stmt in &mut module.body {

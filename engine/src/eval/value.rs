@@ -5,7 +5,7 @@ pub(super) fn literal(l: &Lit) -> Value {
         Lit::Unit => Value::Unit,
         Lit::Bool(b) => Value::Bool(*b),
         Lit::Char(c) => Value::Char(*c),
-        Lit::Text(s) => Value::Text(Rc::from(s.as_str()), None),
+        Lit::Text(s) => Value::text(Rc::from(s.as_str()), None),
         Lit::Int(s) => Value::Int(s.replace('_', "").parse().expect("validated integer token")),
     }
 }
@@ -14,7 +14,7 @@ impl Value {
         match (self, other) {
             (Self::Int(x), Self::Int(y)) => Some(x.cmp(y)),
             (Self::Char(x), Self::Char(y)) => Some(x.cmp(y)),
-            (Self::Text(x, _), Self::Text(y, _)) => Some(x.cmp(y)),
+            (Self::Record(..), Self::Record(..)) => Some(self.as_text()?.0.cmp(other.as_text()?.0)),
             _ => None,
         }
     }
@@ -58,13 +58,15 @@ impl Value {
             Bool(b) => json!({"Bool":b}),
             Int(n) => json!({"Int":n.to_string()}),
             Char(c) => json!({"Char":c}),
-            Text(s, _) => json!({"Text":s.as_ref()}),
             Tuple(xs) => json!({"Tuple":list(xs)?}),
             Array(xs) => json!({"List":list(xs)?}),
             OrderedMap(xs) => {
                 json!({"Map":xs.iter().map(|(k,v)|Some([k.encode()?,v.encode()?])).collect::<Option<Vec<_>>>()?})
             }
             Record(name, fields) => {
+                if let Some((text, _)) = self.as_text() {
+                    return Some(json!({"Text": text.as_ref()}));
+                }
                 if let Some(entries) = self.set_members() {
                     return Some(
                         json!({"Set":entries.keys().map(Value::encode).collect::<Option<Vec<_>>>()?}),
@@ -104,7 +106,6 @@ impl PartialEq for Value {
             (Bool(x), Bool(y)) => x == y,
             (Int(x), Int(y)) => x == y,
             (Char(x), Char(y)) => x == y,
-            (Text(x, _), Text(y, _)) => x == y,
             (Tuple(x), Tuple(y)) => x == y,
             (Array(x), Array(y)) => x == y,
             (OrderedMap(x), OrderedMap(y)) => x == y,
@@ -112,7 +113,6 @@ impl PartialEq for Value {
             (Variant(i, t, x), Variant(j, s, y)) => i == j && t == s && x == y,
             (Mutator(x), Mutator(y)) => Rc::ptr_eq(x, y),
             (PatternInput(x), PatternInput(y)) => Rc::ptr_eq(x, y),
-            (Grammar(x), Grammar(y)) => Rc::ptr_eq(x, y),
             (Cursor(x), Cursor(y)) => Rc::ptr_eq(x, y),
             (Fn(x), Fn(y)) => Rc::ptr_eq(x, y),
             (Primitive(x), Primitive(y)) => x == y,
@@ -131,11 +131,15 @@ impl Hash for Value {
             Bool(b) => b.hash(state),
             Int(n) => n.hash(state),
             Char(c) => c.hash(state),
-            Text(s, _) => s.hash(state),
             Tuple(xs) => xs.hash(state),
+            Fn(f) => Rc::as_ptr(f).hash(state),
             Record(id, fs) => {
-                id.hash(state);
-                fs.hash(state)
+                if let Some((text, _)) = self.as_text() {
+                    text.hash(state);
+                } else {
+                    id.hash(state);
+                    fs.hash(state);
+                }
             }
             Variant(id, t, xs) => {
                 id.hash(state);
@@ -149,8 +153,10 @@ impl Hash for Value {
 }
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some((text, _)) = self.as_text() {
+            return write!(f, "{text:?}");
+        }
         match self {
-            Self::Text(s, _) => write!(f, "{s:?}"),
             Self::Int(n) => write!(f, "{n}"),
             Self::Char(c) => write!(f, "{c:?}"),
             Self::Bool(b) => write!(f, "{b}"),

@@ -42,6 +42,13 @@ fn pair(a: Y, b: Y) -> Y {
 fn fun(args: Vec<Y>, out: Y) -> Y {
     Y::Fn(args, Box::new(out), CallbackContract::default())
 }
+// Common signature for a bounded recognizer and the Pattern.run field.
+fn pattern_driver(item: Y) -> Y {
+    fun(
+        vec![atom(crate::PATTERN_INPUT), atom("Int"), atom("Int")],
+        pair(atom("Int"), item),
+    )
+}
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -83,6 +90,7 @@ enum Check {
     Contains(Id),
     Index(bool, Id),
     Field(String),
+    WritableField(String),
     Member(String, Box<Binding>),
     KeyedStorage,
     Size,
@@ -249,18 +257,22 @@ pub(crate) fn check(
 impl Cx<'_> {
     /// Compiler-produced values need a matching declaration somewhere in the
     /// reachable bundle, independent of the order in which modules are checked.
+    fn exported_definition(&self, id: &str) -> Option<(&[String], &TypeDef)> {
+        let (path, name) = id.rsplit_once("::")?;
+        self.p.modules.get(path)?.body.iter().find_map(|statement| {
+            let S::Export(inner) = &statement.kind else {
+                return None;
+            };
+            let S::Type(declared, params, definition) = &inner.kind else {
+                return None;
+            };
+            (declared == name).then_some((params.as_slice(), definition))
+        })
+    }
     fn require_opaque(&self, id: &str, arity: usize, site: Range) -> Result<()> {
-        let (path, name) = id.rsplit_once("::").expect("qualified compiler type");
-        if let Some(module) = self.p.modules.get(path) {
-            for statement in &module.body {
-                if let S::Export(inner) = &statement.kind {
-                    if let S::Type(declared, parameters, TypeDef::Opaque) = &inner.kind {
-                        if declared == name && parameters.len() == arity {
-                            return Ok(());
-                        }
-                    }
-                }
-            }
+        if matches!(self.exported_definition(id), Some((params, TypeDef::Opaque)) if params.len() == arity)
+        {
+            return Ok(());
         }
         Err(self.error(
             site,
@@ -270,9 +282,45 @@ impl Cx<'_> {
             ),
         ))
     }
+    fn require_pattern(&self, site: Range) -> Result<()> {
+        if let Some(decl) = self.decls.get(crate::PATTERN_TYPE) {
+            if let ([item], Some(fields)) = (decl.vars.as_slice(), &decl.fields) {
+                if decl.host_visible
+                    && decl.field_owner.is_some()
+                    && fields.len() == 1
+                    && fields.get("run") == Some(&pattern_driver(Y::Var(*item)))
+                {
+                    return Ok(());
+                }
+            }
+        } else if matches!(
+            self.exported_definition(crate::PATTERN_TYPE),
+            Some(([_], TypeDef::OpaqueRecord(_)))
+        ) {
+            // The defining module checks the field signature once its imports resolve.
+            return Ok(());
+        }
+        Err(self.error(site, "type", "expected exported Pattern<T> with a private run: fn(PatternInput, Int, Int) -> (Int, T) field"))
+    }
     fn text_type(&self, site: Range) -> Result<Y> {
-        self.require_opaque(TEXT_TYPE, 0, site)?;
-        Ok(atom(TEXT_TYPE))
+        if let Some(decl) = self.decls.get(TEXT_TYPE) {
+            if decl.host_visible && decl.field_owner.is_some() && decl.vars.is_empty() {
+                if let Some(fields) = &decl.fields {
+                    if fields.len() == 1 && fields.get("scalars") == Some(&list(atom("Char"))) {
+                        return Ok(atom(TEXT_TYPE));
+                    }
+                }
+            }
+        } else if self.exported_definition(TEXT_TYPE).is_some() {
+            // A sibling can contain a text literal before Text's own module is
+            // checked. That module will validate the actual storage declaration.
+            return Ok(atom(TEXT_TYPE));
+        }
+        Err(self.error(
+            site,
+            "type",
+            "expected std/text.rl to export type Text = opaque { scalars: Array<Char> }",
+        ))
     }
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {
         self.p.error(&self.path, span, "compile", code, msg)

@@ -1,6 +1,9 @@
-import { expr } from "./syntax.rl"
-import { Option, Iterable, fail, len } from "./collections.rl"
-import { push } from "./list.rl"
+import { expr } from "../syntax/fragments.rl"
+import { match } from "../syntax/match.rl"
+import { Option } from "../option.rl"
+import { fail } from "../failure.rl"
+import { Iterable, len } from "./iterable.rl"
+import { push } from "./array.rl"
 
 fn ascending(_ a, _ b) { a < b }
 fn descending(_ a, _ b) { b < a }

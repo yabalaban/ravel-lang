@@ -1,9 +1,7 @@
 //! Text recognition uses byte cursors at scalar boundaries. A mismatch may select
 //! another rule. Evaluation errors and invalid grammars always abort recognition.
-use crate::ast::{Range, Seq, Term, G};
-use crate::eval::{
-    Context, Env, EvalResult, FrozenGrammar, GrammarBody, Signal, TextOrigin, Value,
-};
+use crate::ast::{Range, Rule, Seq, Term, G};
+use crate::eval::{Context, Env, EvalResult, Signal, TextOrigin, Value};
 use crate::DataSpan;
 use num_bigint::BigInt;
 use std::cell::RefCell;
@@ -92,12 +90,13 @@ fn line_at(text: &str, start: usize, limit: usize) -> Option<Region> {
 struct Input {
     text: Rc<str>,
     origin: Option<TextOrigin>,
-    active: RefCell<HashSet<(usize, usize, usize, bool)>>,
+    active: RefCell<HashSet<(Value, usize, usize, bool)>>,
 }
 
 pub struct Cursor {
     input: Rc<Input>,
     bounds: Range,
+    whole: bool,
     module: String,
     site: Range,
 }
@@ -138,90 +137,86 @@ impl Machine<'_, '_> {
 
     fn grammar(
         &mut self,
-        grammar: &FrozenGrammar,
+        driver: &Value,
         start: usize,
         limit: usize,
         whole: bool,
         site: Range,
     ) -> Recognition<(usize, Value)> {
-        let key = (
-            grammar as *const FrozenGrammar as usize,
-            start,
-            limit,
-            whole,
-        );
-        if !self.input.active.borrow_mut().insert(key) {
+        let key = (driver.clone(), start, limit, whole);
+        if !self.input.active.borrow_mut().insert(key.clone()) {
             return Err(self.fault(site, "text pattern recursed without advancing the input"));
         }
-        let caller = std::mem::replace(&mut self.ctx.path, grammar.module.clone());
-        let result = (|| {
-            let (rules, env) = match &grammar.body {
-                GrammarBody::Rules(rules, env) => (rules, env),
-                GrammarBody::Driver(driver) => {
-                    let cursor = Rc::new(Cursor {
-                        input: self.input.clone(),
-                        bounds: [start, limit],
-                        module: caller.clone(),
-                        site,
-                    });
-                    let args = vec![
-                        Value::PatternInput(cursor.clone()),
-                        integer(start),
-                        integer(limit),
-                    ];
-                    let value = self
-                        .ctx
-                        .call(driver.clone(), args, site)
-                        .map_err(|signal| match signal {
-                            Signal::Mismatch(m) => Rejection::Mismatch(m),
-                            other => Rejection::Fatal(other),
-                        })?;
-                    let Value::Tuple(pair) = value else {
-                        return Err(self.fault(site, "expected a pattern result"));
-                    };
-                    let [Value::Int(end), item] = pair.as_slice() else {
-                        return Err(self.fault(site, "expected a cursor and item"));
-                    };
-                    let end = cursor.offset(self.ctx, end).map_err(Rejection::Fatal)?;
-                    if whole && end != limit {
-                        return Err(Rejection::Mismatch(Mismatch::new(
-                            end,
-                            limit,
-                            "end of input",
-                        )));
-                    }
-                    return Ok((end, item.clone()));
-                }
-            };
-            let mut furthest: Option<Mismatch> = None;
-            for (seq, projection) in rules {
-                match self.sequence(env, seq, start, limit, whole) {
-                    Ok((end, captures)) => {
-                        let value = if let Some(expr) = projection {
-                            let env = env.child();
-                            for (name, value) in captures.named {
-                                env.bind(&name, value, false);
-                            }
-                            self.ctx.eval(expr, &env).map_err(Rejection::Fatal)?
-                        } else {
-                            captures.value().unwrap_or(Value::Unit)
-                        };
-                        return Ok((end, value));
-                    }
-                    Err(Rejection::Mismatch(m)) => match &mut furthest {
-                        None => furthest = Some(m),
-                        Some(previous) => previous.merge(m),
-                    },
-                    Err(fatal) => return Err(fatal),
-                }
-            }
-            let failure =
-                furthest.unwrap_or_else(|| Mismatch::new(start, start, "text pattern rule"));
-            Err(Rejection::Mismatch(failure))
-        })();
-        self.ctx.path = caller;
+        let cursor = Rc::new(Cursor {
+            input: self.input.clone(),
+            bounds: [start, limit],
+            whole,
+            module: self.ctx.path.clone(),
+            site,
+        });
+        let result = self.ctx.call(
+            driver.clone(),
+            vec![
+                Value::PatternInput(cursor.clone()),
+                integer(start),
+                integer(limit),
+            ],
+            site,
+        );
         self.input.active.borrow_mut().remove(&key);
-        result
+        let value = result.map_err(|signal| match signal {
+            Signal::Mismatch(m) => Rejection::Mismatch(m),
+            other => Rejection::Fatal(other),
+        })?;
+        let Value::Tuple(pair) = value else {
+            return Err(self.fault(site, "expected a pattern result"));
+        };
+        let [Value::Int(end), item] = pair.as_slice() else {
+            return Err(self.fault(site, "expected a cursor and item"));
+        };
+        let end = cursor.offset(self.ctx, end).map_err(Rejection::Fatal)?;
+        if whole && end != limit {
+            return Err(Rejection::Mismatch(Mismatch::new(
+                end,
+                limit,
+                "end of input",
+            )));
+        }
+        Ok((end, item.clone()))
+    }
+
+    fn rules(
+        &mut self,
+        rules: &[Rule],
+        env: &Env,
+        start: usize,
+        limit: usize,
+        whole: bool,
+    ) -> Recognition<(usize, Value)> {
+        let mut furthest: Option<Mismatch> = None;
+        for (seq, projection) in rules {
+            match self.sequence(env, seq, start, limit, whole) {
+                Ok((end, captures)) => {
+                    let value = if let Some(expr) = projection {
+                        let env = env.child();
+                        for (name, value) in captures.named {
+                            env.bind(&name, value, false);
+                        }
+                        self.ctx.eval(expr, &env).map_err(Rejection::Fatal)?
+                    } else {
+                        captures.value().unwrap_or(Value::Unit)
+                    };
+                    return Ok((end, value));
+                }
+                Err(Rejection::Mismatch(m)) => match &mut furthest {
+                    None => furthest = Some(m),
+                    Some(previous) => previous.merge(m),
+                },
+                Err(fatal) => return Err(fatal),
+            }
+        }
+        let failure = furthest.unwrap_or_else(|| Mismatch::new(start, start, "text pattern rule"));
+        Err(Rejection::Mismatch(failure))
     }
 
     fn sequence(
@@ -295,19 +290,19 @@ impl Machine<'_, '_> {
             G::Bind(_, _) => Err(self.fault(term.span, "unexpected nested capture binding")),
             G::Expression(expr) => {
                 let value = self.ctx.eval(expr, env).map_err(Rejection::Fatal)?;
-                let Value::Grammar(grammar) = value else {
+                let Some(driver) = value.pattern_driver() else {
                     return Err(self.fault(term.span, "expected a text pattern"));
                 };
-                self.grammar(&grammar, start, limit, whole, term.span)
+                self.grammar(driver, start, limit, whole, term.span)
                     .map(|(end, item)| (end, Some(item)))
             }
             G::Name(name) => {
                 if let Some(value) = env.get(name) {
-                    let Value::Grammar(g) = value else {
+                    let Some(driver) = value.pattern_driver() else {
                         return Err(self.fault(term.span, format!("{name} is not a text pattern")));
                     };
                     return self
-                        .grammar(&g, start, limit, whole, term.span)
+                        .grammar(driver, start, limit, whole, term.span)
                         .map(|(end, v)| (end, Some(v)));
                 }
                 let text = &self.input.text[start..limit];
@@ -339,7 +334,7 @@ impl Machine<'_, '_> {
                             .count();
                         Ok((
                             start + n,
-                            Some(Value::Text(
+                            Some(Value::text(
                                 Rc::from(&text[..n]),
                                 self.input.origin.as_ref().map(|o| o.shift(start)),
                             )),
@@ -357,16 +352,14 @@ impl Machine<'_, '_> {
                     }
                     "rest" => Ok((
                         limit,
-                        Some(Value::Text(
+                        Some(Value::text(
                             Rc::from(text),
                             self.input.origin.as_ref().map(|o| o.shift(start)),
                         )),
                     )),
                     "chars" => Ok((
                         limit,
-                        Some(Value::Array(Rc::new(
-                            text.chars().map(Value::Char).collect(),
-                        ))),
+                        Some(Value::array(text.chars().map(Value::Char).collect())),
                     )),
                     _ => Err(self.fault(term.span, format!("{name} is not a text pattern"))),
                 }
@@ -417,6 +410,32 @@ impl Cursor {
     }
 }
 
+/// A compiled clause list is a closure with the same calling convention as
+/// a driver written in Ravel. Only mismatches participate in backtracking.
+pub(crate) fn run_rules(
+    ctx: &mut Context<'_>,
+    env: &Env,
+    rules: &[Rule],
+    args: &[Value],
+    site: Range,
+) -> EvalResult<Value> {
+    let [Value::PatternInput(cursor), Value::Int(start), Value::Int(end)] = args else {
+        return Err(ctx
+            .error(site, "grammar", "expected a bounded pattern cursor")
+            .into());
+    };
+    let [start, end] = cursor.region(ctx, start, end)?;
+    let mut machine = Machine {
+        ctx,
+        input: cursor.input.clone(),
+    };
+    match machine.rules(rules, env, start, end, cursor.whole) {
+        Ok((next, item)) => Ok(Value::Tuple(vec![integer(next), item])),
+        Err(Rejection::Mismatch(m)) => Err(Signal::Mismatch(m)),
+        Err(Rejection::Fatal(error)) => Err(error),
+    }
+}
+
 pub(crate) fn cursor_operation(
     ctx: &mut Context<'_>,
     name: &str,
@@ -426,14 +445,9 @@ pub(crate) fn cursor_operation(
     use Value as V;
     let bounds = |a, b| V::Tuple(vec![integer(a), integer(b)]);
     match (name, args) {
-        ("__pattern", [driver]) => Ok(V::Grammar(Rc::new(FrozenGrammar {
-            module: ctx.path.clone(),
-            site,
-            body: GrammarBody::Driver(driver.clone()),
-        }))),
         (
             "__match_region" | "__match_step",
-            [V::PatternInput(cursor), V::Grammar(rule), V::Int(start), V::Int(end), tail @ ..],
+            [V::PatternInput(cursor), rule, V::Int(start), V::Int(end), tail @ ..],
         ) => {
             let [start, end] = cursor.region(ctx, start, end)?;
             let whole = name == "__match_region";
@@ -488,11 +502,11 @@ pub(crate) fn cursor_operation(
                 at + word.find([' ', '\t']).unwrap_or(word.len()),
             ))
         }
-        (
-            "__after_literal",
-            [V::PatternInput(cursor), V::Int(start), V::Int(end), V::Text(lit, _)],
-        ) => {
+        ("__after_literal", [V::PatternInput(cursor), V::Int(start), V::Int(end), literal]) => {
             let [start, end] = cursor.region(ctx, start, end)?;
+            let (lit, _) = literal
+                .as_text()
+                .ok_or_else(|| ctx.error(site, "type", "expected literal Text"))?;
             Ok(integer(
                 if cursor.input.text[start..end].starts_with(lit.as_ref()) {
                     start + lit.len()
@@ -501,7 +515,10 @@ pub(crate) fn cursor_operation(
                 },
             ))
         }
-        ("__reject_region", [V::PatternInput(cursor), V::Int(pos), V::Text(expected, _)]) => {
+        ("__reject_region", [V::PatternInput(cursor), V::Int(pos), expectation]) => {
+            let (expected, _) = expectation
+                .as_text()
+                .ok_or_else(|| ctx.error(site, "type", "expected diagnostic Text"))?;
             let pos = cursor.offset(ctx, pos)?;
             let next = Machine {
                 ctx,
@@ -524,14 +541,16 @@ pub(crate) fn cursor_operation(
 /// byte offsets at scalar boundaries. Each failure carries its original site.
 pub fn attempt(
     ctx: &mut Context<'_>,
-    grammar: &FrozenGrammar,
+    driver: &Value,
     text: &Rc<str>,
     origin: Option<&TextOrigin>,
     offset: &num_bigint::BigInt,
     whole: bool,
+    callsite: Range,
 ) -> EvalResult<(usize, Option<Value>)> {
-    let site = grammar.site;
-    let caller = std::mem::replace(&mut ctx.path, grammar.module.clone());
+    let (module, site) = driver.pattern_site().unwrap_or((&ctx.path, callsite));
+    let module = module.to_owned();
+    let caller = std::mem::replace(&mut ctx.path, module);
     let result = (|| {
         let start = usize::try_from(offset)
             .ok()
@@ -545,7 +564,7 @@ pub fn attempt(
                 active: RefCell::default(),
             }),
         };
-        match machine.grammar(grammar, start, text.len(), whole, site) {
+        match machine.grammar(driver, start, text.len(), whole, site) {
             Ok((end, _)) if !whole && start == end => Err(machine
                 .ctx
                 .error(site, "grammar", "a scanned match consumed no input")
@@ -579,7 +598,7 @@ pub fn attempt(
 /// projection or invalid rule still terminates the enclosing evaluation.
 pub fn recognize(
     ctx: &mut Context<'_>,
-    grammar: &FrozenGrammar,
+    driver: &Value,
     text: &Rc<str>,
     origin: Option<&TextOrigin>,
     site: Range,
@@ -592,7 +611,7 @@ pub fn recognize(
             active: RefCell::default(),
         }),
     };
-    match machine.grammar(grammar, 0, text.len(), true, site) {
+    match machine.grammar(driver, 0, text.len(), true, site) {
         Ok((_, v)) => Ok(Some(v)),
         Err(Rejection::Mismatch(_)) => Ok(None),
         Err(Rejection::Fatal(err)) => Err(err),

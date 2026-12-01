@@ -1,3 +1,5 @@
+import { Text } from "../text.rl"
+
 // The trusted boundary between Ravel source and the Rust evaluator on both
 // native and Wasm. Library modules import these names explicitly. Project code
 // gets the public operations from the prelude. Declare a native binding here
@@ -15,10 +17,10 @@ export let set_add = __add
 export let keyed_remove = __remove
 
 // Bounded recognition uses UTF-8 byte offsets at scalar boundaries. The cursor
-// owns the input origin and furthest mismatch. parser.rl chooses how to compose
+// owns the input origin and furthest mismatch. syntax/pattern.rl chooses how to compose
 // recognizers and when a region must match in full.
+export type PatternInput = opaque
 export let recognize = __recognize
-export let make_pattern = __pattern
 export let match_region = __match_region
 export let match_step = __match_step
 export let line_bounds = __line_bounds
@@ -28,6 +30,4 @@ export let reject_region = __reject_region
 
 // Fatal diagnostics and native text representation.
 export let raise_requirement = __fail
-export let pack_chars = __pack_chars
-export let join_text = __join_text
 export let slice_text = __slice_text

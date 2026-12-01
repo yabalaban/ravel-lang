@@ -9,10 +9,12 @@ Open a folder containing `.rl` files. The extension highlights Ravel source and 
 | `readings.sort(fi` | The named argument `first: ` |
 | `#resource("` | Input paths relative to the current module |
 | `syntax choose { value=te` | The imported `text_pattern` syntax fragment |
+| `matc` | `match value { … }` with the cursor at the subject, or `match { … }` with the cursor inside the braces |
+| `patt` | `pattern { … }` for a reusable text recognizer |
 | `let counts: Ordered` | The core storage type `OrderedMap` |
 | `type Rows<T> = al` | The contextual keyword `alias`, as in `type Rows<T> = alias Array<T>` |
 
-Type names come from the six core types and the exports of the bundled Ravel prelude. For example, `Text` and `Grammar` are opaque types declared in Ravel source. Syntax fragments appear in clause capture slots and fragment declarations. Locally declared fragments and explicitly imported fragments work there too.
+Type names come from the six core types and the exports of the bundled Ravel prelude. For example, `Text` and `Pattern<T>` are opaque records declared in Ravel source. Syntax fragments appear in clause captures, optional subject positions such as `syntax choose [expr]`, and fragment declarations. Locally declared and explicitly imported fragments work in those positions too.
 
 ## Install and run
 

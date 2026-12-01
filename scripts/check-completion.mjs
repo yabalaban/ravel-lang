@@ -4,7 +4,8 @@ import {vscodeGrammar} from './vscode-grammar.mjs';
 import {highlight, highlightVocabulary} from '../site/highlight.mjs';
 import {completions, fragmentTargets, libraryCompletions} from '../ide/completion.mjs';
 
-const library = libraryCompletions({...await readLibrary(), 'std/other.rl': 'export fn hidden_helper() { 1 }'});
+const standard = await readLibrary();
+const library = libraryCompletions({...standard, 'std/other.rl': 'export fn hidden_helper() { 1 }'});
 const resources = {'input.txt': '', 'data/readings.txt': '', 'data/part"2".txt': ''};
 
 // | marks the caret in a partially written source file.
@@ -128,7 +129,7 @@ assert.ok(query('gra|').items.some(i => i.name === 'graph' && i.insert === 'grap
 // must be declared and exported by the selected prelude, including storage aliases.
 const core = ['Unit', 'Bool', 'Int', 'Char', 'Array', 'OrderedMap'].sort();
 assert.deepEqual(query('let value: |', {library:[]}).items.filter(i => i.kind === 'type').map(i => i.name).sort(), core);
-for (const name of [...core, 'Text', 'Grammar', 'Range', 'List', 'Map', 'Set', 'Graph', 'Grid']) {
+for (const name of [...core, 'Text', 'Pattern', 'Range', 'List', 'Map', 'Set', 'Graph', 'Grid']) {
     assert.equal(query('let value: ' + name + '|').items.find(i => i.name === name)?.kind, 'type', name);
 }
 assert.ok(!library.some(item => item.owner === 'List' || item.owner === 'Map'));
@@ -163,11 +164,18 @@ assert.ok(!names('part 1 = al|').includes('alias'));
 assert.ok(names('let alias = 1\npart 1 = al|').includes('alias'));
 assert.equal(query('type Single = Only\npart 1 = On|').items[0].kind, 'constructor');
 assert.deepEqual(names('type Point = alias { x: Int, y: Int }\ntype Coords = alias Point\nlet p: Coords = { x: 1, y: 2 }\np.|', {explicit:false}), ['x','y']);
-const captureKinds = ['expr', 'ident', 'block', 'place', 'match_arm', 'text_pattern', 'many', 'statements'].sort();
+assert.ok(!names('let rule: Gra|').includes('Grammar'));
+assert.ok(!names('let cursor: PatternI|').includes('PatternInput'));
+assert.ok(!names('import { PatternInput } from "std/runtime/intrinsics.rl"\nlet cursor: PatternI|',
+    {sources:standard}).includes('PatternInput'));
+const captureKinds = ['expr', 'ident', 'block', 'place', 'match_arm', 'text_pattern', 'match_arms', 'pattern_rules', 'many', 'statements'].sort();
 assert.deepEqual(names('syntax choose { capture=|').sort(), captureKinds);
 assert.deepEqual(names('syntax list { rows=many { a=|').sort(), captureKinds);
-assert.deepEqual(names('syntax fragment alias = |').sort(), captureKinds);
+assert.deepEqual(names('syntax fragment alias = |').sort(), [...captureKinds,'clauses','contents'].sort());
+assert.equal(insert('syntax fragment rules = cla|', 'clauses'), 'syntax fragment rules = clauses(|)');
 assert.deepEqual(names('syntax fragment all_stmts = contents(bl|'), ['block']);
+assert.deepEqual(names('syntax fragment rules = clauses(|').sort(), ['match_arm','text_pattern']);
+assert.deepEqual(names('syntax choose [|'), ['expr']);
 assert.equal(query('syntax repeat { body=ma|').items[0].kind, 'fragment');
 assert.equal(query('let x = pattern { ma|').items.find(i => i.name === 'many').kind, 'syntax');
 for (const prefix of ['exp', 'place', 'statements']) assert.ok(!names('part 1 = ' + prefix + '|').includes(prefix === 'exp' ? 'expr' : prefix));
@@ -186,14 +194,39 @@ const alternate = libraryCompletions(tiny);
 assert.deepEqual(names('syntax box { v=|', {library:alternate}), ['token']);
 assert.ok(!names('let a: Te|', {library:alternate}).includes('Text'));
 assert.ok(names('let a: By|', {library:alternate}).includes('Bytes'));
+for (const name of ['match','pattern']) {
+    assert.equal(query(name + '|', {library:[]}).items.some(i => i.name === name), false);
+    assert.equal(query(name + '|').items.find(i => i.name === name).kind, 'syntax');
+}
+assert.equal(insert('patt|', 'pattern'), 'pattern { | }');
+assert.deepEqual(query('matc|').items.filter(i => i.name === 'match').map(i => [i.label, i.insert, i.cursor]), [
+    ['match value { … }', 'match  {  }', 6], ['match { … }', 'match {  }', 8],
+]);
+assert.equal(insert('matc| next(v) { Otherwise => 0; }', 'match'), 'match| next(v) { Otherwise => 0; }');
+assert.equal(insert('matc| { Otherwise => 0; }', 'match'), 'match| { Otherwise => 0; }');
+assert.equal(query('let pattern = 2\npart 1 = patt|', {library:[]}).items[0].kind, 'binding');
+const nested = {
+    'std/prelude.rl':'export import { read, choose } from "./api/names.rl"',
+    'std/api/names.rl':'export import { read, choose } from "../custom/forms.rl"',
+    'std/custom/forms.rl':'import { input, expr } from "./fragments.rl"\nsyntax fragment rules = clauses(input)\nexport syntax read { row=rules => row; }\nexport syntax choose [expr] { n=expr => n; }',
+    'std/custom/fragments.rl':'export syntax fragment input = __pattern\nexport syntax fragment expr = __expr',
+};
+const nestedLibrary = libraryCompletions(nested);
+assert.ok(!nestedLibrary.some(i => ['input','expr','rules'].includes(i.name)));
+assert.equal(insert('cho|', 'choose', {library:nestedLibrary}), 'choose | {  }');
+assert.ok(names('read { in|', {library:nestedLibrary}).includes('int'));
+assert.ok(!names('pattern { in|', {library:nestedLibrary}).includes('int'));
 
 // Exercise both shipped highlighters with the same source fragments.
-const grammar = await vscodeGrammar(await readLibrary());
+const grammar = await vscodeGrammar(standard);
 const color = src => highlight(src, 'rl', highlightVocabulary(library, fragmentTargets(library)));
 for (const [source, token, html, scope] of [
     ['xs.select {', 'select', 'builtin', 'support.function'],
     ['order {', 'order', 'builtin', 'support.function'],
     ['matching {', 'matching', 'builtin', 'support.function'],
+    ['match value {', 'match', 'builtin', 'support.function'],
+    ['match {', 'match', 'builtin', 'support.function'],
+    ['pattern {', 'pattern', 'builtin', 'support.function'],
     ['sum(xs)', 'sum', 'builtin', 'support.function'],
     ['readonly fn', 'readonly', 'keyword', 'keyword.control'],
     ['first: 2', 'first', 'parameter', 'variable.parameter'],
@@ -218,6 +251,9 @@ assert.ok(new RegExp(typeRule.begin).test('type Rows<K, V>='));
 assert.equal(new RegExp(typeRule.end).exec(' alias Array<T>')[1], 'alias');
 assert.equal(new RegExp(typeRule.end).exec(' Wrapped(Int)')[1], undefined);
 assert.match(color('syntax foo { maybe=statements => maybe; }'), /tok-builtin">statements</);
+assert.match(color('syntax choose [expr] { n=expr => n; }'), /tok-builtin">expr</);
+assert.equal(color('pattern { n=int => int; }').match(/tok-builtin">int</g)?.length, 1);
+assert.doesNotMatch(color('let match = 2\nlet pattern = match'), /tok-(?:keyword|builtin)">(match|pattern)</);
 assert.doesNotMatch(color('let statements = 1'), /tok-builtin">statements</);
 const alternateColor = src => highlight(src, 'rl', highlightVocabulary(alternate, fragmentTargets(alternate)));
 assert.match(alternateColor('choose { prefer 1 }'), /tok-keyword">prefer</);
@@ -225,6 +261,10 @@ assert.doesNotMatch(alternateColor('order { descending f }'), /tok-builtin">orde
 const alternativeGrammar = await vscodeGrammar(tiny);
 assert.ok(availableForm(alternativeGrammar, 'choose { prefer 1 }'));
 assert.ok(!availableForm(alternativeGrammar, 'order { descending f }'));
+assert.doesNotMatch(alternateColor('match value { n => n; }\npattern { int; }'), /tok-(?:keyword|builtin)">(match|pattern|int)</);
+const nestedColor = src => highlight(src, 'rl', highlightVocabulary(nestedLibrary, fragmentTargets(nestedLibrary)));
+assert.match(nestedColor('choose value { 1 }'), /tok-builtin">choose</);
+assert.match(nestedColor('read { value=int; }'), /tok-builtin">int</);
 function availableForm(grammar, source) {
     return grammar.patterns.some(p => !p.name && p.beginCaptures?.[1]?.name === 'support.function.ravel' && new RegExp(p.begin).test(source));
 }

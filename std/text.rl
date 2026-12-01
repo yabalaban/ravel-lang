@@ -1,13 +1,5 @@
-import { Text } from "./types.rl"
-import { Iterable, Range } from "./collections.rl"
-import { pack_chars, join_text, slice_text } from "./runtime.rl"
+// Text is an immutable sequence of Unicode scalars. Resources and slices may
+// carry source locations on their scalar storage.
+export type Text = opaque { scalars: Array<Char> }
 
-export fn text(_ chars: Iterable<Char>) {
-    pack_chars(collect { for ch in chars { yield ch } })
-}
-
-export extension fn join(self: Iterable<Text>, _ separator: Text) {
-    join_text(collect { for piece in self { yield piece } }, separator)
-}
-
-export extension fn slice(self: Text, _ range: Range) { slice_text(self, range.start, range.end) }
+export fn from_scalars(_ scalars: Array<Char>) -> Text { Text { scalars: scalars } }

@@ -1,5 +1,6 @@
 // Each observation is an independent oracle. Fixtures with multiple inputs compile once.
 import {readFile, readdir} from 'node:fs/promises';
+import {readLibrary} from '../stdlib.mjs';
 
 export const int = n => ({Int: String(n)});
 const bool = v => ({Bool: v});
@@ -32,6 +33,25 @@ async function example(id, name, ...runs) {
     const expected = (await readFile(new URL('expected.txt', dir), 'utf8')).trim().split(/\r?\n/).map(int);
     return {id, title: name, files, runs: [run(answers(...expected), resources), ...runs]};
 }
+
+// A complete replacement library with different public names. Imports and
+// re-exports exercise both the parser environment and ordinary module loading.
+const alternateSyntax = {
+    'std/text.rl': 'export type Text = opaque { scalars: Array<Char> }',
+    'std/runtime/intrinsics.rl': 'export type PatternInput = opaque',
+    'std/syntax/pattern.rl': 'import { PatternInput } from "../runtime/intrinsics.rl"\nexport type Pattern<T> = opaque { run: fn(PatternInput,Int,Int) -> (Int,T) }',
+    'std/syntax/fragments.rl': `export syntax fragment expression = __expr
+export syntax fragment sequence = __pattern
+export syntax fragment arm = __arm`,
+    'std/dialect/clauses.rl': `import { sequence, arm } from "../syntax/fragments.rl"
+export syntax fragment rules = clauses(sequence)
+export syntax fragment cases = clauses(arm)`,
+    'std/dialect/forms.rl': `import { expression } from "../syntax/fragments.rl"
+import { rules, cases } from "./clauses.rl"
+export syntax recognize { result=rules => result; }
+export syntax choose [expression] { select=cases => select; }`,
+    'std/prelude.rl': 'export import { Text } from "std/text.rl"\nexport import { Pattern } from "std/syntax/pattern.rl"',
+};
 
 export async function projects() {
     return [
@@ -169,7 +189,11 @@ part 1 = if yes { #resource("missing.txt") } else { "ok" }`,
             id: 'E17', title: 'resources relative to an imported module',
             files: {'main.rl': 'import { value } from "./lib/a.rl"\npart 1 = value',
                 'lib/a.rl': 'export let value = #resource("./data.txt").parse { int }'},
-            runs: [run(answers(int(5)), {'lib/data.txt':'05', 'data.txt':'-99'})],
+            runs: [
+                run(answers(int(5)), {'lib/data.txt':'05', 'data.txt':'-99'}),
+                run(errRun('parse', at(1, 'lib/a.rl'), {path:'lib/data.txt', start:[1,3], end:[1,5]}),
+                    {'lib/data.txt':'05💡?', 'data.txt':'5'}),
+            ],
         },
         staticCase('E18', 'unknown import', 'import { missing } from "./a.rl"', 'module', undefined, {'a.rl':'export let x = 1'}),
         staticCase('E19', 'parts permitted only in entry', 'import { x } from "./a.rl"', 'module', undefined, {'a.rl':'export let x = 1\npart 1 = x'}),
@@ -725,7 +749,7 @@ part 1 = "a,".parse { rows }`, run(answers(int(2)))),
             'let g = pattern { many { g } => 0; }\npart 1 = "x".parse { g }', run(errRun('grammar', at(1)))),
         staticCase('PatternTerm04', 'effectful pattern factories are checked even in an unused rule',
             'var n=0\nsyntax dirty { r=text_pattern => { n += 1\n r }; }\nlet g=pattern { dirty { int }; }', 'effect'),
-        staticCase('PatternTerm05', 'a syntax projection used in a recognition sequence must produce Grammar',
+        staticCase('PatternTerm05', 'a syntax projection used in a recognition sequence must produce Pattern',
             'syntax twice { n=expr => n+n; }\nlet g=pattern { twice { 3 }; }','type',at(2)),
         project('PatternTerm06', 'an empty computed separator reports the invoking term',
             'let delimiter = ""\npart 1 = "".parse { sep(delimiter) { int } }', run(errRun('requirement', at(2)))),
@@ -781,8 +805,8 @@ part 1=(a(), b())`, run(answers(tuple(int(9),{Unit:null})))),
             id:'Boundary03', title:'a host supplies its capture vocabulary in Ravel source',
             files:{'main.rl':'import { saved } from "./helpers.rl"\nsyntax identity { x=saved => x; }\npart 1=identity { 42 }',
                 'helpers.rl':'export import { saved } from "std/prelude.rl"'},
-            library:{'std/syntax.rl':'export syntax fragment expression = __expr',
-                     'std/prelude.rl':'import { expression } from "./syntax.rl"\nexport syntax fragment saved = expression'},
+            library:{'std/syntax/fragments.rl':'export syntax fragment expression = __expr',
+                     'std/prelude.rl':'import { expression } from "./syntax/fragments.rl"\nexport syntax fragment saved = expression'},
             runs:[run(answers(int(42)))],
         },
         {
@@ -801,7 +825,7 @@ part 1=(a(), b())`, run(answers(tuple(int(9),{Unit:null})))),
         project('Boundary09', 'six native data names and the source type vocabulary work together',
             `type Scores = alias Array<Int>
 let label:Text = "01"
-let token:Grammar<Int> = pattern { int; }
+let token:Pattern<Int> = pattern { int; }
 let path:Range = 1..4
 let scores:Scores = [1,2,3]
 let cells:Grid<Int> = [scores].grid()
@@ -815,25 +839,154 @@ part 2 = (edges.has_edge(2,1), keys.len())`,
             run(answers(tuple(int(1),int(3),int(2)),tuple(bool(true),int(2))))),
         staticCase('Boundary10','project modules cannot bypass the runtime binding boundary',
             'part 1 = __len([1,2])','type',at(1)),
+        {
+            id:'Boundary11', title:'collection modules work through selective imports with an empty prelude',
+            library:{...await readLibrary(), 'std/prelude.rl':''},
+            files:{
+                'main.rl':'import { solve } from "./lib/solve.rl"\npart 1=solve([4,7,4])',
+                'lib/solve.rl':`import { List, push } from "std/collections/array.rl"
+import { Map, map, keys } from "std/collections/map.rl"
+import { Set, set, contains } from "std/collections/set.rl"
+export fn solve(_ input: Array<Int>) {
+    var values: List<Int> = input
+    values.push(9)
+    var table: Map<Int,Int> = map()
+    table[4] = 2
+    table[7] = 1
+    let groups: Set<Int> = set(values)
+    let counts: OrderedMap<Int, Int> = table
+    (input, values, counts.keys(), counts[4], groups.contains(9))
+}`,
+            }, runs:[run(answers(tuple(ints(4,7,4), ints(4,7,4,9), ints(4,7), int(2), bool(true))))],
+        },
+        {
+            id: 'Forms01', title: 'custom forms and clause fragments survive selective re-exports',
+            library: alternateSyntax,
+            files: {
+                'api.rl': 'export import { recognize, choose } from "std/dialect/forms.rl"',
+                'main.rl': `import { recognize, choose } from "./api.rl"
+var delta = 1
+let pair = recognize {
+    a=int "," b=int => (a + delta, b);
+    "origin" => (0, 0);
+}
+let read = choose { pair((x,y)) => x-y; _ => -99; }
+part 1 = read("03,2")
+delta = 8
+part 2 = choose "03,2" { pair((x,y)) => x-y; }
+part 3 = (read("origin"), read("03,2?"))`,
+            }, runs:[run(answers(int(2), int(9), tuple(int(0),int(-99))))],
+        },
+        {
+            id:'Forms02', title:'omitted form spellings are available as ordinary identifiers',
+            library:{'std/prelude.rl':''}, files:{'main.rl':`fn match(_ x:Int) { x + 1 }
+let pattern = 8
+part 1 = match(pattern)`}, runs:[run(answers(int(9)))],
+        },
+        {
+            id:'Forms03', title:'omitting pattern removes its brace invocation',
+            library:{'std/prelude.rl':''}, files:{'main.rl':'let rule = pattern { x=int => x; }'},
+            invalid:err('compile','syntax',at(1)),
+        },
+        {
+            id:'Forms04', title:'omitting match removes its subject-and-arms invocation',
+            library:{'std/prelude.rl':''}, files:{'main.rl':'part 1 = match 8 { _ => 1; }'},
+            invalid:err('compile','syntax',at(1)),
+        },
+        {
+            id:'Forms05', title:'only the canonical fragments shim may bind raw handlers',
+            files:{'main.rl':'part 1 = 1'}, library:{
+                'std/testing/syntax/fragments.rl':'export syntax fragment forged = __arm',
+                'std/prelude.rl':'export import { forged } from "./testing/syntax/fragments.rl"',
+            }, invalid:err('compile','syntax',at(1,'std/testing/syntax/fragments.rl')),
+        },
+        {
+            id:'Forms06', title:'only the canonical runtime shim may bind raw intrinsics',
+            files:{'main.rl':'part 1 = 1'}, library:{
+                'std/testing/runtime/intrinsics.rl':'export let forged = __len',
+                'std/prelude.rl':'export import { forged } from "./testing/runtime/intrinsics.rl"',
+            }, invalid:err('compile','type',at(1,'std/testing/runtime/intrinsics.rl')),
+        },
+        {
+            id: 'Forms07', title:'match evaluates its subject once and runs only the chosen arm',
+            library:alternateSyntax,
+            files:{'main.rl':`import { choose } from "std/dialect/forms.rl"
+var visits = 0
+var branch = 0
+fn next() { visits += 1; visits }
+fn mark(_ n:Int) { branch += n; branch }
+let handler = choose { 1 => mark(2); _ => 1 div 0; }
+part 1 = (visits, branch)
+part 2 = choose next() {
+    0 => 1 div 0;
+    n where n == 1 => handler(n);
+    _ => 1 div 0;
+}
+part 3 = (visits, branch)`},
+            runs:[run(answers(tuple(int(0),int(0)),int(2),tuple(int(1),int(2))))],
+        },
+        {
+            id:'Forms08', title:'a renamed match reports the call site for an unmatched subject',
+            library:alternateSyntax, files:{'main.rl':`import { choose } from "std/dialect/forms.rl"
+part 1 = 3
+part 2 = choose 9 { 3 => 1; }`}, runs:[run(errRun('match',at(3)))],
+        },
+        {
+            id:'Forms09', title:'captured rule tables support bounded choices with deferred projections',
+            library:alternateSyntax, files:{'main.rl':`import { recognize, choose } from "std/dialect/forms.rl"
+let digits = recognize {
+    "a" => 1 div 0;
+    "ab" => 42;
+    n=int "!" => n * 2;
+}
+let number = choose { digits(n) => n; _ => -1; }
+part 1 = (number("ab"), number("08!"), number("08?"))`},
+            runs:[run(answers(tuple(int(42),int(16),int(-1))))],
+        },
+        {
+            id:'Forms10', title:'an imported repeated capture can project through a caller-defined form',
+            library:alternateSyntax, files:{'main.rl':`import { rules, cases } from "std/dialect/clauses.rl"
+syntax dispatch { handle=cases => handle; }
+syntax read_or_zero { recognized=rules => dispatch { recognized(n) => n; _ => 0; }; }
+let read = read_or_zero { x=int "," y=int => x+y; "zero" => 0; }
+part 1 = (read("2,3"),read("zero"),read("other"))`},
+            runs:[run(answers(tuple(int(5),int(0),int(0))))],
+        },
+        staticCase('Forms11', 'the retired Grammar name is absent from the public prelude',
+            'let value: Grammar<Int> = pattern { int; }', 'type', at(1)),
+        {
+            id:'Forms12', title:'a projected optional-head form evaluates its prefix ahead of brace captures',
+            library:alternateSyntax, files:{'main.rl':`import { expression } from "std/syntax/fragments.rl"
+import { cases } from "std/dialect/clauses.rl"
+syntax score [expression] { bonus=expression ";" choices=cases => subject => bonus + choices(subject); }
+var order=0
+fn tick(_ n: Int) { order = order * 10 + n; n }
+part 1 = score tick(1) { tick(2); 1 => tick(3); _ => 1 div 0; }
+part 2 = order`}, runs:[run(answers(int(5),int(123)))],
+        },
         staticCase('Intrinsic01', 'project files cannot import the private intrinsic module',
-            'import { storage_len } from "std/runtime.rl"','module',at(1)),
+            'import { storage_len } from "std/runtime/intrinsics.rl"','module',at(1)),
         {
             id:'Intrinsic02', title:'custom library modules must explicitly bind native operations',
             files:{'main.rl':'part 1 = f()'}, library:{'std/prelude.rl':'export fn f() { __len([1]) }'},
             invalid:err('compile','type',at(1,'std/prelude.rl')),
         },
         {
-            id:'Intrinsic03', title:'imported pattern driver bindings check the callback effect',
-            files:{'main.rl':'part 1 = 1'}, library:{
-                'std/types.rl':'export type Text = opaque\nexport type Grammar<T> = opaque',
-                'std/runtime.rl':'import { Text, Grammar } from "./types.rl"\nexport let driver = __pattern',
-                'std/prelude.rl':'import { driver } from "./runtime.rl"\nvar n = 0\nlet bad = driver((input,start,end) => { n += 1\n (end, n) })',
-            }, invalid:err('compile','effect'),
+            id:'Intrinsic03', title:'a source-defined recognizer factory enforces its read-only callback',
+            files:{'main.rl':`var calls=0
+let bad = driver((input,start,end) => { calls += 1; (end, calls) })
+part 1=0`}, library:{
+                'std/runtime/intrinsics.rl':'export type PatternInput = opaque',
+                'std/syntax/pattern.rl':`import { PatternInput } from "../runtime/intrinsics.rl"
+export type Pattern<T> = opaque { run: fn(PatternInput,Int,Int) -> (Int,T) }
+export fn driver(_ step: readonly fn(PatternInput,Int,Int) -> (Int,Int)) { Pattern {run: step} }`,
+                'std/prelude.rl':'export import {driver} from "./syntax/pattern.rl"',
+            }, invalid:err('compile','effect',at(2)),
         },
         project('Order20', 'plain sort keeps provably read-only callbacks in pattern projections',
             'let g=pattern { n=int => [n,0].sort(); }\npart 1="3".parse { g }',run(answers(ints(0,3)))),
-        project('List01', 'list imports and the collections facade retain mutating places',
-            'import { push } from "std/list.rl"\nimport { pop_last } from "std/collections.rl"\nvar xs=[[1]]\nlet append=xs[0].push\nappend(2)\npart 1=(xs[0].pop_last(),xs[0])\npart 2=([2,7,3].reversed(), (0..0).enumerate().reversed())',run(answers(tuple(int(2),ints(1)),tuple(ints(3,7,2),list())))),
+        project('List01', 'array imports and the prelude retain mutating places',
+            'import { push, pop_last } from "std/collections/array.rl"\nvar xs=[[1]]\nlet append=xs[0].push\nappend(2)\npart 1=(xs[0].pop_last(),xs[0])\npart 2=([2,7,3].reversed(), (0..0).enumerate().reversed())',run(answers(tuple(int(2),ints(1)),tuple(ints(3,7,2),list())))),
         project('Review01', 'read-only ranking preserves key and comparison evidence',
             `let by_value=order { descending x => x }
 let g=pattern { n=int => ([n,0].rank(by_value), counter([n,n]).least_common()); }
@@ -1034,13 +1187,15 @@ part 2 = if true { Some(6)! } else { 0 }`, run(answers(tuple(int(4),text('ok')),
         project('Core02', 'a failed standard unwrap points to the postfix expression',
             'let missing: Option<Int> = None\npart 1 = missing!', run(errRun('requirement', at(2)))),
         staticCase('Core03', 'dense indices exclude maps', 'let m: Map<Text,Int> = {}\npart 1=m.indices()', 'type', at(2)),
-        project('Pattern01', 'pattern keyword and former keyword as a binding',
-            'let grammar: Grammar<Int> = pattern { int; }\npart 1 = "42".parse { grammar }',
+        project('Pattern01', 'the pattern form and former keyword as a binding',
+            'let grammar: Pattern<Int> = pattern { int; }\npart 1 = "42".parse { grammar }',
             run(answers(int(42)))),
         staticCase('Pattern02', 'old recognizer declaration requires migration',
             'let p = grammar { int; }', 'syntax', at(1)),
-        staticCase('Pattern03', 'pattern is reserved',
-            'let pattern = 1', 'syntax', at(1)),
+        project('Pattern03', 'a value named pattern coexists with the imported brace form',
+            `fn pattern(_ n:Int) { n + 1 }
+let p = pattern { n=int => pattern(n); }
+part 1 = (pattern(3), "08".parse { p })`, run(answers(tuple(int(4), int(9))))),
         project('E26', 'fields and functions can share an extension spelling', `let object = { len: 4, map: x => x + 1 }
 part 1 = object.len
 part 2 = object.map(6)`, run(answers(int(4),int(7)))),

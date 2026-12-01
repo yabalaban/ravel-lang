@@ -18,7 +18,7 @@ The result is `[8]`. The library owns the behavior on a match and a miss. A diff
 
 The [specification](../../SPEC.md#module-defined-syntax) gives clause selection, evaluation order and module visibility. The keyword `syntax` is reserved. Selective imports also work for syntax with the same spelling as a value. The bootstrap grammar supports named braces. General statement templates and undelimited operators remain part of [RE-0008](0008-library-syntax.md).
 
-[Syntax01–09](../../scripts/conformance/projects.mjs) exercise local definitions, imports through a facade, lexical capture, ambiguous prefixes, nested grammar delimiters and diagnostics. The prelude implementation lives in [collections.rl](../../std/collections.rl).
+[Syntax01–09](../../scripts/conformance/projects.mjs) exercise local definitions, imports through a facade, lexical capture, ambiguous prefixes, nested grammar delimiters and diagnostics. The prelude implementation lives in [collections.rl](https://github.com/yabalaban/ravel-lang/blob/0367fe06920917acc2f6d7fe85b4748ebad9724f/std/collections.rl).
 
 ## Receiver forms, blocks, places and repeated clauses
 
