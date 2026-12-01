@@ -2,6 +2,8 @@
 
 Ravel separates compilation from a run. Compilation takes an entry path and two source maps. The host supplies a fresh resource map for each execution. All three maps use case-sensitive UTF-8 paths with slash separators. Put user modules in the project map and the trusted, versioned standard library under `std/` in the library map.
 
+Use the complete bundled standard library for the normal language surface. The prelude re-exports syntax as well as functions and types. Hosts supplying native bindings declare them in `std/intrinsic.rl` and import them into the modules that call them. Hosts providing a custom library choose which forms to expose, including graph literals, the parse and scan suffixes, and pattern terms such as `lines` and `sep`.
+
 ## JavaScript
 
 Build the browser compiler with `cargo build --locked --lib --release --target wasm32-unknown-unknown`. Use the resulting `ravel_lang.wasm` with [compiler.mjs](../web/compiler.mjs). The documentation build serves these files as `ravelc.wasm` and `compiler.mjs`. After fetching the assets, the following operations work offline.
@@ -12,11 +14,9 @@ import {compile, run} from './compiler.mjs';
 const compiler = await WebAssembly.compile(
     await (await fetch('./ravelc.wasm')).arrayBuffer()
 );
-const library = {
-    'std/prelude.rl': await (await fetch('./prelude.rl')).text()
-};
+const library = await (await fetch('./stdlib.json')).json();
 const sources = {
-    'points.rl': 'export let point = grammar { x=int "," y=int; }',
+    'points.rl': 'export let point = pattern { x=int "," y=int; }',
     'main.rl': 'import { point } from "./points.rl"\n' +
                'part 1 = #resource("point.txt").parse { point }.x'
 };
@@ -69,7 +69,7 @@ Each command replays the project’s immutable sources and input. Pass the last 
 
 ## Native host
 
-The CLI treats the entry file's parent as the project root. Use `--root DIR` when an import needs a sibling directory higher in the project tree. The host resolves imports and resource directives relative to the declaring file. A custom `--stdlib DIR` names a directory containing `prelude.rl`. Source and resource filesystem lookups stay within their respective roots.
+The CLI treats the entry file's parent as the project root. Use `--root DIR` when an import needs a sibling directory higher in the project tree. The host resolves imports and resource directives relative to the declaring file. A custom `--stdlib DIR` names a directory containing `prelude.rl` and its imported modules. Source and resource filesystem lookups stay within their respective roots.
 
 The Rust crate exposes `compile_bundle(entry, project, library)`, `eval::run(&program, &resources)` and `emit(&program)`. A native debugger can attach `eval::run_observed`. The observer receives the source span before each statement executes and can call `env.inspect()` to read locals, mutable cells and captured bindings at that stop.
 
@@ -80,7 +80,7 @@ The Rust crate exposes `compile_bundle(entry, project, library)`, `eval::run(&pr
 | `engine/src/syntax` and `ast.rs` | Tokenization, grammar and spanned syntax tree |
 | `engine/src/lib.rs` and `check` | Bundle resolution, static types and effects |
 | `engine/src/eval` and `grammar.rs` | Sequential execution, pattern selection and recognition |
-| `std/prelude.rl` and `engine/src/builtins.rs` | Source library and trusted storage primitives |
+| `std/` and `engine/src/builtins.rs` | Source library and trusted storage primitives |
 | `runtime/` | Freestanding interpreter for the checked syntax tree and executable ABI |
 | `src/wasm.rs` | Link the program and interpreter into one WebAssembly module |
 | `src/browser.rs` and `web/compiler.mjs` | Browser compiler ABI and JavaScript adapter |

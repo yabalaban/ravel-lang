@@ -1,4 +1,4 @@
-let rotation = grammar {
+let rotation = pattern {
     "L" n=int => (-1, n);
     "R" n=int => ( 1, n);
 }

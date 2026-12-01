@@ -1,3 +1,4 @@
+import {readLibrary} from './stdlib.mjs';
 import assert from 'node:assert/strict';
 import {readFile, mkdtemp, rm} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -8,7 +9,7 @@ import {compile, debug, run} from '../web/compiler.mjs';
 const compiler = await WebAssembly.compile(await readFile('target/wasm32-unknown-unknown/release/ravel_lang.wasm'));
 const path = 'examples/integers/main.rl';
 const entry = 'main.rl';
-const prelude = await readFile('std/prelude.rl', 'utf8');
+const prelude = await readLibrary();
 const result = await compile(compiler, entry, await readFile(path,'utf8'), prelude);
 assert.ok(result.module, JSON.stringify(result.error));
 const expected = JSON.parse(execFileSync('cargo',['run','--quiet','--','run',path],{encoding:'utf8'}));
@@ -38,7 +39,7 @@ assert.equal((await debug(compiler, entry, 'part 1 = missing', prelude)).error.p
 assert.deepEqual(await debug(compiler, entry, '', prelude), {parts:[]});
 const calls = {
     'main.rl': 'import { twice } from "./math.rl"\nlet repeat = x => twice(x) + twice(x)\npart 1 = repeat(3)',
-    'math.rl': 'export fn twice(x) {\n  x + x\n}',
+    'math.rl': 'export fn twice(_ x) {\n  x + x\n}',
 };
 const breaks = [
     {path:'main.rl', line:1}, // An import has no execution site.

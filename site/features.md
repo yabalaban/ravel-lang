@@ -2,13 +2,13 @@
 
 Look up a language construct by name. Each section shows the syntax, what it returns, and a puzzle that uses it. For step-by-step tasks such as reading a grid or counting repeated values, open [How-to](guide.html).
 
-## Grammars
+## Text patterns
 
-A grammar is a value that recognizes text. A named capture contributes a field to a record. A single unnamed capture returns its value directly.
+A pattern is a value that recognizes text. A named capture contributes a field to a record. A single unnamed capture returns its value directly.
 
 ```rl
-let point = grammar { x=int "," y=int; }
-let vertical = grammar { "fold x=" int; }
+let point = pattern { x=int "," y=int; }
+let vertical = pattern { "fold x=" int; }
 ```
 
 | Operation | Example | Result |
@@ -20,13 +20,13 @@ let vertical = grammar { "fold x=" int; }
 | Split grouped readings | `input.parse { sections { lines { int } } }` | One list of integers per blank-line-separated section |
 | Find fragments in noise | `"x=-7; y=12".scan { int }` | `[-7, 12]` in encounter order |
 
-A repeated grammar must consume input on each successful iteration. A whole-text parse of `01,2oops` with `point` fails at the first `o`. Diagnostics for resource text include its filename, line, and column. A grammar clause can construct a value from its captures, as in `"pulse(" n=int ")" => Pulse(n);`.
+A repeated pattern must consume input on each successful iteration. A whole-text parse of `01,2oops` with `point` fails at the first `o`. Diagnostics for resource text include its filename, line, and column. A pattern clause can construct a value from its captures, as in `"pulse(" n=int ")" => Pulse(n);`.
 
 [Open Beacon tape in the playground](index.html?example=beacon-tape#playground) · [Specification · Text recognition](spec.html#7-text-recognition)
 
 ## Match
 
-A match tries its arms in source order. A grammar used as a pattern must recognize the whole subject. In this excerpt from Paper folds, `point(p)` binds the coordinate record to `p`, while `vertical(k)` binds the integer from a crease instruction to `k`.
+A match tries its arms in source order. A text pattern in a match arm must recognize the whole subject. In this excerpt from Paper folds, `point(p)` binds the coordinate record to `p`, while `vertical(k)` binds the integer from a crease instruction to `k`.
 
 ```rl
 let instruction = match {
@@ -49,7 +49,7 @@ Collections have value semantics. Assigning one to another binding gives a logic
 The prelude supplies extensions on base types as Ravel source. For example, `events.map(reading)` passes `events` as `self` and `reading` as `transform`. Each `yield` appends one value to the result of `collect`.
 
 ```rl
-export extension fn map(self, transform) {
+export extension fn map(self: Iterable<_>, _ transform) {
     collect { for item in self { yield transform(item) } }
 }
 ```
@@ -79,12 +79,12 @@ Use `graph` for undirected edges and `digraph` for directed edges. For a puzzle 
 | `bfs(start, neighbors)` | One step per move | `distance_to(goal)` and `path_to(goal)` return options because a goal can be unreachable. See [Fewest transfers](examples.html#transfers). |
 | `dijkstra(start, moves, goal: predicate)` | Positive integer costs | `cost` gives the cheapest goal cost. `states_on_any_best_path()` includes states from tied routes. See [Shortest paths](examples.html#maze). |
 
-In Tidal causeway a tile can be passable now and flooded a tick later. The search state is `(position, tide phase)`. This excerpt looks up the finish in each phase and collects just the reachable times.
+In Tidal causeway a tile can be passable now and flooded a tick later. The search state is `(position, tide phase)`. This excerpt looks up the finish in each phase. The selection yields a time for each reachable phase when `min()` traverses it.
 
 ```rl
 let tree = bfs((0, 0), moves)
 let arrivals = (0..3).map(phase => tree.distance_to((finish, phase)))
-let times = collect { for case Some(t) in arrivals { yield t } }
+let times = arrivals.select { Some(t) => t }
 ```
 
 [Open Tidal causeway in the playground](index.html?example=tide-crossing#playground) · [How-to · Find every tile on a shortest path](guide.html#find-every-tile-on-a-shortest-path)

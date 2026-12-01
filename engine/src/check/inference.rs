@@ -1,17 +1,31 @@
 use super::*;
 
 impl Y {
+    pub(super) fn contains_type_argument(&self, ty: &Y) -> bool {
+        let contains = |child: &Y| child == ty || child.contains_type_argument(ty);
+        match self {
+            Y::Named(_, args) | Y::Tuple(args) => args.iter().any(contains),
+            Y::Record(fields) => fields.values().any(contains),
+            Y::Fn(args, out, _) => contains(out) || args.iter().any(contains),
+            _ => false,
+        }
+    }
+
     fn map_vars(&self, f: &mut impl FnMut(Id) -> Y) -> Y {
         match self {
             Y::Never => Y::Never,
             Y::Var(v) => f(*v),
             Y::Named(n, a) => app(n, a.iter().map(|t| t.map_vars(f)).collect()),
-            Y::Fn(p, r) => fun(p.iter().map(|t| t.map_vars(f)).collect(), r.map_vars(f)),
+            Y::Fn(p, r, contract) => Y::Fn(
+                p.iter().map(|t| t.map_vars(f)).collect(),
+                Box::new(r.map_vars(f)),
+                contract.clone(),
+            ),
             Y::Record(r) => Y::Record(r.iter().map(|(n, t)| (n.clone(), t.map_vars(f))).collect()),
             Y::Tuple(a) => Y::Tuple(a.iter().map(|t| t.map_vars(f)).collect()),
         }
     }
-    fn replace(&self, sub: &Map<Id, Y>) -> Y {
+    pub(super) fn replace(&self, sub: &Map<Id, Y>) -> Y {
         self.map_vars(&mut |v| sub.get(&v).cloned().unwrap_or(Y::Var(v)))
     }
 }
@@ -51,10 +65,23 @@ impl Cx<'_> {
         }
         let a = self.norm(a);
         let b = self.norm(b);
-        if a == b {
+        if matches!((&a, &b), (Y::Var(x), Y::Var(y)) if x == y) {
             return Ok(());
         }
         match (&a, &b) {
+            (Y::Var(v), x) | (x, Y::Var(v)) if self.rigid.contains_key(v) => match x {
+                Y::Never => {}
+                Y::Var(other) if !self.rigid.contains_key(other) => {
+                    self.vars[*other] = Some(Y::Var(*v))
+                }
+                _ => {
+                    return Err(self.error(
+                        span,
+                        "type",
+                        "body specializes a constrained parameter",
+                    ))
+                }
+            },
             (Y::Var(v), x) | (x, Y::Var(v)) => {
                 if self.free(x).contains(v) {
                     return Err(self.error(span, "type", "recursive type inferred"));
@@ -62,7 +89,8 @@ impl Cx<'_> {
                 self.vars[*v] = Some(x.clone());
             }
             (Y::Never, _) | (_, Y::Never) => {}
-            (Y::Fn(p, r), Y::Fn(q, s)) if p.len() == q.len() => {
+            (Y::Fn(p, r, left), Y::Fn(q, s, right)) if p.len() == q.len() => {
+                left.merge(right);
                 self.unify(span, r, s)?;
                 for (l, r) in p.iter().zip(q) {
                     self.unify(span, l, r)?;
@@ -89,6 +117,7 @@ impl Cx<'_> {
     }
     pub(super) fn require(&mut self, s: Range, k: Check, args: Vec<Y>) {
         self.pending.push(Req {
+            evidence: vec![],
             kind: k,
             path: self.path.clone(),
             args,
@@ -110,6 +139,12 @@ impl Cx<'_> {
     pub(super) fn generalize(&mut self, b: &mut Binding, exclude: Option<&str>) -> Result<()> {
         self.solve()?;
         let mut vars = self.free(&b.ty);
+        vars.extend(
+            b.constraints
+                .iter()
+                .flat_map(|r| &r.args)
+                .flat_map(|t| self.free(t)),
+        );
         let mut env = Set::new();
         for (i, s) in self.scopes.iter().enumerate() {
             for (n, v) in s.values.iter().chain(s.methods.iter()) {
@@ -215,7 +250,7 @@ impl Cx<'_> {
     /// Collect the hashability obligations of an application without expanding
     /// recursive types. Nominal declarations carry their inferred obligations
     /// on their formal parameters, including obligations from other modules.
-    fn storage_bounds(&mut self, ty: &Y, span: Range) {
+    pub(super) fn storage_bounds(&mut self, ty: &Y, span: Range) {
         match ty {
             Y::Named(n, args) => {
                 if matches!(n.as_str(), "Map" | "Set" | "Graph") {
@@ -237,7 +272,7 @@ impl Cx<'_> {
                     self.storage_bounds(arg, span);
                 }
             }
-            Y::Fn(args, result) => {
+            Y::Fn(args, result, _) => {
                 for arg in args {
                     self.storage_bounds(arg, span);
                 }
@@ -260,6 +295,62 @@ impl Cx<'_> {
         let ty = self.translate(node, None)?;
         self.storage_bounds(&ty, node.span);
         Ok(ty)
+    }
+
+    // Find the parameters that actually contribute a value to each nominal
+    // representation. Recursive declarations can forward a parameter through
+    // one another, so propagate until no declaration gains a represented slot.
+    pub(super) fn infer_represented_parameters(&mut self, declarations: &[(String, Range)]) {
+        fn visit(t: &Y, decls: &Map<String, Decl>, vars: &mut Set<Id>) {
+            match t {
+                Y::Var(id) => {
+                    vars.insert(*id);
+                }
+                Y::Named(n, args) if decls.contains_key(n) => {
+                    for i in &decls[n].represented {
+                        visit(&args[*i], decls, vars);
+                    }
+                }
+                Y::Named(_, args) | Y::Tuple(args) => {
+                    for arg in args {
+                        visit(arg, decls, vars);
+                    }
+                }
+                Y::Record(fields) => {
+                    for field in fields.values() {
+                        visit(field, decls, vars);
+                    }
+                }
+                Y::Fn(..) | Y::Never => {}
+            }
+        }
+        loop {
+            let mut changed = false;
+            for (name, _) in declarations {
+                let decl = &self.decls[name];
+                let mut used = Set::new();
+                for ty in decl
+                    .fields
+                    .iter()
+                    .flat_map(|fs| fs.values())
+                    .chain(decl.variants.values().flatten())
+                {
+                    visit(ty, &self.decls, &mut used);
+                }
+                let slots = decl
+                    .vars
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, v)| used.contains(v).then_some(i))
+                    .collect();
+                let decl = self.decls.get_mut(name).unwrap();
+                changed |= decl.represented != slots;
+                decl.represented = slots;
+            }
+            if !changed {
+                break;
+            }
+        }
     }
 
     /// A field in A<T> may refer to B<T> before B's key constraint is
@@ -303,6 +394,7 @@ impl Cx<'_> {
                 .key_params
                 .iter()
                 .map(|p| Req {
+                    evidence: vec![],
                     kind: Check::Key,
                     args: vec![Y::Var(*p)],
                     path: self.path.clone(),
@@ -377,26 +469,50 @@ impl Cx<'_> {
         self.path = path;
         Ok(())
     }
-    fn counter_key(&self, args: &[Y]) -> Option<Y> {
-        let [key] = args else { return None };
-        let declaration = self.decls.get("std/prelude.rl::Counter")?;
-        let [param] = declaration.vars.as_slice() else {
-            return None;
-        };
-        let fields = declaration.fields.as_ref()?;
-        let storage = app("Map", vec![Y::Var(*param), atom("Int")]);
-        (fields.len() == 1 && fields.get("counts") == Some(&storage)).then(|| key.clone())
-    }
     fn step(&mut self, r: &Req) -> Result<bool> {
         let t = &r.args[0];
-        if matches!(t, Y::Var(_)) {
+        if matches!(r.kind, Check::Bound) {
+            return Ok(true);
+        }
+        if let Check::Required(operation) = &r.kind {
+            return self.resolve_requirement(r, operation);
+        }
+        if matches!(t, Y::Var(id) if self.rigid.contains_key(id))
+            || matches!(t, Y::Record(_))
+            || matches!(t, Y::Named(n, _) if self.decls.contains_key(n))
+        {
+            match r.kind {
+                Check::Ord(effect) => return self.check_ordering(r, effect),
+                Check::Iter(effect) => return self.check_user_iteration(r, effect),
+                Check::Index(..) | Check::Contains(_) | Check::WritableIndex(_) => {
+                    return self.check_collection_operation(r)
+                }
+                _ => {}
+            }
+        }
+        if let Y::Var(id) = t {
+            if let Some(bounds) = self.rigid.get(id) {
+                if bounds.iter().any(|known| {
+                    matches!(
+                        (&r.kind, &known.kind),
+                        (Check::Eq, Check::Eq | Check::Key) | (Check::Key, Check::Key)
+                    )
+                }) {
+                    return Ok(true);
+                }
+                return Err(self.error(
+                    r.span,
+                    "type",
+                    format!("the constraint does not promise {:?}", r.kind),
+                ));
+            }
             return Ok(false);
         }
         let s = r.span;
         if t == &Y::Never {
             if matches!(
                 r.kind,
-                Check::Index(_) | Check::Field(_) | Check::Member(..)
+                Check::Index(..) | Check::Field(_) | Check::Member(..)
             ) {
                 self.unify(s, r.args.last().unwrap(), t)?;
             }
@@ -414,18 +530,19 @@ impl Cx<'_> {
         };
         let pos = pair(atom("Int"), atom("Int"));
         let valid = match &r.kind {
-            Check::Iter | Check::Contains => {
+            Check::Required(_) => unreachable!(),
+            Check::Iter(_) | Check::StorageIter | Check::Contains(_) => {
                 let elem = match name {
                     "List" | "Set" => Some(args[0].clone()),
                     "Text" => Some(atom("Char")),
                     "Range" => Some(atom("Int")),
-                    "Map" if matches!(r.kind, Check::Contains) => Some(args[0].clone()),
+                    "Map" if matches!(r.kind, Check::Contains(_)) => Some(args[0].clone()),
                     "Map" => Some(pair(args[0].clone(), args[1].clone())),
                     _ => None,
                 };
                 if let Some(v) = elem {
                     self.unify(s, &r.args[1], &v)?;
-                    if matches!(r.kind, Check::Contains) {
+                    if matches!(r.kind, Check::Contains(_)) {
                         self.require(s, Check::Eq, vec![v]);
                     }
                     true
@@ -433,20 +550,14 @@ impl Cx<'_> {
                     false
                 }
             }
-            Check::Index(defaulted) => {
+            Check::Index(..) | Check::WritableIndex(_) => {
+                let defaulted = matches!(r.kind, Check::Index(true, _));
+                let writable = matches!(r.kind, Check::WritableIndex(_));
                 let v = match name {
                     "Map" => Some((args[0].clone(), args[1].clone())),
-                    "std/prelude.rl::Counter" => {
-                        match self.counter_key(args) {
-                            Some(_) if *defaulted => {
-                                return Err(self.error(s, "type", "Counter already returns zero for a missing key; use counter[key]"));
-                            }
-                            key => key.map(|key| (key, atom("Int"))),
-                        }
-                    }
                     "List" if !defaulted => Some((atom("Int"), args[0].clone())),
                     "Grid" if !defaulted => Some((pos, args[0].clone())),
-                    "Text" if !defaulted => Some((atom("Int"), atom("Char"))),
+                    "Text" if !defaulted && !writable => Some((atom("Int"), atom("Char"))),
                     _ => None,
                 };
                 if let Some((key, elem)) = v {
@@ -470,28 +581,31 @@ impl Cx<'_> {
                     self.unify(s, &r.args[1], &field)?;
                 } else {
                     let method = self.instance(b, s);
-                    let Y::Fn(mut ps, out) = self.norm(&method) else {
+                    let Y::Fn(mut ps, out, contract) = self.norm(&method) else {
                         return Err(self.error(s, "type", "expected an extension function"));
                     };
                     self.unify(s, t, &ps.remove(0))?;
-                    self.unify(s, &r.args[1], &fun(ps, *out))?;
+                    self.unify(s, &r.args[1], &Y::Fn(ps, out, contract.bound()))?;
                 }
                 true
             }
-            Check::WritableIndex
-                if name == "std/prelude.rl::Counter" && self.counter_key(args).is_some() =>
-            {
-                return Err(self.error(s, "type", "Counter subscripts are read-only"));
-            }
-            Check::WritableIndex => matches!(name, "Map" | "Grid" | "List"),
+            Check::Bound => unreachable!(),
             Check::Indices => matches!(name, "List" | "Text"),
-            Check::Ord => matches!(name, "Int" | "Text" | "Char"),
+            Check::Ord(_) => matches!(name, "Int" | "Text" | "Char"),
             Check::Add => {
                 if matches!(t, Y::Tuple(_)) {
                     self.unify(s, t, &pos)?;
                     true
                 } else {
                     name == "Int"
+                }
+            }
+            Check::KeyedStorage => {
+                if matches!(name, "Map" | "Set") {
+                    self.unify(s, &r.args[1], &args[0])?;
+                    true
+                } else {
+                    false
                 }
             }
             Check::Size => matches!(name, "List" | "Map" | "Set" | "Text" | "Grid" | "Range"),
@@ -517,18 +631,15 @@ impl Cx<'_> {
                 self.require(s, kind.clone(), vec![t.clone()]);
                 return Ok(());
             }
-            Y::Fn(_, _) => {
+            Y::Fn(..) => {
                 return Err(self.error(s, "type", format!("functions cannot be used for {kind:?}")))
             }
             Y::Tuple(a) => children = a.clone(),
             Y::Record(fs) => children.extend(fs.values().cloned()),
             Y::Named(n, a) => {
-                if matches!(n.as_str(), "Grammar" | "Graph")
+                if matches!(n.as_str(), "Grammar" | "Graph" | "@pattern/input")
                     || (matches!(kind, Check::Print)
-                        && matches!(
-                            n.as_str(),
-                            "std/prelude.rl::BfsTree" | "std/prelude.rl::Routes"
-                        ))
+                        && self.decls.get(n).is_some_and(|d| !d.host_visible))
                 {
                     return Err(self.error(s, "type", format!("{t} cannot be used for {kind:?}")));
                 }
@@ -538,10 +649,15 @@ impl Cx<'_> {
                     return Err(self.error(s, "type", format!("{t} is not hashable")));
                 }
                 if let Some(d) = self.decls.get(n) {
+                    let represented = d.represented.clone();
+                    for index in represented {
+                        self.data_cap(&a[index], kind, s, &mut seen.clone())?;
+                    }
                     if !seen.insert(n.clone()) {
                         return Ok(());
                     }
-                    let sub = d.vars.iter().copied().zip(a.iter().cloned()).collect();
+                    let d = &self.decls[n];
+                    let sub = d.vars.iter().map(|v| (*v, Y::Never)).collect();
                     if let Some(fs) = &d.fields {
                         children.extend(fs.values().map(|t| t.replace(&sub)));
                     } else {
@@ -573,11 +689,21 @@ mod counter_tests {
     use crate::{compile_bundle, eval, Diagnostic, Files, PRELUDE_PATH};
     use serde_json::{json, Value};
 
-    const COUNTER: &str = "export type Counter<K> = { counts: Map<K, Int> }";
+    const COUNTER: &str = "export type Counter<K> = { counts: Map<K, Int> }\nexport extension fn at(self: Counter<_>, _ key) { self.counts[key, default: 0] }";
 
     fn execute(source: &str, prelude: &str) -> Result<Value, Diagnostic> {
         let project = Files::from([("main.rl".into(), source.into())]);
-        let library = Files::from([(PRELUDE_PATH.into(), prelude.into())]);
+        let library = if prelude.is_empty() {
+            Files::from([(PRELUDE_PATH.into(), String::new())])
+        } else {
+            Files::from([
+                (
+                    PRELUDE_PATH.into(),
+                    r#"export import { Counter } from "./counter.rl""#.into(),
+                ),
+                ("std/counter.rl".into(), prelude.into()),
+            ])
+        };
         let program = compile_bundle("main.rl", &project, &library)?;
         eval::run(&program, &Files::new())
     }
@@ -589,7 +715,7 @@ mod counter_tests {
 var m: Map<Text,Int> = {}
 m["present"] = 4
 let c = Counter { counts: m }
-fn get(xs, k) { xs[k] }
+fn get(_ xs, _ k) { xs[k] }
 part 1 = (get(c,"present"), get(c,"missing"), c.counts == m)
 "#,
             COUNTER,
@@ -622,7 +748,7 @@ part 1 = (get(c,"present"), get(c,"missing"), c.counts == m)
     }
 
     #[test]
-    fn a_counter_requires_its_standard_nominal_identity_and_storage_shape() {
+    fn a_record_named_counter_needs_a_subscript_operation() {
         let project_decl = r#"type Counter<K> = {counts: Map<K, Int>}
 let c:Counter<Text> = Counter {counts: {}}
 part 1 = c["absent"]"#;

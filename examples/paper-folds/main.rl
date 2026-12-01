@@ -1,15 +1,15 @@
 type Instruction = Mark(Int, Int) | FoldX(Int) | FoldY(Int)
 
-let point = grammar { x=int "," y=int; }
-let vertical = grammar { "fold x=" int; }
-let horizontal = grammar { "fold y=" int; }
+let point = pattern { x=int "," y=int; }
+let vertical = pattern { "fold x=" int; }
+let horizontal = pattern { "fold y=" int; }
 let instruction = match {
     point(p) => Mark(p.x, p.y);
     vertical(k) => FoldX(k);
     horizontal(k) => FoldY(k);
 }
 
-fn reflect(n: Int, crease: Int) {
+fn reflect(_ n: Int, _ crease: Int) {
     if n > crease { 2 * crease - n } else { n }
 }
 

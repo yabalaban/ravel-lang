@@ -66,7 +66,7 @@ function weightedGraphs() {
             expect: {parts:[{label:'1',value:{Int:String(optimum)}},{label:'2',value:{Int:String(vertices)}}]},
         });
     }
-    return {id:'G02', title:'16 seeded weighted graphs versus Bellman–Ford', files:{'main.rl':`let arc = grammar { a=int "," b=int "," w=int; }
+    return {id:'G02', title:'16 seeded weighted graphs versus Bellman–Ford', files:{'main.rl':`let arc = pattern { a=int "," b=int "," w=int; }
 let arcs = #resource("edges.txt").parse { lines { arc } }
 let finish = #resource("goal.txt").parse { int }
 let moves = n => collect {
@@ -116,4 +116,28 @@ part 4 = counts.most_common(k)`}, runs,
     };
 }
 
-export const generated = () => [arithmetic(), weightedGraphs(), rankedPrefixes()];
+// Compare scalar slices with a Unicode-scalar array, including embedded
+// newlines, combining marks, astral scalars, and empty intervals.
+function scalarSlices() {
+    const draw = random(0x2020);
+    const alphabet = ['x', 'λ', '🙂', '\u0301', '\n', '\r', '\0'];
+    const runs = [];
+    for (let size = 0; size < 40; size++) {
+        const chars = Array.from({length:size}, () => alphabet[draw(alphabet.length)]);
+        const start = draw(size + 1);
+        const end = start + draw(size - start + 1);
+        const expected = chars.slice(start, end).join('');
+        runs.push({
+            resources: {'input.txt':chars.join(''), 'start.txt':String(start), 'end.txt':String(end)},
+            expect: {parts:[{label:'1',value:{Text:expected}},{label:'2',value:{Text:chars.join('')}}]},
+        });
+    }
+    return {id:'Review21', title:'40 seeded Unicode slices and text round trips',
+        files:{'main.rl':`let s=#resource("input.txt")
+let first=#resource("start.txt").parse { int }
+let end=#resource("end.txt").parse { int }
+part 1=s.slice(first..end)
+part 2=text(s)`}, runs};
+}
+
+export const generated = () => [arithmetic(), weightedGraphs(), rankedPrefixes(), scalarSlices()];

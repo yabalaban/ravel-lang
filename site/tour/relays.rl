@@ -5,7 +5,7 @@ let relays = digraph {
 }
 let routes = bfs("dish", relays.neighbors)
 
-fn arrival(sent: Int, hops: Option<Int>) -> Option<Int> {
+fn arrival(_ sent: Int, _ hops: Option<Int>) -> Option<Int> {
     match hops {
         Some(n) => Some(sent + n);
         None => None;

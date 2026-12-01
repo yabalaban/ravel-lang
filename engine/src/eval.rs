@@ -95,15 +95,24 @@ impl Env {
         if let Some(found) = methods.get(name) {
             return Some(found.clone());
         }
-        if name
-            .split_once('/')
-            .is_some_and(|(base, _)| methods.contains_key(base))
+        if !name.contains('#')
+            && name
+                .split_once('/')
+                .is_some_and(|(base, _)| methods.contains_key(base))
         {
             return None;
         }
         self.0.parent.as_ref()?.method(name)
     }
     fn import(&self, name: &str, source: &Self) {
+        for (key, binding) in source.0.names.borrow().iter() {
+            if crate::syntax::syntax_helper(key, name) {
+                self.0
+                    .names
+                    .borrow_mut()
+                    .insert(key.clone(), binding.clone());
+            }
+        }
         for (method, value) in source
             .0
             .methods
@@ -115,6 +124,16 @@ impl Env {
                 .methods
                 .borrow_mut()
                 .insert(method.clone(), value.clone());
+        }
+        if let Some((id, _)) = source.ty(name) {
+            for (method, binding) in source.0.methods.borrow().iter() {
+                if crate::overloads::belongs_to(method, &id) {
+                    self.0
+                        .methods
+                        .borrow_mut()
+                        .insert(method.clone(), binding.clone());
+                }
+            }
         }
         self.import_type(name, source);
         self.import_value(name, source);
@@ -139,9 +158,14 @@ impl Env {
 
 #[derive(Clone)]
 pub struct FrozenGrammar {
-    pub rules: Vec<Rule>,
-    pub env: Env,
+    pub site: Range,
+    pub body: GrammarBody,
     pub module: String,
+}
+#[derive(Clone)]
+pub enum GrammarBody {
+    Rules(Vec<Rule>, Env),
+    Driver(Value),
 }
 #[derive(Clone)]
 pub struct Function {
@@ -171,6 +195,30 @@ impl TextOrigin {
     }
 }
 
+enum Traversal {
+    Storage(Box<dyn Iterator<Item = Value>>),
+    Function(Value),
+}
+impl Traversal {
+    fn next(&mut self, ctx: &mut Context<'_>, site: Range) -> EvalResult<Option<Value>> {
+        match self {
+            Self::Storage(items) => Ok(items.next()),
+            Self::Function(cursor) => match ctx.call(cursor.clone(), vec![], site)? {
+                Value::Variant(_, tag, mut args) if tag == "Some" && args.len() == 1 => {
+                    Ok(args.pop())
+                }
+                Value::Variant(_, tag, args) if tag == "None" && args.is_empty() => Ok(None),
+                _ => Err(ctx.error(site, "type", "cursor must return Option").into()),
+            },
+        }
+    }
+}
+
+pub struct StorageCursor {
+    next: RefCell<Box<dyn Iterator<Item = Value>>>,
+    some: Value,
+    none: Value,
+}
 #[derive(Clone)]
 pub enum Value {
     Uninitialized,
@@ -178,7 +226,8 @@ pub enum Value {
     Bool(bool),
     Int(BigInt),
     Char(char),
-    Text(String, Option<TextOrigin>),
+    Text(Rc<str>, Option<TextOrigin>),
+    PatternInput(Rc<crate::grammar::Cursor>),
     Tuple(Vec<Value>),
     List(Rc<Vec<Value>>),
     Set(Rc<IndexSet<Value>>),
@@ -187,20 +236,23 @@ pub enum Value {
     Record(Option<String>, BTreeMap<String, Value>),
     Variant(String, String, Vec<Value>),
     Range(BigInt, BigInt),
-    Graph(Rc<IndexMap<Value, IndexSet<Value>>>),
+    Graph(Rc<IndexMap<Value, Value>>),
     Fn(Rc<Function>),
     Grammar(Rc<FrozenGrammar>),
     Ctor(String, String, usize),
     Primitive(String),
+    Cursor(Rc<StorageCursor>),
     Method(Rc<Value>, Rc<Value>),
     Mutator(Rc<places::BoundMutation>),
 }
 pub enum Signal {
+    Mismatch(crate::grammar::Mismatch),
     Fault(Diagnostic),
     DebugStop(Json),
     Return(Value),
     Break,
     Continue,
+    Leave(usize),
 }
 impl From<Diagnostic> for Signal {
     fn from(e: Diagnostic) -> Self {
@@ -219,7 +271,7 @@ pub struct Context<'a> {
     pub path: String,
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<Observer<'a>>,
-    yields: Vec<Vec<Value>>,
+    modules: BTreeMap<String, Env>,
     parts: Vec<Json>,
 }
 pub fn run(program: &Program, resources: &BTreeMap<String, String>) -> Result<Json, Diagnostic> {
@@ -250,7 +302,7 @@ fn run_inner<'a>(
         program,
         path: program.entry.clone(),
         resource,
-        yields: Vec::new(),
+        modules: BTreeMap::new(),
         parts: Vec::new(),
     };
     let mut exports = BTreeMap::new();
@@ -266,7 +318,9 @@ fn run_inner<'a>(
                 .unwrap_or_else(|| Env::root(&heap))
         };
         let env = parent.child();
+        ctx.modules.insert(path.clone(), env.clone());
         env.0.fixed.set(true);
+        let published = Env::root(&heap);
         for import in &module.imports {
             let target = crate::resolve(path, &import.kind.path)
                 .map_err(|msg| ctx.error(import.span, "module", msg))?;
@@ -279,6 +333,9 @@ fn run_inner<'a>(
             })?;
             for name in &import.kind.names {
                 env.import(name, source);
+                if import.kind.exported {
+                    published.import(name, source);
+                }
             }
         }
         if let Err(signal) = ctx.block(&module.body, &env) {
@@ -288,7 +345,6 @@ fn run_inner<'a>(
                 _ => Err(ctx.error([0, 0], "requirement", "control escaped its enclosing block")),
             };
         }
-        let published = Env::root(&heap);
         published.0.prelude_exports.set(path == crate::PRELUDE_PATH);
         for stmt in &module.body {
             if let S::Export(inner) = &stmt.kind {
@@ -447,6 +503,9 @@ impl<'a> Context<'a> {
         }
     }
     fn observe(&mut self, s: &Stmt, env: &Env) -> EvalResult<()> {
+        if s.generated {
+            return Ok(());
+        }
         match self.observer.as_mut() {
             Some(Observer::Native(callback)) => callback(
                 &crate::Span::new(&self.path, &self.program.sources[&self.path], s.span),
@@ -466,7 +525,7 @@ impl<'a> Context<'a> {
         self.observe(s, env)?;
         match &s.kind {
             S::Export(s) => return self.stmt(s, env),
-            S::Type(..) | S::Fn { .. } => {}
+            S::Constraint(..) | S::Type(..) | S::Fn { .. } => {}
             S::Let(p, .., expr) | S::Expect(p, expr) => {
                 let v = self.eval(expr, env)?;
                 self.must_bind(p, &v, env)?;
@@ -487,12 +546,17 @@ impl<'a> Context<'a> {
             S::Discard(expr) => {
                 self.eval(expr, env)?;
             }
-            S::While(test, body) => loop {
-                let b = self.eval(test, env)?;
-                if !self.require_bool(b, test.span)? {
+            S::While(subject, body, pattern) => loop {
+                let value = self.eval(subject, env)?;
+                let scope = env.child();
+                let matched = match pattern {
+                    Some(pat) => self.bind_pattern(pat, &value, &scope)?,
+                    None => self.require_bool(value, subject.span)?,
+                };
+                if !matched {
                     break;
                 }
-                match self.scoped(body, &env.child()) {
+                match self.scoped(body, &scope) {
                     Err(Signal::Break) => break,
                     Err(Signal::Continue) => {}
                     result => {
@@ -505,6 +569,7 @@ impl<'a> Context<'a> {
                 }
             },
             S::For {
+                target,
                 skip,
                 pat,
                 domain,
@@ -512,7 +577,8 @@ impl<'a> Context<'a> {
             } => {
                 let vals = self.eval(domain, env)?;
                 let mut first = true;
-                for v in self.iter(&vals, domain.span)? {
+                let mut traversal = self.traversal(vals, domain.span)?;
+                while let Some(v) = traversal.next(self, domain.span)? {
                     if matches!(self.observer, Some(Observer::Debug(_))) {
                         if !first {
                             self.observe(s, env)?;
@@ -528,8 +594,9 @@ impl<'a> Context<'a> {
                         }
                     }
                     match self.scoped(body, &scope) {
-                        Err(Signal::Break) => break,
-                        Err(Signal::Continue) => continue,
+                        Err(Signal::Leave(id)) if *target == Some(id) => break,
+                        Err(Signal::Break) if target.is_none() => break,
+                        Err(Signal::Continue) if target.is_none() => continue,
                         result => {
                             result?;
                         }
@@ -537,18 +604,9 @@ impl<'a> Context<'a> {
                 }
             }
             S::Return(e) => return Err(Signal::Return(self.eval(e, env)?)),
+            S::Leave(id) => return Err(Signal::Leave(*id)),
             S::Break => return Err(Signal::Break),
             S::Continue => return Err(Signal::Continue),
-            S::Yield(e) => {
-                let v = self.eval(e, env)?;
-                if let Some(ys) = self.yields.last_mut() {
-                    ys.push(v);
-                } else {
-                    return Err(self
-                        .error(s.span, "requirement", "yield outside collect")
-                        .into());
-                }
-            }
         }
         Ok(Value::Unit)
     }
@@ -662,18 +720,25 @@ impl<'a> Context<'a> {
         Ok(true)
     }
     fn arms(&mut self, arms: &[Arm], v: &Value, env: &Env, span: Range) -> EvalResult<Value> {
-        for (pat, body) in arms {
+        for Arm(pat, body, guard) in arms {
             let scope = env.child();
-            if self.bind_pattern(pat, v, &scope)? {
-                return self.scoped(body, &scope);
+            if !self.bind_pattern(pat, v, &scope)? {
+                continue;
             }
+            if let Some(test) = guard {
+                let value = self.eval(test, &scope)?;
+                if !self.require_bool(value, test.span)? {
+                    continue;
+                }
+            }
+            return self.scoped(body, &scope);
         }
         Err(self.no_match(span, v))
     }
     fn name(&self, n: &str, env: &Env, span: Range) -> EvalResult<Value> {
         env.get(n)
             .or_else(|| {
-                (self.path.starts_with("std/") && crate::builtins::primitive(n))
+                (self.path == crate::INTRINSIC_PATH && crate::builtins::primitive(n))
                     .then(|| Value::Primitive(n.to_owned()))
             })
             .ok_or_else(|| {
@@ -684,6 +749,13 @@ impl<'a> Context<'a> {
     pub fn call(&mut self, fun: Value, args: Vec<Value>, site: Range) -> EvalResult<Value> {
         match fun {
             Value::Ctor(id, tag, n) if n == args.len() => Ok(Value::Variant(id, tag, args)),
+            Value::Cursor(cursor) if args.is_empty() => {
+                let item = cursor.next.borrow_mut().next();
+                match item {
+                    Some(v) => self.call(cursor.some.clone(), vec![v], site),
+                    None => Ok(cursor.none.clone()),
+                }
+            }
             Value::Primitive(name) => crate::builtins::invoke(self, &name, args, site),
             Value::Mutator(bound) => self.mutate_bound(&bound, args, site),
             Value::Method(receiver, function) => {
@@ -693,12 +765,11 @@ impl<'a> Context<'a> {
             }
             Value::Fn(f) => {
                 let caller = std::mem::replace(&mut self.path, f.path.clone());
-                let caller_yields = std::mem::take(&mut self.yields);
                 let scope = f.env.child();
                 let result = (|| match &f.body {
                     FunctionBody::Lambda(params, body) if params.len() == args.len() => {
-                        for ((pat, _), arg) in params.iter().zip(args) {
-                            self.must_bind(pat, &arg, &scope)?;
+                        for (param, arg) in params.iter().zip(args) {
+                            self.must_bind(&param.pattern, &arg, &scope)?;
                         }
                         self.scoped(body, &scope)
                     }
@@ -707,7 +778,6 @@ impl<'a> Context<'a> {
                     }
                     _ => Err(self.error([0, 0], "type", "function arity mismatch").into()),
                 })();
-                self.yields = caller_yields;
                 self.path = caller;
                 match result {
                     Err(Signal::Return(v)) => Ok(v),
@@ -750,7 +820,7 @@ impl<'a> Context<'a> {
                     source: Rc::from(text.as_str()),
                     offset: 0,
                 };
-                Value::Text(text, Some(origin))
+                Value::Text(origin.source.clone(), Some(origin))
             }
             E::Unary(op, x) => {
                 let v = self.eval(x, env)?;
@@ -766,14 +836,8 @@ impl<'a> Context<'a> {
             }
             E::Binary(op, a, b) => {
                 let a = self.eval(a, env)?;
-                match (op.as_str(), &a) {
-                    ("and", Value::Bool(false)) => Value::Bool(false),
-                    ("or", Value::Bool(true)) => Value::Bool(true),
-                    _ => {
-                        let b = self.eval(b, env)?;
-                        self.binary(op, a, b, site)?
-                    }
-                }
+                let b = self.eval(b, env)?;
+                self.binary(op, a, b, site)?
             }
             E::Call(f, args) => {
                 let f = match &f.kind {
@@ -783,13 +847,27 @@ impl<'a> Context<'a> {
                     _ => self.eval(f, env)?,
                 };
                 let args = self.eval_args(args, env)?;
-                self.call(f, args, site)?
+                self.call(f, args, site).map_err(|mut signal| {
+                    if let Signal::Fault(diagnostic) = &mut signal {
+                        if (e.generated || !self.path.starts_with("std/"))
+                            && matches!(diagnostic.code, "requirement" | "bounds" | "key")
+                            && diagnostic.source.path.starts_with("std/")
+                        {
+                            diagnostic.source = crate::Span::new(
+                                &self.path,
+                                &self.program.sources[&self.path],
+                                site,
+                            );
+                        }
+                    }
+                    signal
+                })?
             }
             E::Field(base, n) => self.field(base, n, None, env, site)?,
             E::Index(base, key, default) => {
                 let base = self.eval(base, env)?;
                 let k = self.eval(key, env)?;
-                match self.lookup_index(&base, &k, site)? {
+                match self.lookup_index(&base, &k, default.is_some(), site)? {
                     Some(v) => v,
                     None => match default {
                         Some(f) => self.eval(f, env)?,
@@ -797,12 +875,6 @@ impl<'a> Context<'a> {
                     },
                 }
             }
-            E::Unwrap(x) => match self.eval(x, env)? {
-                Value::Variant(_, tag, mut args) if tag == "Some" && args.len() == 1 => {
-                    args.remove(0)
-                }
-                _ => return Err(self.error(site, "requirement", "cannot unwrap None").into()),
-            },
             E::Lambda(p, body) => self.function(FunctionBody::Lambda(p.clone(), body.clone()), env),
             E::If(test, yes, no) => {
                 let cond = self.eval(test, env)?;
@@ -819,90 +891,17 @@ impl<'a> Context<'a> {
                     Value::Unit
                 }
             }
-            E::Collect(body) => {
-                self.yields.push(vec![]);
-                let result = self.scoped(body, &env.child());
-                let ys = self.yields.pop().unwrap();
-                result?;
-                Value::List(Rc::new(ys))
-            }
+            E::Block(body) => self.scoped(body, &env.child())?,
             E::Match(None, arms) => self.function(FunctionBody::Match(arms.clone(), site), env),
             E::Match(Some(subject), arms) => {
                 let v = self.eval(subject, env)?;
                 self.arms(arms, &v, env, site)?
             }
             E::Grammar(rules) => Value::Grammar(Rc::new(FrozenGrammar {
-                rules: rules.clone(),
-                env: env.capture(),
+                site,
+                body: GrammarBody::Rules(rules.clone(), env.capture()),
                 module: self.path.clone(),
             })),
-            E::Parse { scan, text, seq } => {
-                if let Value::Text(text, path) = self.eval(text, env)? {
-                    crate::grammar::parse(self, env, seq, &text, path.as_ref(), *scan, site)?
-                } else {
-                    return Err(self
-                        .error(site, "type", "parse or scan requires Text")
-                        .into());
-                }
-            }
-            E::Query {
-                op,
-                pat,
-                domain,
-                filter,
-                term,
-            } => {
-                let xs = self.eval(domain, env)?;
-                let mut n = BigInt::from(0);
-                for v in self.iter(&xs, domain.span)? {
-                    let scope = env.child();
-                    self.must_bind(pat, &v, &scope)?;
-                    let included = if let Some(cond) = filter {
-                        let b = self.eval(cond, &scope)?;
-                        self.require_bool(b, cond.span)?
-                    } else {
-                        true
-                    };
-                    match op.as_str() {
-                        "any" if included => return Ok(Value::Bool(true)),
-                        "all" if !included => return Ok(Value::Bool(false)),
-                        "count" if included => n += 1,
-                        "sum" if included => {
-                            if let Some(x) = term {
-                                if let Value::Int(i) = self.eval(x, &scope)? {
-                                    n += i
-                                } else {
-                                    return Err(self
-                                        .error(x.span, "type", "summand must be Int")
-                                        .into());
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                match op.as_str() {
-                    "all" => Value::Bool(true),
-                    "any" => Value::Bool(false),
-                    _ => Value::Int(n),
-                }
-            }
-            E::Graph { directed, edges } => {
-                let mut graph = IndexMap::<Value, IndexSet<Value>>::new();
-                for (v, w) in edges {
-                    let a = self.eval(v, env)?;
-                    graph.entry(a.clone()).or_default();
-                    if let Some(w) = w {
-                        let b = self.eval(w, env)?;
-                        graph.entry(b.clone()).or_default();
-                        graph.get_mut(&a).unwrap().insert(b.clone());
-                        if !directed {
-                            graph.get_mut(&b).unwrap().insert(a);
-                        }
-                    }
-                }
-                Value::Graph(Rc::new(graph))
-            }
         })
     }
     fn eval_many(&mut self, xs: &[Expr], env: &Env) -> EvalResult<Vec<Value>> {
@@ -911,13 +910,11 @@ impl<'a> Context<'a> {
     fn eval_args(&mut self, xs: &[Arg], env: &Env) -> EvalResult<Vec<Value>> {
         xs.iter().map(|(_, x)| self.eval(x, env)).collect()
     }
-    fn binary(&self, op: &str, a: Value, b: Value, span: Range) -> EvalResult<Value> {
+    fn binary(&mut self, op: &str, a: Value, b: Value, span: Range) -> EvalResult<Value> {
         use Value::*;
         Ok(match (op, &a, &b) {
             ("==", _, _) => Bool(a == b),
             ("!=", _, _) => Bool(a != b),
-            ("and", Bool(x), Bool(y)) => Bool(*x && *y),
-            ("or", Bool(x), Bool(y)) => Bool(*x || *y),
             ("..", Int(a), Int(b)) => Range(a.clone(), b.clone()),
             ("+", Int(x), Int(y)) => Int(x + y),
             ("-", Int(x), Int(y)) => Int(x - y),
@@ -947,6 +944,21 @@ impl<'a> Context<'a> {
                     Int(r)
                 }
             }
+            ("<" | "<=" | ">" | ">=", Record(..) | Variant(..), _) => {
+                let (receiver, other) = if matches!(op, ">" | "<=") {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                let method = self.checked_method(receiver, "@require/before", "before", span)?;
+                let answer = self.call(method, vec![other], span)?;
+                let before = self.require_bool(answer, span)?;
+                Bool(if matches!(op, "<=" | ">=") {
+                    !before
+                } else {
+                    before
+                })
+            }
             ("<" | "<=" | ">" | ">=", _, _) => {
                 let c = a
                     .order(&b)
@@ -957,6 +969,10 @@ impl<'a> Context<'a> {
                     ">" => c.is_gt(),
                     _ => c.is_ge(),
                 })
+            }
+            ("in", _, Record(..) | Variant(..)) => {
+                let method = self.checked_method(b, "@require/contains", "contains", span)?;
+                self.call(method, vec![a], span)?
             }
             ("in", _, collection) => {
                 Bool(crate::builtins::contains(collection, &a).ok_or_else(|| {
@@ -974,32 +990,55 @@ impl<'a> Context<'a> {
             }
         })
     }
-    pub fn iter<'v>(
+    fn traversal(&mut self, domain: Value, site: Range) -> EvalResult<Traversal> {
+        if matches!(domain, Value::Record(..) | Value::Variant(..)) {
+            let method = self.checked_method(domain, "@require/iter", "iter", site)?;
+            Ok(Traversal::Function(self.call(method, vec![], site)?))
+        } else {
+            Ok(Traversal::Storage(self.iter(domain, site)?))
+        }
+    }
+
+    pub(crate) fn storage_cursor(
         &self,
-        v: &'v Value,
+        domain: Value,
+        some: Value,
+        none: Value,
         site: Range,
-    ) -> EvalResult<Box<dyn Iterator<Item = Value> + 'v>> {
-        // The evaluated domain owns a snapshot. In particular a vast range
-        // consumes constant space and can terminate after its first element.
+    ) -> EvalResult<Value> {
+        Ok(Value::Cursor(Rc::new(StorageCursor {
+            next: RefCell::new(self.iter(domain, site)?),
+            some,
+            none,
+        })))
+    }
+
+    fn iter(&self, v: Value, site: Range) -> EvalResult<Box<dyn Iterator<Item = Value>>> {
+        // Owning the original value preserves copy-on-write snapshots without
+        // copying the collection or allocating the elements of a range.
         Ok(match v {
-            Value::List(xs) => Box::new(xs.iter().cloned()),
-            Value::Text(t, _) => Box::new(t.chars().map(Value::Char)),
-            Value::Set(xs) => Box::new(xs.iter().cloned()),
-            Value::Map(m) => Box::new(
-                m.iter()
-                    .map(|(k, v)| Value::Tuple(vec![k.clone(), v.clone()])),
-            ),
-            Value::Range(start, end) => {
-                let mut next = start.clone();
+            Value::List(xs) => Box::new((0..xs.len()).map(move |i| xs[i].clone())),
+            Value::Set(xs) => Box::new((0..xs.len()).map(move |i| xs[i].clone())),
+            Value::Map(xs) => Box::new((0..xs.len()).map(move |i| {
+                let (k, v) = xs.get_index(i).unwrap();
+                Value::Tuple(vec![k.clone(), v.clone()])
+            })),
+            Value::Text(text, _) => {
+                let mut byte = 0;
                 Box::new(std::iter::from_fn(move || {
-                    if next >= *end {
-                        return None;
-                    }
-                    let current = next.clone();
-                    next += 1;
-                    Some(Value::Int(current))
+                    let ch = text[byte..].chars().next()?;
+                    byte += ch.len_utf8();
+                    Some(Value::Char(ch))
                 }))
             }
+            Value::Range(mut next, end) => Box::new(std::iter::from_fn(move || {
+                if next >= end {
+                    return None;
+                }
+                let value = next.clone();
+                next += 1;
+                Some(Value::Int(value))
+            })),
             _ => return Err(self.error(site, "type", "expected iterable value").into()),
         })
     }

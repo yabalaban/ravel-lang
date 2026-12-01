@@ -8,27 +8,14 @@ pub(crate) fn selector(name: &str, labels: &[&str]) -> String {
     format!("{name}/{}", labels.join(","))
 }
 
-pub(crate) fn call_selector<'a>(
-    name: &str,
-    formals: impl ExactSizeIterator<Item = Option<&'a str>>,
-    args: &[Arg],
-) -> Option<String> {
-    if args.len() >= formals.len() {
+pub(crate) fn call_selector(name: &str, arity: usize, args: &[Arg]) -> Option<String> {
+    if args.len() >= arity {
         return None;
     }
-    let formals: Vec<_> = formals.collect();
-    let mut selected = Vec::with_capacity(args.len());
-    for (i, (label, _)) in args.iter().enumerate() {
-        let chosen = if let Some(label) = label {
-            if !formals.contains(&Some(label.as_str())) {
-                return None;
-            }
-            label.as_str()
-        } else {
-            formals[i]?
-        };
-        selected.push(chosen);
-    }
+    let selected = args
+        .iter()
+        .map(|(label, _)| label.as_deref().unwrap_or("_"))
+        .collect::<Vec<_>>();
     Some(selector(name, &selected))
 }
 
@@ -39,8 +26,68 @@ pub(crate) fn member_of(method: &str, name: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
+// An identifier cannot contain '#'. Keep the owner suffix intact even when its
+// module path contains a directory or punctuation.
+pub(crate) fn owned_name(name: &str, owner: &str) -> String {
+    format!("{name}#{owner}")
+}
+
+pub(crate) fn belongs_to(method: &str, owner: &str) -> bool {
+    method.split_once('#').is_some_and(|(_, id)| id == owner)
+}
+
+pub(crate) fn qualify_project_methods(
+    module: &mut Module,
+    path: &str,
+) -> Result<(), (Range, String)> {
+    let mut owners = BTreeSet::new();
+    for stmt in &module.body {
+        let decl = if let S::Export(inner) = &stmt.kind {
+            &inner.kind
+        } else {
+            &stmt.kind
+        };
+        if let S::Type(name, ..) = decl {
+            owners.insert(name.clone());
+        }
+    }
+    for stmt in &mut module.body {
+        let decl = if let S::Export(inner) = &mut stmt.kind {
+            inner.as_mut()
+        } else {
+            stmt
+        };
+        if let S::Fn {
+            extension: true,
+            name,
+            params,
+            ..
+        } = &mut decl.kind
+        {
+            let owner = params
+                .first()
+                .and_then(|p| p.annotation.as_ref())
+                .and_then(|ty| {
+                    if let T::Named(owner, _) = &ty.kind {
+                        owners.get(owner)
+                    } else {
+                        None
+                    }
+                })
+                .ok_or_else(|| {
+                    (
+                        decl.span,
+                        "a project method requires a receiver type declared in this module".into(),
+                    )
+                })?;
+            *name = owned_name(name, &format!("{path}::{owner}"));
+        }
+    }
+    Ok(())
+}
+
 fn label(param: &Param) -> Option<&str> {
-    if let P::Name(n) = &param.0.kind {
+    if let P::Name(n) = &param.pattern.kind {
         Some(n.as_str())
     } else {
         None
@@ -109,7 +156,7 @@ pub(crate) fn normalize(module: &mut Module) -> Result<(), (Range, String)> {
         };
         if label(receiver).is_none()
             || label(receiver) != label(canonical)
-            || !match (&receiver.1, &canonical.1) {
+            || !match (&receiver.annotation, &canonical.annotation) {
                 (None, None) => true,
                 (Some(a), Some(b)) => same_type(a, b),
                 _ => false,
@@ -124,16 +171,19 @@ pub(crate) fn normalize(module: &mut Module) -> Result<(), (Range, String)> {
                 "an overload must omit at least one canonical parameter",
             ));
         }
-        let mut remaining = full.iter().filter_map(label);
+        let mut remaining = full.iter();
         let mut names = Vec::new();
         for param in short {
             let n = label(param).ok_or_else(|| error("overload parameters must be names"))?;
-            if !remaining.any(|canonical| canonical == n) {
+            if !remaining.any(|canonical| {
+                canonical.label == param.label
+                    && (param.label.is_some() || label(canonical) == Some(n))
+            }) {
                 return Err(error(
                     "overload parameters must be an ordered subset of the first declaration",
                 ));
             }
-            names.push(n);
+            names.push(param.label.as_deref().unwrap_or("_"));
         }
         let internal = selector(name, &names);
         if !family.variants.insert(internal.clone()) {
@@ -195,7 +245,7 @@ export extension fn demo(self: List<Int>) { 3 }
         }
     }
 
-    fn apply(formals: &[Option<&str>], actual: &[Option<&str>]) -> Option<String> {
+    fn apply(arity: usize, actual: &[Option<&str>]) -> Option<String> {
         let args = actual
             .iter()
             .map(|arg| {
@@ -205,17 +255,16 @@ export extension fn demo(self: List<Int>) { 3 }
                 )
             })
             .collect::<Vec<_>>();
-        call_selector("f", formals.iter().copied(), &args)
+        call_selector("f", arity, &args)
     }
     #[test]
     fn shortened_calls_select_positionals_and_explicit_named_slots() {
-        let names = [Some("a"), Some("b"), Some("c")];
-        assert_eq!(apply(&names, &[]), Some("f/".into()));
-        assert_eq!(apply(&names, &[None, Some("c")]), Some("f/a,c".into()));
-        assert_eq!(apply(&names, &[Some("c")]), Some("f/c".into()));
-        assert_eq!(apply(&names, &[Some("d")]), None);
-        assert_eq!(apply(&names, &[None, None, None]), None);
-        assert_eq!(apply(&[None, Some("b")], &[None]), None);
+        assert_eq!(apply(3, &[]), Some("f/".into()));
+        assert_eq!(apply(3, &[None, Some("c")]), Some("f/_,c".into()));
+        assert_eq!(apply(3, &[Some("c")]), Some("f/c".into()));
+        assert_eq!(apply(3, &[Some("d")]), Some("f/d".into()));
+        assert_eq!(apply(3, &[None, None, None]), None);
+        assert_eq!(apply(2, &[None]), Some("f/_".into()));
     }
 
     #[test]
@@ -234,7 +283,7 @@ export extension fn tag(self:Int){self}
             ),
         ]);
         let source = r#"import {tag} from "std/tools.rl"
-part 1 = (10.tag(2,3),10.tag(2),10.tag(b:2),10.tag())"#;
+part 1 = (10.tag(a:2,b:3),10.tag(a:2),10.tag(b:2),10.tag())"#;
         let project = Files::from([("main.rl".into(), source.into())]);
         let program = compile_bundle("main.rl", &project, &library).unwrap();
         let out = eval::run(&program, &Files::new()).unwrap();
@@ -311,7 +360,7 @@ part 1 = (left(),right(),20.left(),bound(2),20.right())"#;
                 format!("import {{pick}} from \"std/replacement.rl\"\npart 1 = {expr}"),
             )])
         };
-        let p = compile_bundle("main.rl", &entry("10.pick(2)"), &library).unwrap();
+        let p = compile_bundle("main.rl", &entry("10.pick(extra:2)"), &library).unwrap();
         assert_eq!(
             eval::run(&p, &Files::new()).unwrap()["parts"][0]["value"],
             json!({"Int":"8"})
@@ -325,7 +374,7 @@ part 1 = (left(),right(),20.left(),bound(2),20.right())"#;
     }
 
     #[test]
-    fn a_project_still_cannot_declare_extensions() {
+    fn project_method_requires_a_local_nominal_receiver() {
         let src = "extension fn f(self, a) {a}\nextension fn f(self) {self}";
         let error = compile_bundle(
             "main.rl",

@@ -11,7 +11,33 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Files = BTreeMap<String, String>;
+pub(crate) const INTRINSIC_PATH: &str = "std/intrinsic.rl";
 pub const PRELUDE_PATH: &str = "std/prelude.rl";
+
+pub fn standard_library() -> Files {
+    macro_rules! sources {
+        ($($file:literal),*) => {
+            Files::from([$((
+                concat!("std/", $file, ".rl").into(),
+                include_str!(concat!("../../std/", $file, ".rl")).into(),
+            )),*])
+        };
+    }
+    sources!(
+        "prelude",
+        "collections",
+        "list",
+        "intrinsic",
+        "graph",
+        "keyed",
+        "patterns",
+        "text",
+        "ordering",
+        "counter",
+        "grid",
+        "search"
+    )
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Span {
@@ -84,7 +110,17 @@ pub struct Program {
     pub sources: Files,
     pub modules: BTreeMap<String, ast::Module>,
     pub order: Vec<String>,
+    #[serde(default)]
+    pub(crate) method_sites: MethodSites,
+    #[serde(default)]
+    pub(crate) witnesses: Witnesses,
 }
+/// Field-ending byte offset in each module maps to the checked receiver operation.
+pub(crate) type MethodSites = BTreeMap<String, BTreeMap<usize, String>>;
+
+/// Requirement identity, then nominal receiver identity (empty for core values).
+pub(crate) type Witnesses = BTreeMap<String, BTreeMap<String, (String, String)>>;
+
 impl Program {
     pub fn error(
         &self,
@@ -209,11 +245,14 @@ pub fn compile_with(
         sources: Files::new(),
         modules: BTreeMap::new(),
         order: Vec::new(),
+        method_sites: BTreeMap::new(),
+        witnesses: BTreeMap::new(),
     };
     fn visit(
         p: &mut Program,
         path: &str,
         active: &mut BTreeSet<String>,
+        syntax_exports: &mut BTreeMap<String, syntax::Forms>,
         load: &mut impl FnMut(&str) -> Result<String, String>,
     ) -> Result<(), Diagnostic> {
         if p.modules.contains_key(path) {
@@ -222,15 +261,33 @@ pub fn compile_with(
         active.insert(path.into());
         let source = load(path).map_err(|e| bundle_error(path, e))?;
         p.sources.insert(path.into(), source);
-        let mut module = syntax::parse(&p.sources[path])
+        let mut parser = syntax::Parser::new(&p.sources[path])
             .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
-        if path.starts_with("std/") {
-            overloads::normalize(&mut module)
-                .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
-        }
-        for import in &module.imports {
+        let imports = parser
+            .imports()
+            .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+        let mut forms = if path.starts_with("std/") {
+            syntax::Forms::new()
+        } else {
+            syntax_exports
+                .get(PRELUDE_PATH)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut explicit = BTreeSet::new();
+        let mut published = syntax::Forms::new();
+        for import in &imports {
             let next = resolve(path, &import.kind.path)
                 .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
+            if next == INTRINSIC_PATH && !path.starts_with("std/") {
+                return Err(p.error(
+                    path,
+                    import.span,
+                    "compile",
+                    "module",
+                    "intrinsic bindings are private to the standard library",
+                ));
+            }
             if path.starts_with("std/") && !next.starts_with("std/") {
                 return Err(p.error(
                     path,
@@ -249,22 +306,60 @@ pub fn compile_with(
                     format!("import cycle through {next}"),
                 ));
             }
-            visit(p, &next, active, load).map_err(|err| {
+            visit(p, &next, active, syntax_exports, load).map_err(|err| {
                 if err.code == "module" && !p.sources.contains_key(&next) {
                     p.error(path, import.span, "compile", "module", err.message)
                 } else {
                     err
                 }
             })?;
+            for name in &import.kind.names {
+                if let Some(form) = syntax_exports[&next].get(name) {
+                    if !explicit.insert(name.clone()) {
+                        return Err(p.error(
+                            path,
+                            import.span,
+                            "compile",
+                            "module",
+                            format!("duplicate syntax import {name}"),
+                        ));
+                    }
+                    forms.insert(name.clone(), form.clone());
+                    if import.kind.exported {
+                        published.insert(name.clone(), form.clone());
+                    }
+                }
+            }
         }
+        let (mut module, published) = parser
+            .module(imports, forms, published)
+            .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
+        syntax_exports.insert(path.into(), published);
+        if path.starts_with("std/") {
+            overloads::normalize(&mut module)
+        } else {
+            overloads::qualify_project_methods(&mut module, path)
+        }
+        .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
         active.remove(path);
         p.modules.insert(path.into(), module);
         p.order.push(path.into());
         Ok(())
     }
     let mut active = BTreeSet::new();
-    visit(&mut p, PRELUDE_PATH, &mut active, &mut load)?;
-    visit(&mut p, &entry, &mut active, &mut load)?;
-    check::check(&p)?;
+    let mut forms = BTreeMap::new();
+    visit(&mut p, PRELUDE_PATH, &mut active, &mut forms, &mut load)?;
+    visit(&mut p, &entry, &mut active, &mut forms, &mut load)?;
+    (p.method_sites, p.witnesses) = check::check(&p)?;
+    for module in p.modules.values_mut() {
+        module.body.retain(|stmt| {
+            let kind = if let ast::S::Export(inner) = &stmt.kind {
+                &inner.kind
+            } else {
+                &stmt.kind
+            };
+            !matches!(kind, ast::S::Constraint(..))
+        });
+    }
     Ok(p)
 }

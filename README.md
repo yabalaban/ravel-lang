@@ -16,6 +16,8 @@ part 2 = rises(depths.windows(3).map(sum))
 
 For syntax highlighting and completions in desktop VS Code, download [Ravel for VS Code](https://yabalaban.github.io/ravel-lang/ravel-language.vsix) and choose **Extensions: Install from VSIX…** in the Command Palette. Open any `.rl` file.
 
+When developing locally, run `./scripts/rebuild-vscode.sh` from the repo root to rebuild `target/release/ravel` and reinstall the matching extension. The script uses the Rust setup below, Node.js with `npx`, and the VS Code `code` command.
+
 Install a stable Rust toolchain with rustup. The native compiler links a freestanding WebAssembly runtime into the programs it builds, so it needs the Wasm target even when building on a native host.
 
 ```sh
@@ -27,7 +29,7 @@ target/release/ravel run examples/maze/main.rl
 target/release/ravel build examples/maze/main.rl -o maze.wasm
 ```
 
-Each fixture directory contains source, input, and expected answers. The assembly example imports its grammar from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Both graph traversals live in [the Ravel prelude](std/prelude.rl).
+Each fixture directory contains source, input, and expected answers. The assembly example imports its text pattern from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Both graph traversals live in [the Ravel search module](std/search.rl).
 
 `run` prints ordered, tagged JSON answers. A language failure exits with status 1 and writes a diagnostic to stderr. `build` only reads source files. A host supplies puzzle input when running the resulting module.
 

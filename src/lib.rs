@@ -3,23 +3,18 @@
 mod browser;
 mod wasm;
 pub use ravel_engine::{
-    compile_bundle, compile_with, eval, Diagnostic, Files, Program, PRELUDE_PATH,
+    compile_bundle, compile_with, eval, standard_library, Diagnostic, Files, Program, PRELUDE_PATH,
 };
 use serde::{Serialize, Serializer};
 pub use wasm::emit;
 
 pub const PRELUDE: &str = include_str!("../std/prelude.rl");
-pub fn standard_library() -> Files {
-    Files::from([(PRELUDE_PATH.into(), PRELUDE.into())])
-}
 
 /// The original single-source convenience API executes with an empty resource map.
 pub fn compile(path: &str, source: &str, prelude: &str) -> Result<Output, Diagnostic> {
-    let program = compile_bundle(
-        path,
-        &Files::from([(path.into(), source.into())]),
-        &Files::from([(PRELUDE_PATH.into(), prelude.into())]),
-    )?;
+    let mut library = standard_library();
+    library.insert(PRELUDE_PATH.into(), prelude.into());
+    let program = compile_bundle(path, &Files::from([(path.into(), source.into())]), &library)?;
     let result = eval::run(&program, &Files::new())?;
     Ok(Output { program, result })
 }

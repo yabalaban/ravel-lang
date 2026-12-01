@@ -36,7 +36,7 @@ fn debug_stop_inspects_captures_and_parameters() {
         "main.rl",
         &files(&[(
             "main.rl",
-            "var total = 2\nfn bump(n: Int) {\n    total + n\n}\npart 1 = bump(3)",
+            "var total = 2\nfn bump(_ n: Int) {\n    total + n\n}\npart 1 = bump(3)",
         )]),
         &files(&[(PRELUDE_PATH, "")]),
     )
@@ -66,7 +66,7 @@ fn debug_stop_inspects_captures_and_parameters() {
 fn replay_stops_in_imports_and_repeated_lines_with_live_values() {
     let project = files(&[
         ("main.rl", "import { add } from \"./math.rl\"\nvar total = 0\nfor n in [1, 2] {\n    total += add(n)\n}\npart 1 = total"),
-        ("math.rl", "let base = 4\nexport fn add(n: Int) {\n    base + n\n}"),
+        ("math.rl", "let base = 4\nexport fn add(_ n: Int) {\n    base + n\n}"),
     ]);
     let program = compile_bundle(
         "main.rl",
@@ -151,4 +151,43 @@ fn stepping_stops_before_failure_and_limits_long_runs_and_previews() {
     .unwrap();
     assert_eq!(pause["paused"]["reason"], "limit");
     assert_eq!(pause["paused"]["source"]["start"], json!([1, 1]));
+}
+
+#[test]
+fn compiled_image_preserves_structural_calls_and_traversal() {
+    let project = files(&[(
+        "main.rl",
+        r#"
+type Batch = { values: List<Int> }
+extension fn iter(self: Batch) { self.values.iter() }
+extension fn len(self: Batch) { self.values.len() }
+extension fn at(self: Batch, _ key: Int) { self.values[key] }
+extension fn updated(self: Batch, _ key: Int, _ item: Int) {
+    var copy = self.values
+    copy[key] = item
+    Batch{values:copy}
+}
+constraint Sortable { Iterable<Comparable> }
+fn ordered(_ xs:Sortable) { xs.sort() }
+let size = (x: Countable) => x.len()
+var xs = Batch{values:[2,4]}
+part 1 = size(xs) + sum(xs)
+syntax row { field=pattern => pattern { sep(",") { field }; }; }
+xs[0] += sum("2,4".parse { row { int } })
+let links = graph { 8 -- 4; }
+part 2 = (xs[0], ordered(xs), links.neighbors(8), any n in xs where n == 8)
+let next = xs.select { n where n > 4 => n }.iter()
+part 3 = collect { while case Some(n) = next() { yield n } }
+"#,
+    )]);
+    let program = compile_bundle("main.rl", &project, &ravel_engine::standard_library()).unwrap();
+    let image = serde_json::to_vec(&program).unwrap();
+    let loaded = serde_json::from_slice(&image).unwrap();
+    let result = eval::run(&loaded, &Files::new()).unwrap();
+    assert_eq!(result["parts"][0]["value"], json!({"Int":"8"}));
+    assert_eq!(result["parts"][2]["value"], json!({"List":[{"Int":"8"}]}));
+    assert_eq!(
+        result["parts"][1]["value"],
+        json!({"Tuple":[{"Int":"8"},{"List":[{"Int":"4"},{"Int":"8"}]},{"List":[{"Int":"4"}]},{"Bool":true}]})
+    );
 }

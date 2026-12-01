@@ -52,7 +52,16 @@ impl Env {
         frame.fixed.set(true);
         frame.lifetime.owner = self.0.lifetime.owner.clone();
         frame.parent = self.0.parent.as_ref().map(Self::snapshot);
-        *frame.names.get_mut() = self.0.names.borrow().clone();
+        // Generated loop and collection state belongs to its enclosing block.
+        // Capturing a builder from a yielded closure would retain the result list.
+        frame.names.get_mut().extend(
+            self.0
+                .names
+                .borrow()
+                .iter()
+                .filter(|(key, _)| key.as_str() != COLLECTOR && !key.starts_with("@result/"))
+                .map(|(key, binding)| (key.clone(), binding.clone())),
+        );
         *frame.types.get_mut() = self.0.types.borrow().clone();
         *frame.methods.get_mut() = self.0.methods.borrow().clone();
         Self(Rc::new(frame))
@@ -93,7 +102,10 @@ impl Env {
                 Value::Fn(f) if Rc::ptr_eq(&f.env.0, &self.0) && Rc::strong_count(f) == 1 => {
                     private += 1
                 }
-                Value::Grammar(g) if Rc::ptr_eq(&g.env.0, &self.0) && Rc::strong_count(g) == 1 => {
+                Value::Grammar(g)
+                    if matches!(&g.body, GrammarBody::Rules(_, env) if Rc::ptr_eq(&env.0, &self.0))
+                        && Rc::strong_count(g) == 1 =>
+                {
                     private += 1
                 }
                 _ => {}

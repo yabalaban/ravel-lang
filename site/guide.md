@@ -22,7 +22,7 @@ Use **New file** for another module or input file. Select an input tab and use *
 
 In the [IDE](ide.html), type `readings.wi` in the starter program. Choose `windows(k)` with **Tab** or **Enter**, then type the window size between the parentheses. Inside `#resource("`, suggestions come from input files in your project. **Ctrl+Space** or the **Suggest** button opens suggestions on demand. Use the arrow keys to choose an item and **Escape** to dismiss the list.
 
-For a Ravel-specific example, define `let point = grammar { x=int "," y=int; }` and `let p = "3,5".parse { point }`. Typing `p.` offers the captured fields `x` and `y`. Method signatures come from the project’s standard library. The compiler checks the receiver and arguments when you run.
+For a Ravel-specific example, define `let point = pattern { x=int "," y=int; }` and `let p = "3,5".parse { point }`. Typing `p.` offers the captured fields `x` and `y`. Method signatures come from the project’s standard library. The compiler checks the receiver and arguments when you run.
 
 ## Resize the workspace
 
@@ -74,24 +74,24 @@ The positions are **(0, 0)** and **(3, 1)**. Coordinates are `(x, y)`, measured 
 
 ## Parse a line into a record
 
-Name each capture you want to use. Here `segment` uses the same coordinate grammar twice and exposes both points as fields.
+Name each capture you want to use. Here `segment` uses the same coordinate pattern twice and exposes both points as fields.
 
 ```rl
-let point = grammar { x=int "," y=int; }
-let segment = grammar { start=point " -> " end=point; }
+let point = pattern { x=int "," y=int; }
+let segment = pattern { start=point " -> " end=point; }
 let path = "01,2 -> -3,4".parse { segment }
 part 1 = path.end.x - path.start.x
 ```
 
-The result is **-4**. For a different file layout, see the input shapes in [Features · Grammars](features.html#grammars).
+The result is **-4**. For a different file layout, see the input shapes in [Features · Text patterns](features.html#text-patterns).
 
 ## Handle mixed input lines
 
-A page of folding instructions can contain both dots and creases. Give each format a grammar, then use the grammars as match arms. This small version returns a number for each kind of line.
+A page of folding instructions can contain both dots and creases. Give each format a pattern, then use the patterns as match arms. This small version returns a number for each kind of line.
 
 ```rl
-let point = grammar { x=int "," y=int; }
-let crease = grammar { "fold x=" int; }
+let point = pattern { x=int "," y=int; }
+let crease = pattern { "fold x=" int; }
 let read = match {
     point(p) => p.x + p.y;
     crease(k) => k;
@@ -130,7 +130,7 @@ You can also rank the pairs yourself with `counts.items().sort(key: match { (_, 
 
 ## Count events along a path
 
-In [Dial rotations](index.html?example=dial-rotations#playground), the grammar reads each instruction as a direction (−1 or 1) and a distance. The example uses `fold` to keep only the current position and two totals. To inspect each turn, keep its landing position and its zero-click count with `collect`. Replace the example from `fn advance` onward with these lines.
+In [Dial rotations](index.html?example=dial-rotations#playground), the pattern reads each instruction as a direction (−1 or 1) and a distance. The example uses `fold` to keep only the current position and two totals. To inspect each turn, keep its landing position and its zero-click count with `collect`. Replace the example from `fn advance` onward with these lines.
 
 ```rl
 let visits = collect {
@@ -150,10 +150,10 @@ The dial has 100 positions. From 2, three left clicks run through 1, 0 and 99. M
 
 ## Split a program into files
 
-Put a reusable grammar in `geometry.rl` and export its name.
+Put a reusable pattern in `geometry.rl` and export its name.
 
 ```rl
-export let point = grammar { x=int "," y=int; }
+export let point = pattern { x=int "," y=int; }
 ```
 
 Import it from `main.rl`. With the same point on two lines of `points.txt`, part 1 reports **1** distinct point.

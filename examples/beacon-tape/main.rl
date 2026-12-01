@@ -1,6 +1,6 @@
 type Event = Pulse(Int) | Quiet | Listen
 
-let event = grammar {
+let event = pattern {
     "pulse(" n=int ")" => Pulse(n);
     "quiet()" => Quiet;
     "listen()" => Listen;

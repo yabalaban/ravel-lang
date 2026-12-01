@@ -1,9 +1,8 @@
+import {readLibrary} from './stdlib.mjs';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {completions, libraryCompletions} from '../ide/completion.mjs';
 
-const prelude = await readFile(new URL('../std/prelude.rl', import.meta.url), 'utf8');
-const library = libraryCompletions({'std/prelude.rl': prelude, 'std/other.rl': 'export fn hidden_helper() { 1 }'});
+const library = libraryCompletions({...await readLibrary(), 'std/other.rl': 'export fn hidden_helper() { 1 }'});
 const resources = {'input.txt': '', 'data/readings.txt': '', 'data/part"2".txt': ''};
 
 // | marks the caret in a partially written source file.
@@ -24,13 +23,20 @@ function insert(marked, name, options) {
     return edited.slice(0, pos) + '|' + edited.slice(pos);
 }
 
+assert.equal(insert('syntax repeat(value) { count=expr => value; }\nx.rep|', 'repeat'), 'syntax repeat(value) { count=expr => value; }\nx.repeat { | }');
+assert.ok(!names('sca|').includes('scan'));
+assert.equal(insert('ord|', 'order'), 'order { | }');
+assert.equal(query('xs.ran|').items[0].label, 'rank(ordering, first?:)');
+assert.equal(insert('matc|', 'matching'), 'matching { | }');
+assert.equal(insert('syntax pair { x=expr => x; }\npai|', 'pair'), 'syntax pair { x=expr => x; }\npair { | }');
+assert.ok(names('Itera|').includes('Iterable'));
 const windows = query('xs.wi|', {explicit: false}).items[0];
 assert.equal(windows.label, 'windows(k)');
 assert.equal(windows.kind, 'method');
 assert.equal(query('turns.fo|', {explicit: false}).items[0].label, 'fold(seed, step)');
-assert.equal(query('xs.sor|').items[0].label, 'sort(key?, first?)');
+assert.equal(query('xs.sor|').items[0].label, 'sort(key?:, first?:)');
 assert.equal(query('c.most_|').items[0].label, 'most_common(n?)');
-assert.equal(query('c.least_|').items[0].label, 'least_common(n)');
+assert.equal(query('c.least_|').items[0].label, 'least_common(n?)');
 assert.equal(query('counte|').items[0].label, 'counter(xs)');
 assert.equal(insert('xs.wi| + 1', 'windows'), 'xs.windows(|) + 1');
 assert.equal(insert('xs.wi|nd(3) + 2', 'windows'), 'xs.windows|(3) + 2');
@@ -56,8 +62,11 @@ assert.equal(insert('#resource("da|")', 'data/part"2".txt'), '#resource("data/pa
 assert.deepEqual(names('// #resource("in|'), []);
 assert.deepEqual(names('let unused = "some // win|'), []);
 assert.deepEqual(names('let c = \'w|\''), []);
-assert.deepEqual(names('let s = "\\"grammar\\" wi|'), []);
+assert.deepEqual(names('let s = "\\"pattern\\" wi|'), []);
 
+assert.equal(query('fn take(_ xs, first n: Int) { n }\nta|').items[0].label, 'take(xs, first:)');
+assert.ok(names('fn take(_ xs, first n: Int) { n|').includes('n'));
+assert.ok(!names('fn take(_ xs, first n: Int) { fi|').includes('first'));
 const locals = 'import { score } from "./score.rl"\nlet readings = [1]\nfn count(start: Int) {\nfor item in readings {\nlet tmp = item\n}\n';
 assert.ok(names(locals + 'sc|').includes('score'));
 assert.ok(names(locals + 'st|').includes('start'));
@@ -65,10 +74,12 @@ assert.ok(!names(locals + 'tm|').includes('tmp'));
 assert.ok(!names(locals + 'it|').includes('item'));
 assert.ok(!names(locals + '}\nst|').includes('start'));
 assert.ok(names('for case Some(value) in values { va|').includes('value'));
-assert.ok(names('let grammophone = 2\nlet g = grammar { li|').includes('lines'));
-assert.ok(!names('let g = grammar { di|').includes('dijkstra'));
+assert.ok(names('let grammophone = 2\nlet g = pattern { li|').includes('lines'));
+assert.equal(insert('syntax csv { field=pattern => field; }\nlet g = pattern { cs|', 'csv'), 'syntax csv { field=pattern => field; }\nlet g = pattern { csv { | }');
+assert.equal(insert('let g = pattern { se|', 'sep'), 'let g = pattern { sep(|) {  }');
+assert.ok(!names('let g = pattern { di|').includes('dijkstra'));
 
-const capture = 'let point = grammar { x=int "," y=int; }\nlet p = "01,2".parse { point }\n';
+const capture = 'let point = pattern { x=int "," y=int; }\nlet p = "01,2".parse { point }\n';
 assert.deepEqual(names(capture+'p.|', {explicit:false}), ['x','y']);
 assert.deepEqual(names(capture+'p.pu|', {explicit:false}), []);
 assert.ok(names(capture+'p.pu|', {explicit:true}).includes('push'));
@@ -78,11 +89,20 @@ const annotated = 'type Station = { name: Text, rank: Int }\nlet station: Statio
 assert.ok(query(annotated+'station.na|').items.some(item => item.name === 'name' && item.kind === 'field'));
 const derived = capture.replace('let p =','let q =').replace('parse { point }\n', 'parse { point }.x\n');
 assert.ok(!names(derived+'q.|').includes('y'));
-assert.ok(!names('let point = grammar { n=int => n; }\nlet p = t.parse { point }\np.|').includes('n'));
+assert.ok(!names('let point = pattern { n=int => n; }\nlet p = t.parse { point }\np.|').includes('n'));
 assert.ok(names('let f = x => x|').includes('x'));
 assert.ok(!names('let f = x => x + 1\npart 1 = x|').includes('x'));
 assert.ok(names('let f = (x, y) => { let a = 2\n x|').includes('x'));
-assert.ok(names('let f = grammar { value=int => va|').includes('value'));
+assert.ok(names('let f = pattern { value=int => va|').includes('value'));
 assert.ok(names(capture+'let f = match { point(pos) => pos.|').includes('x'));
 assert.ok(!names('let f = match { Some(secret) => secret; _ => se|').includes('secret'));
+
+assert.ok(names('if case Some(payload) = source { pay|').includes('payload'));
+assert.ok(!names('if case Some(payload) = source {} else { pay|').includes('payload'));
+assert.ok(!names('if case Some(payload) = f({x: pay|').includes('payload'));
+assert.ok(names('if case Some(payload) = f({x: 1}) { pay|').includes('payload'));
+assert.ok(names('while case Some(payload) = pull() { pay|').includes('payload'));
+assert.ok(names('data.select { Some(payload) where pay|').includes('payload'));
+assert.ok(names('data.select { Some(payload) where payload > 3 => pay|').includes('payload'));
+
 console.log('Completion contexts, signatures, lexical scopes, resource paths, record fields and insertion ranges passed.');

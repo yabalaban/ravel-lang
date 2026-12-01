@@ -20,6 +20,13 @@ impl Cx<'_> {
         let b = self
             .find(n)
             .ok_or_else(|| self.error(s, "type", format!("unknown value {n}")))?;
+        if b.intrinsic.is_some() {
+            return Err(self.error(
+                s,
+                "type",
+                "an intrinsic requires a direct standard-library call",
+            ));
+        }
         self.ready(b.effect)?;
         let b = self.find(n).unwrap();
         if b.mutable && b.owner != self.current {
@@ -50,10 +57,12 @@ impl Cx<'_> {
                 self.note_write(b.owner);
             }
             E::Field(receiver, _) => self.write_target(receiver)?,
-            E::Index(receiver, _, _) => {
+            E::Index(receiver, key, _) => {
                 self.write_target(receiver)?;
-                let rt = self.expr(receiver)?;
-                self.require(e.span, Check::WritableIndex, vec![rt]);
+                let types = self.index_types[&(self.path.clone(), e.span)].clone();
+                let effect = self
+                    .operation_effect(vec![self.origin(receiver), self.origin(key), None], e.span);
+                self.require(e.span, Check::WritableIndex(effect), types);
             }
             _ => {
                 return Err(self.error(
@@ -68,7 +77,7 @@ impl Cx<'_> {
     pub(super) fn write(&mut self, e: &Expr) -> Result<()> {
         self.write_target(e)
     }
-    fn trusted(&mut self, n: &str, args: &[Y], s: Range) -> Result<Y> {
+    pub(super) fn intrinsic_signature(&mut self, n: &str, s: Range) -> Result<Y> {
         let element = self.fresh();
         let pos = pair(atom("Int"), atom("Int"));
         let signature = match n {
@@ -76,36 +85,104 @@ impl Cx<'_> {
                 self.require(s, Check::Size, vec![element.clone()]);
                 fun(vec![element], atom("Int"))
             }
-            "__contains" => {
-                let member = self.fresh();
-                self.require(s, Check::Contains, vec![element.clone(), member.clone()]);
-                fun(vec![element, member], atom("Bool"))
-            }
-            "__indices" => {
+            "__dense_len" => {
                 self.require(s, Check::Indices, vec![element.clone()]);
-                fun(vec![element], atom("Range"))
+                fun(vec![element], atom("Int"))
             }
+            "__pack_chars" => fun(vec![list(atom("Char"))], atom("Text")),
+            "__join_text" => fun(vec![list(atom("Text")), atom("Text")], atom("Text")),
+            "__slice_text" => fun(vec![atom("Text"), atom("Range")], atom("Text")),
             "__grid" => fun(
                 vec![list(list(element.clone()))],
                 app("Grid", vec![element]),
             ),
-            "__contains_pos" => fun(vec![app("Grid", vec![element]), pos], atom("Bool")),
-            "__only_position" => {
-                self.require(s, Check::Eq, vec![element.clone()]);
-                fun(vec![app("Grid", vec![element.clone()]), element], pos)
-            }
-            "__neighbors" => {
+            "__grid_shape" => fun(vec![app("Grid", vec![element])], pos),
+            "__graph_storage" | "__adjacency" => {
                 self.require(s, Check::Key, vec![element.clone()]);
+                let adjacency = app(
+                    "Map",
+                    vec![element.clone(), app("Set", vec![element.clone()])],
+                );
+                let graph = app("Graph", vec![element]);
+                if n == "__graph_storage" {
+                    fun(vec![adjacency], graph)
+                } else {
+                    fun(vec![graph], adjacency)
+                }
+            }
+            "__pattern" => fun(
+                vec![fun(
+                    vec![atom("@pattern/input"), atom("Int"), atom("Int")],
+                    pair(atom("Int"), element.clone()),
+                )],
+                app("Grammar", vec![element]),
+            ),
+            "__match_region" => fun(
+                vec![
+                    atom("@pattern/input"),
+                    app("Grammar", vec![element.clone()]),
+                    atom("Int"),
+                    atom("Int"),
+                ],
+                element,
+            ),
+            "__match_step" => {
+                let wrapped = self.fresh();
                 fun(
-                    vec![app("Graph", vec![element.clone()]), element.clone()],
-                    list(element),
+                    vec![
+                        atom("@pattern/input"),
+                        app("Grammar", vec![element.clone()]),
+                        atom("Int"),
+                        atom("Int"),
+                        atom("Bool"),
+                        fun(vec![element], wrapped.clone()),
+                        wrapped.clone(),
+                    ],
+                    pair(atom("Int"), wrapped),
                 )
             }
-            "__set" => {
-                let domain = self.fresh();
-                self.require(s, Check::Iter, vec![domain.clone(), element.clone()]);
+            "__line_bounds" | "__word_bounds" => {
+                fun(vec![atom("@pattern/input"), atom("Int"), atom("Int")], pos)
+            }
+            "__after_literal" => fun(
+                vec![
+                    atom("@pattern/input"),
+                    atom("Int"),
+                    atom("Int"),
+                    atom("Text"),
+                ],
+                atom("Int"),
+            ),
+            "__reject_region" => fun(
+                vec![atom("@pattern/input"), atom("Int"), atom("Text")],
+                Y::Never,
+            ),
+            "__recognize" => {
+                let wrapped = self.fresh();
+                fun(
+                    vec![
+                        atom("Text"),
+                        app("Grammar", vec![element.clone()]),
+                        atom("Int"),
+                        atom("Bool"),
+                        fun(vec![element], wrapped.clone()),
+                        wrapped.clone(),
+                    ],
+                    pair(atom("Int"), wrapped),
+                )
+            }
+            "__cursor" => {
+                let source = self.fresh();
+                let result = self.fresh();
+                self.require(s, Check::StorageIter, vec![source.clone(), element.clone()]);
+                fun(
+                    vec![source, fun(vec![element], result.clone()), result.clone()],
+                    fun(vec![], result),
+                )
+            }
+            "__empty_set" => {
                 self.require(s, Check::Key, vec![element.clone()]);
-                fun(vec![domain], app("Set", vec![element]))
+                fun(vec![], app("Set", vec![element]))
             }
             "__empty_map" => {
                 self.require(s, Check::Key, vec![element.clone()]);
@@ -114,6 +191,15 @@ impl Cx<'_> {
             "__fail" => fun(vec![atom("Text")], Y::Never),
             "__push" => fun(vec![list(element.clone()), element], atom("Unit")),
             "__pop_last" => fun(vec![list(element.clone())], element),
+            "__remove" => {
+                let storage = self.fresh();
+                self.require(
+                    s,
+                    Check::KeyedStorage,
+                    vec![storage.clone(), element.clone()],
+                );
+                fun(vec![storage, element], atom("Bool"))
+            }
             "__add" => {
                 self.require(s, Check::Key, vec![element.clone()]);
                 fun(
@@ -123,7 +209,7 @@ impl Cx<'_> {
             }
             _ => return Err(self.error(s, "type", format!("unknown primitive {n}"))),
         };
-        self.call_type(&signature, args, s)
+        Ok(signature)
     }
     // A record field takes precedence over every call shape of an extension.
     fn member(
@@ -135,29 +221,112 @@ impl Cx<'_> {
     ) -> Result<(Y, Option<Binding>)> {
         let recv = self.expr(receiver)?;
         let result = self.fresh();
-        let field = self
-            .fields(&self.norm(&recv))
-            .is_some_and(|fs| fs.contains_key(name));
-        let mut method = self.method(name).filter(|_| !field);
+        // A preceding field or subscript can determine this receiver's nominal type.
+        if matches!(self.norm(&recv), Y::Var(_)) {
+            self.solve()?;
+        }
+        let ty = self.norm(&recv);
+        if let Y::Var(id) = ty {
+            if self.rigid.get(&id).is_some_and(|rs| {
+                rs.iter()
+                    .any(|r| matches!(&r.kind, Check::Required(op) if op.name == name))
+            }) {
+                return self.required_member(receiver, id, name, span);
+            }
+        }
+        let field = self.fields(&ty).is_some_and(|fs| fs.contains_key(name));
+        let owned = match &ty {
+            Y::Named(owner, _) if !field && self.decls.contains_key(owner) => {
+                let key = crate::overloads::owned_name(name, owner);
+                self.method(&key).map(|_| key)
+            }
+            _ => None,
+        };
+        if let Some(key) = &owned {
+            self.method_sites
+                .entry(self.path.clone())
+                .or_default()
+                .insert(span[1], key.clone());
+        }
+        let mut lookup = owned.as_deref().unwrap_or(name).to_owned();
+        let mut method = self.method(&lookup).filter(|_| !field);
         if let (Some(arguments), Some(labels)) =
             (args, method.as_ref().and_then(|b| b.labels.as_ref()))
         {
-            if let Some(selector) = crate::overloads::call_selector(
-                name,
-                labels.iter().skip(1).map(|s| s.as_deref()),
-                arguments,
-            ) {
+            if let Some(selector) =
+                crate::overloads::call_selector(&lookup, labels.len() - 1, arguments)
+            {
                 if let Some(variant) = self.method(&selector) {
+                    lookup = selector;
                     method = Some(variant);
                 }
             }
         }
+        if matches!(&ty, Y::Var(id) if self.rigid.contains_key(id)) {
+            let binding = method.ok_or_else(|| {
+                self.error(
+                    span,
+                    "type",
+                    format!("the constraint does not promise {name}"),
+                )
+            })?;
+            self.ready(binding.effect)?;
+            let mut binding = self.method(&lookup).unwrap();
+            let Y::Fn(mut inputs, result, contract) = self.instance(&binding, span) else {
+                unreachable!()
+            };
+            self.unify(span, &ty, &inputs.remove(0))?;
+            // A library algorithm used through its declared bounds has lexical
+            // identity even when a concrete receiver has a field of this name.
+            let selected = format!("@derived/{lookup}");
+            self.bind_method_effect(receiver, &ty, &selected, binding.effect, inputs.len(), span)?;
+            self.method_sites
+                .entry(self.path.clone())
+                .or_default()
+                .insert(span[1], selected);
+            if let Some(labels) = binding.labels.as_mut() {
+                labels.remove(0);
+            }
+            return Ok((Y::Fn(inputs, result, contract.bound()), Some(binding)));
+        }
+        if let (Y::Var(_), Some(arguments)) = (&ty, args) {
+            // Writable methods keep their place-aware dispatch. Value receivers
+            // can infer a structural requirement directly from the call shape.
+            if !method
+                .as_ref()
+                .and_then(|b| b.method_target.as_ref())
+                .is_some_and(|(path, name)| {
+                    path.starts_with("std/") && crate::builtins::writable_method(name)
+                })
+            {
+                return self.inferred_method_call(
+                    receiver,
+                    ty,
+                    name,
+                    arguments,
+                    method.as_ref(),
+                    span,
+                );
+            }
+        }
+        if let Some(binding) = &method {
+            self.ready(binding.effect)?;
+            method = self.method(&lookup);
+        }
         let constraint = if let Some(b) = &method {
-            if let Y::Fn(inputs, _) = self.norm(&b.ty) {
-                self.bind_method_effect(receiver, &recv, name, b.effect, inputs.len() - 1, span)?;
+            if let Y::Fn(inputs, _, _) = self.norm(&b.ty) {
+                self.bind_method_effect(
+                    receiver,
+                    &recv,
+                    owned.as_deref().unwrap_or(name),
+                    b.effect,
+                    inputs.len() - 1,
+                    span,
+                )?;
             }
             Check::Member(name.to_owned(), Box::new(b.clone()))
         } else {
+            self.field_origin(receiver, name, span);
             Check::Field(name.to_owned())
         };
         self.require(span, constraint, vec![recv, result.clone()]);
@@ -168,12 +337,36 @@ impl Cx<'_> {
     }
     fn call(&mut self, callee: &Expr, args: &[Arg], s: Range) -> Result<Y> {
         if let E::Name(n) = &callee.kind {
-            if n.starts_with("__") && self.path.starts_with("std/") && self.find(n).is_none() {
+            if let Some(binding) = self.find(n).filter(|b| b.intrinsic.is_some()) {
+                if !self.path.starts_with("std/") {
+                    return Err(self.error(
+                        s,
+                        "type",
+                        "intrinsic bindings are private to the standard library",
+                    ));
+                }
+                let n = binding.intrinsic.as_ref().unwrap();
+                if args.iter().any(|(label, _)| label.is_some()) {
+                    return Err(self.error(s, "type", "intrinsic arguments are positional"));
+                }
                 let types = args
                     .iter()
                     .map(|(_, e)| self.expr(e))
                     .collect::<Result<Vec<_>>>()?;
-                return self.trusted(n, &types, s);
+                if n == "__pattern" && args.len() == 1 {
+                    let driver = &args[0].1;
+                    let id = self.origin(driver).ok_or_else(|| {
+                        self.error(driver.span, "effect", "expected a read-only pattern driver")
+                    })?;
+                    self.callsafe.push((id, self.path.clone(), driver.span));
+                }
+                if matches!(n.as_str(), "__recognize" | "__match_step") {
+                    if let Some((_, wrap)) = args.get(if n == "__recognize" { 4 } else { 5 }) {
+                        self.call_effect(self.origin(wrap), vec![None], s);
+                    }
+                }
+                let signature = self.instance(&binding, s);
+                return self.call_type(&signature, &types, s);
             }
         }
         let (ty, binding) = match &callee.kind {
@@ -181,16 +374,15 @@ impl Cx<'_> {
             E::Name(n) => (self.expr(callee)?, self.find(n)),
             _ => (self.expr(callee)?, None),
         };
-        if args.iter().any(|(l, _)| l.is_some()) {
-            let labels = binding.as_ref().and_then(|b| b.labels.as_ref());
-            for (i, (l, _)) in args.iter().enumerate() {
-                if l.is_some() && labels.and_then(|ls| ls.get(i)) != Some(l) {
-                    return Err(self.error(
-                        s,
-                        "type",
-                        format!("unexpected argument label {}", l.as_deref().unwrap()),
-                    ));
-                }
+        let labels = binding.as_ref().and_then(|b| b.labels.as_ref());
+        for (i, (label, arg)) in args.iter().enumerate() {
+            let expected = labels.and_then(|ls| ls.get(i)).and_then(Option::as_ref);
+            if label.as_ref() != expected {
+                let message = match expected {
+                    Some(name) => format!("argument {} requires label {name}:", i + 1),
+                    None => format!("argument {} is positional", i + 1),
+                };
+                return Err(self.error(arg.span, "type", message));
             }
         }
         let mut actual = vec![];
@@ -199,9 +391,34 @@ impl Cx<'_> {
         }
         let callable = self.origin(callee);
         let passed = args.iter().map(|(_, e)| self.origin(e)).collect();
-        self.search_obligations(callable, args)?;
-        self.call_effect(callable, passed, s);
+        self.callback_obligations(callable, args)?;
+        self.typed_call_effect(callable, passed, s, Some(ty.clone()));
+        self.factory_result(s, callable, args);
         self.call_type(&ty, &actual, s)
+    }
+    pub(super) fn index_type(
+        &mut self,
+        x: &Expr,
+        k: &Expr,
+        default: Option<&Expr>,
+        span: Range,
+        read: bool,
+    ) -> Result<Y> {
+        let recv = self.expr(x)?;
+        let key = self.expr(k)?;
+        let val = self.fresh();
+        let types = vec![recv, key, val.clone()];
+        self.index_types
+            .insert((self.path.clone(), span), types.clone());
+        if read || default.is_some() {
+            let effect = self.operation_effect(vec![self.origin(x), self.origin(k)], span);
+            self.require(span, Check::Index(default.is_some(), effect), types);
+        }
+        if let Some(expr) = default {
+            let ty = self.expr(expr)?;
+            self.unify(expr.span, &val, &ty)?;
+        }
+        Ok(val)
     }
     pub(super) fn expr(&mut self, e: &Expr) -> Result<Y> {
         let s = e.span;
@@ -215,7 +432,7 @@ impl Cx<'_> {
                     let a = self.expr(x)?;
                     self.unify(x.span, &ty, &a)?;
                 }
-                if xs.is_empty() {
+                if xs.is_empty() && !e.generated {
                     self.empty.push((ty.clone(), self.path.clone(), s));
                 }
                 list(ty)
@@ -237,6 +454,11 @@ impl Cx<'_> {
                         return Err(self.error(x.span, "type", format!("duplicate field {n}")));
                     }
                 }
+                let origins = fs
+                    .iter()
+                    .filter_map(|(name, value)| Some((name.clone(), self.origin(value)?)))
+                    .collect();
+                self.record_origin(s, origins);
                 let anon = Y::Record(fields);
                 if let Some(n) = name {
                     let ty = self.named_fresh(n, s)?;
@@ -264,21 +486,20 @@ impl Cx<'_> {
                 let left = self.expr(a)?;
                 let right = self.expr(b)?;
                 if op == "in" {
-                    self.require(s, Check::Contains, vec![right, left]);
+                    let effect = self.operation_effect(vec![self.origin(b), self.origin(a)], s);
+                    self.require(s, Check::Contains(effect), vec![right, left]);
                     atom("Bool")
                 } else {
                     self.unify(s, &left, &right)?;
                     match op.as_str() {
-                        "and" | "or" => {
-                            self.unify(s, &left, &atom("Bool"))?;
-                            atom("Bool")
-                        }
                         "==" | "!=" => {
                             self.require(s, Check::Eq, vec![left]);
                             atom("Bool")
                         }
                         "<" | "<=" | ">" | ">=" => {
-                            self.require(s, Check::Ord, vec![left]);
+                            let effect =
+                                self.operation_effect(vec![self.origin(a), self.origin(b)], s);
+                            self.require(s, Check::Ord(Some(effect)), vec![left]);
                             atom("Bool")
                         }
                         "+" => {
@@ -298,32 +519,21 @@ impl Cx<'_> {
             }
             E::Call(c, args) => self.call(c, args, s)?,
             E::Field(x, n) => self.member(x, n, None, s)?.0,
-            E::Index(x, k, d) => {
-                let recv = self.expr(x)?;
-                let key = self.expr(k)?;
-                let val = self.fresh();
-                self.require(s, Check::Index(d.is_some()), vec![recv, key, val.clone()]);
-                if let Some(f) = d {
-                    let t = self.expr(f)?;
-                    self.unify(f.span, &val, &t)?;
-                }
-                val
-            }
-            E::Unwrap(x) => {
-                let t = self.expr(x)?;
-                let v = self.fresh();
-                let op = self
-                    .typename("Option")
-                    .ok_or_else(|| self.error(s, "type", "Option is unavailable"))?;
-                self.unify(s, &app(&op, vec![v.clone()]), &t)?;
-                v
-            }
+            E::Index(x, k, d) => self.index_type(x, k, d.as_deref(), s, true)?,
             E::Lambda(ps, body) => {
                 let id = self.effect();
                 self.origins.insert((self.path.clone(), s), id);
-                let args = (0..ps.len()).map(|_| self.fresh()).collect::<Vec<_>>();
+                let mut obligations = Vec::new();
+                let args = ps
+                    .iter()
+                    .map(|p| match &p.annotation {
+                        Some(t) => self.parameter_type(t, &mut obligations),
+                        None => Ok(self.fresh()),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
                 let out = self.fresh();
-                self.function(id, ps, body, &args, &out)?;
+                self.function(id, ps, body, &args, &out, &obligations)?;
+                self.pending.extend(obligations);
                 fun(args, out)
             }
             E::If(c, yes, no) => {
@@ -332,23 +542,19 @@ impl Cx<'_> {
                 let a = self.block(yes)?;
                 if let Some(no) = no {
                     let b = self.block(no)?;
-                    self.unify(s, &a, &b)?;
                     if self.norm(&a) == Y::Never {
                         b
                     } else {
+                        if self.norm(&b) != Y::Never {
+                            self.unify(s, &a, &b)?;
+                        }
                         a
                     }
                 } else {
                     atom("Unit")
                 }
             }
-            E::Collect(body) => {
-                let elem = self.fresh();
-                let outer = self.collect.replace(elem.clone());
-                self.block(body)?;
-                self.collect = outer;
-                list(elem)
-            }
+            E::Block(body) => self.block(body)?,
             E::Match(subject, arms) => {
                 if let Some(x) = subject {
                     let t = self.expr(x)?;
@@ -357,12 +563,7 @@ impl Cx<'_> {
                     let t = self.fresh();
                     let id = self.effect();
                     self.origins.insert((self.path.clone(), s), id);
-                    let (cur, ret, col, lp) = (
-                        self.current.replace(id),
-                        self.ret.take(),
-                        self.collect.take(),
-                        self.loops,
-                    );
+                    let (cur, ret, lp) = (self.current.replace(id), self.ret.take(), self.loops);
                     self.loops = 0;
                     let out = self.fresh();
                     self.ret = Some(out.clone());
@@ -370,7 +571,6 @@ impl Cx<'_> {
                     self.unify(s, &out, &a)?;
                     self.current = cur;
                     self.ret = ret;
-                    self.collect = col;
                     self.loops = lp;
                     fun(vec![t], out)
                 }
@@ -397,57 +597,6 @@ impl Cx<'_> {
                     self.scopes.pop();
                 }
                 app("Grammar", vec![out])
-            }
-            E::Parse { scan, text, seq } => {
-                let t = self.expr(text)?;
-                self.unify(text.span, &t, &atom("Text"))?;
-                let (v, _) = self.sequence(seq)?;
-                let v = v.unwrap_or_else(|| atom("Unit"));
-                if *scan {
-                    list(v)
-                } else {
-                    v
-                }
-            }
-            E::Query {
-                op,
-                pat,
-                domain,
-                filter,
-                term,
-            } => {
-                let d = self.expr(domain)?;
-                let elem = self.fresh();
-                self.require(domain.span, Check::Iter, vec![d, elem.clone()]);
-                self.scopes.push(Scope::default());
-                self.pattern(pat, &elem)?;
-                if let Some(c) = filter {
-                    let t = self.expr(c)?;
-                    self.unify(c.span, &atom("Bool"), &t)?;
-                }
-                if let Some(c) = term {
-                    let t = self.expr(c)?;
-                    self.unify(c.span, &atom("Int"), &t)?;
-                }
-                self.scopes.pop();
-                atom(if matches!(op.as_str(), "count" | "sum") {
-                    "Int"
-                } else {
-                    "Bool"
-                })
-            }
-            E::Graph { edges, .. } => {
-                let v = self.fresh();
-                for (l, r) in edges {
-                    let a = self.expr(l)?;
-                    self.unify(l.span, &v, &a)?;
-                    if let Some(x) = r {
-                        let b = self.expr(x)?;
-                        self.unify(x.span, &v, &b)?;
-                    }
-                }
-                self.require(s, Check::Key, vec![v.clone()]);
-                app("Graph", vec![v])
             }
         })
     }

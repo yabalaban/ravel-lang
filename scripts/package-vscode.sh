@@ -6,6 +6,8 @@ case "$target" in /*) ;; *) target="$PWD/$target" ;; esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$root"/editors/vscode/* "$stage/"
-cp "$root/ide/completion.mjs" "$root/std/prelude.rl" "$stage/"
+cp "$root/ide/completion.mjs" "$stage/"
+cd "$root"
+node scripts/stdlib.mjs "$stage/stdlib.json"
 cd "$stage"
 npx --yes --package=@vscode/vsce@3.6.2 -- vsce package --no-dependencies --skip-license --out "$target"

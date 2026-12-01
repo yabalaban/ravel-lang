@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 fn execute(source: &str, input: &str) -> Result<Value, Diagnostic> {
     let project = Files::from([("main.rl".into(), source.into())]);
-    let library = Files::from([("std/prelude.rl".into(), "".into())]);
+    let library = ravel_engine::standard_library();
     let resources = Files::from([("input.txt".into(), input.into())]);
     run(&compile_bundle("main.rl", &project, &library)?, &resources)
         .map(|out| out["parts"][0]["value"].clone())
@@ -12,7 +12,7 @@ fn execute(source: &str, input: &str) -> Result<Value, Diagnostic> {
 
 #[test]
 fn numeric_capture_is_exact_and_suffix_failure_is_annotated() {
-    let source = r#"let point = grammar { x=int "," y=int; }
+    let source = r#"let point = pattern { x=int "," y=int; }
 part 1 = #resource("input.txt").parse { point }"#;
     assert_eq!(
         execute(source, "01,-123456789012345678901234567890").unwrap(),
@@ -43,7 +43,7 @@ fn regions_isolate_lines_words_and_sections() {
 
 #[test]
 fn suffix_and_alternative_scope() {
-    let g = r#"let g = grammar { "a" => 1; "ab" => 2; }"#;
+    let g = r#"let g = pattern { "a" => 1; "ab" => 2; }"#;
     let whole = format!("{g}\npart 1 = #resource(\"input.txt\").parse {{ (g) }}");
     let nested = format!("{g}\npart 1 = #resource(\"input.txt\").parse {{ g \"!\" }}");
     assert_eq!(execute(&whole, "ab").unwrap(), json!({"Int":"2"}));
@@ -53,7 +53,7 @@ fn suffix_and_alternative_scope() {
 
 #[test]
 fn equal_furthest_expectations_and_scalar_coordinates() {
-    let src = r#"let line = grammar { "🐈a"; "🐈b"; }
+    let src = r#"let line = pattern { "🐈a"; "🐈b"; }
 part 1 = #resource("input.txt").parse { lines { line } }"#;
     let error = execute(src, "🐈a\r\n🐈💥").unwrap_err();
     let data = error.data.unwrap();
@@ -92,7 +92,7 @@ fn zero_width_success_and_fatal_projections_abort() {
         let err = execute(src, "").unwrap_err();
         assert_eq!((err.phase, err.code), ("run", "grammar"));
     }
-    let source = r#"let g = grammar { "a" => 1 div 0; "a" => 42; }
+    let source = r#"let g = pattern { "a" => 1 div 0; "a" => 42; }
 part 1 = #resource("input.txt").parse { g }"#;
     let err = execute(source, "a").unwrap_err();
     assert_eq!((err.phase, err.code), ("run", "arithmetic"));
@@ -100,7 +100,7 @@ part 1 = #resource("input.txt").parse { g }"#;
 
 #[test]
 fn grammar_in_pattern_only_treats_a_mismatch_as_another_arm() {
-    let source = r#"let number = grammar { int; }
+    let source = r#"let number = pattern { int; }
 part 1 = match #resource("input.txt") { number(n) => n; _ => -99; }"#;
     assert_eq!(execute(source, "01").unwrap(), json!({"Int":"1"}));
     assert_eq!(execute(source, "01?").unwrap(), json!({"Int":"-99"}));
@@ -108,7 +108,7 @@ part 1 = match #resource("input.txt") { number(n) => n; _ => -99; }"#;
 
 #[test]
 fn lexical_grammars_can_shadow_builtin_names() {
-    let src = r#"let int = grammar { "x" => true; }
+    let src = r#"let int = pattern { "x" => true; }
 part 1 = "x".parse { int } and true"#;
     assert_eq!(execute(src, "").unwrap(), json!({"Bool":true}));
     let invalid = r#"let int = 5
@@ -131,10 +131,31 @@ part 1 = lines[1].parse { "é" int }"#;
 
 #[test]
 fn left_recursion_is_only_an_error_when_the_rule_is_reached() {
-    let grammar = r#"let g = grammar { "x" => 1; g => 2; }"#;
+    let grammar = r#"let g = pattern { "x" => 1; g => 2; }"#;
     let yes = format!("{grammar}\npart 1 = \"x\".parse {{ g }}");
     let no = format!("{grammar}\npart 1 = \"y\".parse {{ g }}");
     assert_eq!(execute(&yes, "").unwrap(), json!({"Int":"1"}));
     let err = execute(&no, "").unwrap_err();
     assert_eq!((err.phase, err.code), ("run", "grammar"));
+}
+
+#[test]
+fn composed_terms_preserve_resource_offsets_and_whole_region_choice() {
+    let source = r#"syntax row { item=pattern => pattern { sep(",") { item }; }; }
+let item = pattern { "☃" => 1; "☀" => 2; }
+part 1 = #resource("input.txt").parse { lines { row { item } } }"#;
+    let err = execute(source, "☃\r\n☀,💥").unwrap_err();
+    assert_eq!(err.code, "parse");
+    let data = err.data.unwrap();
+    assert_eq!(data.span.path, "input.txt");
+    assert_eq!((data.span.start, data.span.end), ([2, 3], [2, 4]));
+    assert_eq!(data.expected.len(), 2);
+
+    let subject = r#"syntax each { item=pattern => pattern { lines { item }; }; }
+let item = pattern { "a" => 1; "ab" => 2; }
+part 1 = #resource("input.txt").parse { each { item } }"#;
+    assert_eq!(
+        execute(subject, "ab\r\na").unwrap(),
+        json!({"List":[{"Int":"2"},{"Int":"1"}]})
+    );
 }

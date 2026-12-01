@@ -23,7 +23,7 @@ Construct a nominal `Counter<K>` from an iterable of hashable keys. Reading an u
 
 `sort` returns a new list. A key function orders values by an integer, character or text; its default is the identity. A nonnegative `first` selects a prefix of the full stable result. For positive limits, visit every item and compute its key once. For zero, skip all key calls. Implementations can retain only the best candidates when a limit is small.
 
-An explicit `first:` makes the skipped key visible in `xs.sort(first: 3)`. A positional argument still supplies the key. Library extension declarations may provide reduced call forms; taking a bound method as a value preserves its full signature. See the [language contract](../../SPEC.md#counters-and-stable-ordering-on-main) for limits, types and dispatch.
+An explicit `first:` makes the skipped key visible in `xs.sort(first: 3)`. A positional argument supplies the key in this proposal. The subsequent [argument-label decision](0010-argument-labels.md) changes this spelling to `key:`. Library extension declarations may provide reduced call forms; taking a bound method as a value preserves its full signature. See the [language contract](../../SPEC.md#counters-and-stable-ordering-on-main) for limits, types and dispatch.
 
 ## Alternatives and verification
 

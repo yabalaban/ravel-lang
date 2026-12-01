@@ -75,7 +75,7 @@ impl Parser {
             self.lines();
         }
         if terms.is_empty() {
-            Err(self.error("expected a grammar term"))
+            Err(self.error("expected a text pattern term"))
         } else {
             Ok(terms)
         }
@@ -97,29 +97,31 @@ impl Parser {
                 self.at = next + 1;
                 self.lines();
                 G::Bind(name, Box::new(self.term(false)?))
-            } else if (matches!(
-                name.as_str(),
-                "many" | "line" | "lines" | "section" | "sections" | "words"
-            ) && word == "{")
-                || (name == "sep" && word == "(")
-            {
+            } else if self.forms.get(&name).is_some_and(|form| {
+                (!form.receiver && word == "{")
+                    || (form.receiver
+                        && word == "("
+                        && self
+                            .after_group(next)
+                            .is_some_and(|after| self.word_at(self.nonline(after)) == "{"))
+            }) {
                 self.at = next;
-                let sep = if name == "sep" {
-                    self.need("(")?;
-                    let s = self.string()?;
-                    if s.is_empty() {
-                        return Err(self.error("a separator must have at least one scalar"));
-                    }
+                let receiver = if self.eat("(") {
+                    self.lines();
+                    let value = self.expr()?;
+                    self.lines();
                     self.need(")")?;
                     self.lines();
-                    Some(s)
+                    Some(value)
                 } else {
                     None
                 };
-                self.need("{")?;
-                let body = self.seq()?;
-                self.need("}")?;
-                G::Comb(name, sep, body)
+                let form = self.syntax_call(&name, start, receiver)?;
+                G::Expression(Box::new(Node {
+                    span: [start, self.end()],
+                    kind: form,
+                    generated: true,
+                }))
             } else {
                 G::Name(name)
             }
@@ -131,7 +133,7 @@ impl Parser {
         self.lines();
         let mut rules = vec![];
         if self.word() == "}" {
-            return Err(self.error("expected at least one grammar rule"));
+            return Err(self.error("expected at least one text pattern rule"));
         }
         while !self.eat("}") {
             let seq = self.seq()?;

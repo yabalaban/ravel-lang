@@ -1,5 +1,8 @@
 # Release verification
 
+For the native checkpoint, run `cargo test --offline --locked --workspace`, then `cargo build --offline --locked --release --bin ravel` and `RAVEL_BIN=target/release/ravel node scripts/check-conformance.mjs --native`. Append a case filter such as `Methods` to run one group.
+
+
 From the repository root, use a stable Rust toolchain with the `wasm32-unknown-unknown` target, Node.js 22 or newer, Chromium, Python 3 and Pandoc.
 
 ```sh

@@ -209,9 +209,9 @@ if (aoc) {
     editor.open('ide', starter.ide);
 }
 setPhase(phase);
-Promise.all([loadToolchain(), asset('./prelude.rl').then(r => r.text())]).then(([tools, prelude]) => {
+Promise.all([loadToolchain(), asset('./stdlib.json').then(r => r.json())]).then(([tools, sources]) => {
     toolchain = tools;
-    library = {'std/prelude.rl': prelude};
+    library = sources;
     editor.setLibrary(library);
     setPhase('Ready');
 }).catch(error => failure(error.message));

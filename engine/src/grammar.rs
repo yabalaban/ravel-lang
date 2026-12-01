@@ -1,13 +1,17 @@
 //! Text recognition uses byte cursors at scalar boundaries. A mismatch may select
 //! another rule. Evaluation errors and invalid grammars always abort recognition.
 use crate::ast::{Range, Seq, Term, G};
-use crate::eval::{Context, Env, EvalResult, FrozenGrammar, Signal, TextOrigin, Value};
+use crate::eval::{
+    Context, Env, EvalResult, FrozenGrammar, GrammarBody, Signal, TextOrigin, Value,
+};
 use crate::DataSpan;
+use num_bigint::BigInt;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
 #[derive(Debug)]
-struct Mismatch {
+pub struct Mismatch {
     range: Range,
     expected: BTreeSet<String>,
 }
@@ -85,51 +89,28 @@ fn line_at(text: &str, start: usize, limit: usize) -> Option<Region> {
     }
 }
 
-fn section_at(text: &str, mut pos: usize, limit: usize) -> (usize, Option<Region>) {
-    while let Some(line) = line_at(text, pos, limit) {
-        if line.body_end == pos {
-            pos = line.next;
-            continue;
-        }
+struct Input {
+    text: Rc<str>,
+    origin: Option<TextOrigin>,
+    active: RefCell<HashSet<(usize, usize, usize, bool)>>,
+}
 
-        let start = pos;
-        let mut body_end = line.body_end;
-        pos = line.next;
-        while let Some(line) = line_at(text, pos, limit) {
-            if line.body_end == pos {
-                break;
-            }
-            body_end = line.body_end;
-            pos = line.next;
-        }
-        while let Some(line) = line_at(text, pos, limit) {
-            if line.body_end != pos {
-                break;
-            }
-            pos = line.next;
-        }
-        return (
-            start,
-            Some(Region {
-                body_end,
-                next: pos,
-            }),
-        );
-    }
-    (pos, None)
+pub struct Cursor {
+    input: Rc<Input>,
+    bounds: Range,
+    module: String,
+    site: Range,
 }
 
 struct Machine<'a, 'program> {
     ctx: &'a mut Context<'program>,
-    text: &'a str,
-    origin: Option<&'a TextOrigin>,
-    active: HashSet<(usize, usize, usize, bool)>,
+    input: Rc<Input>,
 }
 
 impl Machine<'_, '_> {
     fn next(&self, start: usize, limit: usize) -> usize {
         start
-            + self.text[start..limit]
+            + self.input.text[start..limit]
                 .chars()
                 .next()
                 .map_or(0, char::len_utf8)
@@ -144,7 +125,7 @@ impl Machine<'_, '_> {
     }
 
     fn literal(&self, literal: &str, start: usize, limit: usize) -> Recognition<usize> {
-        let mut input = self.text[start..limit].chars();
+        let mut input = self.input.text[start..limit].chars();
         let mut pos = start;
         for ch in literal.chars() {
             if input.next() != Some(ch) {
@@ -169,17 +150,55 @@ impl Machine<'_, '_> {
             limit,
             whole,
         );
-        if !self.active.insert(key) {
-            return Err(self.fault(site, "grammar recursed without advancing the input"));
+        if !self.input.active.borrow_mut().insert(key) {
+            return Err(self.fault(site, "text pattern recursed without advancing the input"));
         }
         let caller = std::mem::replace(&mut self.ctx.path, grammar.module.clone());
         let result = (|| {
+            let (rules, env) = match &grammar.body {
+                GrammarBody::Rules(rules, env) => (rules, env),
+                GrammarBody::Driver(driver) => {
+                    let cursor = Rc::new(Cursor {
+                        input: self.input.clone(),
+                        bounds: [start, limit],
+                        module: caller.clone(),
+                        site,
+                    });
+                    let args = vec![
+                        Value::PatternInput(cursor.clone()),
+                        integer(start),
+                        integer(limit),
+                    ];
+                    let value = self
+                        .ctx
+                        .call(driver.clone(), args, site)
+                        .map_err(|signal| match signal {
+                            Signal::Mismatch(m) => Rejection::Mismatch(m),
+                            other => Rejection::Fatal(other),
+                        })?;
+                    let Value::Tuple(pair) = value else {
+                        return Err(self.fault(site, "expected a pattern result"));
+                    };
+                    let [Value::Int(end), item] = pair.as_slice() else {
+                        return Err(self.fault(site, "expected a cursor and item"));
+                    };
+                    let end = cursor.offset(self.ctx, end).map_err(Rejection::Fatal)?;
+                    if whole && end != limit {
+                        return Err(Rejection::Mismatch(Mismatch::new(
+                            end,
+                            limit,
+                            "end of input",
+                        )));
+                    }
+                    return Ok((end, item.clone()));
+                }
+            };
             let mut furthest: Option<Mismatch> = None;
-            for (seq, projection) in &grammar.rules {
-                match self.sequence(&grammar.env, seq, start, limit, whole) {
+            for (seq, projection) in rules {
+                match self.sequence(env, seq, start, limit, whole) {
                     Ok((end, captures)) => {
                         let value = if let Some(expr) = projection {
-                            let env = grammar.env.child();
+                            let env = env.child();
                             for (name, value) in captures.named {
                                 env.bind(&name, value, false);
                             }
@@ -196,11 +215,12 @@ impl Machine<'_, '_> {
                     Err(fatal) => return Err(fatal),
                 }
             }
-            let failure = furthest.unwrap_or_else(|| Mismatch::new(start, start, "grammar rule"));
+            let failure =
+                furthest.unwrap_or_else(|| Mismatch::new(start, start, "text pattern rule"));
             Err(Rejection::Mismatch(failure))
         })();
         self.ctx.path = caller;
-        self.active.remove(&key);
+        self.input.active.borrow_mut().remove(&key);
         result
     }
 
@@ -259,18 +279,6 @@ impl Machine<'_, '_> {
         Ok((pos, captures))
     }
 
-    fn item(
-        &mut self,
-        env: &Env,
-        seq: &Seq,
-        start: usize,
-        limit: usize,
-        whole: bool,
-    ) -> Recognition<(usize, Value)> {
-        self.sequence(env, seq, start, limit, whole)
-            .map(|(end, captures)| (end, captures.value().unwrap_or(Value::Unit)))
-    }
-
     fn term(
         &mut self,
         env: &Env,
@@ -285,27 +293,24 @@ impl Machine<'_, '_> {
                 .sequence(env, seq, start, limit, whole)
                 .map(|(end, captures)| (end, captures.value())),
             G::Bind(_, _) => Err(self.fault(term.span, "unexpected nested capture binding")),
-            G::Comb(name, separator, seq) => self
-                .combinator(
-                    env,
-                    term.span,
-                    name,
-                    separator.as_deref(),
-                    seq,
-                    start,
-                    limit,
-                )
-                .map(|(end, v)| (end, Some(v))),
+            G::Expression(expr) => {
+                let value = self.ctx.eval(expr, env).map_err(Rejection::Fatal)?;
+                let Value::Grammar(grammar) = value else {
+                    return Err(self.fault(term.span, "expected a text pattern"));
+                };
+                self.grammar(&grammar, start, limit, whole, term.span)
+                    .map(|(end, item)| (end, Some(item)))
+            }
             G::Name(name) => {
                 if let Some(value) = env.get(name) {
                     let Value::Grammar(g) = value else {
-                        return Err(self.fault(term.span, format!("{name} is not a grammar")));
+                        return Err(self.fault(term.span, format!("{name} is not a text pattern")));
                     };
                     return self
                         .grammar(&g, start, limit, whole, term.span)
                         .map(|(end, v)| (end, Some(v)));
                 }
-                let text = &self.text[start..limit];
+                let text = &self.input.text[start..limit];
                 let bytes = text.as_bytes();
                 match name.as_str() {
                     "int" => {
@@ -335,8 +340,8 @@ impl Machine<'_, '_> {
                         Ok((
                             start + n,
                             Some(Value::Text(
-                                text[..n].to_owned(),
-                                self.origin.map(|o| o.shift(start)),
+                                Rc::from(&text[..n]),
+                                self.input.origin.as_ref().map(|o| o.shift(start)),
                             )),
                         ))
                     }
@@ -353,8 +358,8 @@ impl Machine<'_, '_> {
                     "rest" => Ok((
                         limit,
                         Some(Value::Text(
-                            text.to_owned(),
-                            self.origin.map(|o| o.shift(start)),
+                            Rc::from(text),
+                            self.input.origin.as_ref().map(|o| o.shift(start)),
                         )),
                     )),
                     "chars" => Ok((
@@ -363,160 +368,211 @@ impl Machine<'_, '_> {
                             text.chars().map(Value::Char).collect(),
                         ))),
                     )),
-                    _ => Err(self.fault(term.span, format!("{name} is not a grammar"))),
+                    _ => Err(self.fault(term.span, format!("{name} is not a text pattern"))),
                 }
             }
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn combinator(
-        &mut self,
-        env: &Env,
-        site: Range,
-        name: &str,
-        separator: Option<&str>,
-        seq: &Seq,
-        start: usize,
-        limit: usize,
-    ) -> Recognition<(usize, Value)> {
-        let mut pos = start;
-        let mut out = Vec::new();
-        match name {
-            "many" | "sep" => {
-                if separator == Some("") {
-                    return Err(self.fault(site, "a separator must consume at least one scalar"));
-                }
-                let mut required = false;
-                loop {
-                    match self.item(env, seq, pos, limit, false) {
-                        Ok((end, item)) => {
-                            if end == pos {
-                                return Err(self.fault(site, "a repeated item consumed no input"));
-                            }
-                            pos = end;
-                            out.push(item);
-                        }
-                        Err(Rejection::Mismatch(_)) if !required => break,
-                        Err(err) => return Err(err),
-                    }
-                    if let Some(sep) = separator {
-                        if !self.text[pos..limit].starts_with(sep) {
-                            break;
-                        }
-                        pos += sep.len();
-                        required = true;
-                    }
-                }
-            }
-            "line" | "lines" => {
-                while let Some(line) = line_at(self.text, pos, limit) {
-                    let (_, item) = self.item(env, seq, pos, line.body_end, true)?;
-                    pos = line.next;
-                    if name == "line" {
-                        return Ok((pos, item));
-                    }
-                    out.push(item);
-                }
-                if name == "line" {
-                    return Err(self.mismatch(pos, limit, "line"));
-                }
-            }
-            "section" | "sections" => {
-                loop {
-                    let (body_start, section) = section_at(self.text, pos, limit);
-                    let Some(section) = section else {
-                        pos = body_start;
-                        break;
-                    };
-                    let (_, item) = self.item(env, seq, body_start, section.body_end, true)?;
-                    pos = section.next;
-                    if name == "section" {
-                        return Ok((pos, item));
-                    }
-                    out.push(item);
-                }
-                if name == "section" {
-                    return Err(self.mismatch(pos, limit, "nonempty section"));
-                }
-            }
-            "words" => {
-                if let Some(line) = line_at(self.text, pos, limit) {
-                    let text = &self.text[pos..line.body_end];
-                    let mut token = pos;
-                    for word in text.split([' ', '\t']) {
-                        if !word.is_empty() {
-                            let (_, item) = self.item(env, seq, token, token + word.len(), true)?;
-                            out.push(item);
-                        }
-                        token += word.len() + 1;
-                    }
-                    pos = line.next;
-                }
-            }
-            _ => return Err(self.fault(site, format!("unknown grammar combinator {name}"))),
-        }
-        Ok((pos, Value::List(Rc::new(out))))
     }
 }
 
-pub fn parse(
+fn integer(offset: usize) -> Value {
+    Value::Int(offset.into())
+}
+
+impl Cursor {
+    fn offset(&self, ctx: &Context<'_>, value: &BigInt) -> EvalResult<usize> {
+        usize::try_from(value)
+            .ok()
+            .filter(|p| {
+                (self.bounds[0]..=self.bounds[1]).contains(p)
+                    && self.input.text.is_char_boundary(*p)
+            })
+            .ok_or_else(|| {
+                ctx.program
+                    .error(
+                        &self.module,
+                        self.site,
+                        "run",
+                        "bounds",
+                        "invalid bounded pattern cursor",
+                    )
+                    .into()
+            })
+    }
+    fn region(&self, ctx: &Context<'_>, start: &BigInt, end: &BigInt) -> EvalResult<Range> {
+        let range = [self.offset(ctx, start)?, self.offset(ctx, end)?];
+        if range[0] > range[1] {
+            return Err(ctx
+                .program
+                .error(
+                    &self.module,
+                    self.site,
+                    "run",
+                    "bounds",
+                    "inverted pattern region",
+                )
+                .into());
+        }
+        Ok(range)
+    }
+}
+
+pub(crate) fn cursor_operation(
     ctx: &mut Context<'_>,
-    env: &Env,
-    seq: &Seq,
-    text: &str,
-    origin: Option<&TextOrigin>,
-    scan: bool,
+    name: &str,
+    args: &[Value],
     site: Range,
 ) -> EvalResult<Value> {
-    let mut machine = Machine {
-        ctx,
-        text,
-        origin,
-        active: HashSet::new(),
-    };
-    if scan {
-        let mut pos = 0;
-        let mut out = Vec::new();
-        loop {
-            match machine.item(env, seq, pos, text.len(), false) {
-                Ok((end, v)) => {
-                    if end == pos {
-                        return Err(machine
-                            .ctx
-                            .error(site, "grammar", "a scanned match consumed no input")
-                            .into());
-                    }
-                    pos = end;
-                    out.push(v);
+    use Value as V;
+    let bounds = |a, b| V::Tuple(vec![integer(a), integer(b)]);
+    match (name, args) {
+        ("__pattern", [driver]) => Ok(V::Grammar(Rc::new(FrozenGrammar {
+            module: ctx.path.clone(),
+            site,
+            body: GrammarBody::Driver(driver.clone()),
+        }))),
+        (
+            "__match_region" | "__match_step",
+            [V::PatternInput(cursor), V::Grammar(rule), V::Int(start), V::Int(end), tail @ ..],
+        ) => {
+            let [start, end] = cursor.region(ctx, start, end)?;
+            let whole = name == "__match_region";
+            let caller = std::mem::replace(&mut ctx.path, cursor.module.clone());
+            let result = Machine {
+                ctx,
+                input: cursor.input.clone(),
+            }
+            .grammar(rule, start, end, whole, cursor.site);
+            ctx.path = caller;
+            match (result, tail) {
+                (Ok((_, item)), []) if whole => Ok(item),
+                (Ok((next, item)), [V::Bool(_), some, _]) if next > start => {
+                    let value = ctx.call(some.clone(), vec![item], site)?;
+                    Ok(V::Tuple(vec![integer(next), value]))
                 }
-                Err(Rejection::Mismatch(_)) if pos == text.len() => break,
-                Err(Rejection::Mismatch(_)) => pos = machine.next(pos, text.len()),
-                Err(Rejection::Fatal(err)) => return Err(err),
+                (Ok(_), [V::Bool(_), _, _]) => Err(ctx
+                    .program
+                    .error(
+                        &cursor.module,
+                        cursor.site,
+                        "run",
+                        "grammar",
+                        "a repeated item consumed no input",
+                    )
+                    .into()),
+                (Err(Rejection::Mismatch(_)), [V::Bool(false), _, none]) => {
+                    Ok(V::Tuple(vec![integer(start), none.clone()]))
+                }
+                (Err(Rejection::Mismatch(m)), _) => Err(Signal::Mismatch(m)),
+                (Err(Rejection::Fatal(e)), _) => Err(e),
+                _ => Err(ctx
+                    .error(site, "grammar", "invalid bounded match arguments")
+                    .into()),
             }
         }
-        return Ok(Value::List(Rc::new(out)));
-    }
-    match machine.item(env, seq, 0, text.len(), true) {
-        Ok((_, v)) => Ok(v),
-        Err(Rejection::Fatal(err)) => Err(err),
-        Err(Rejection::Mismatch(m)) => {
-            let expected: Vec<_> = m.expected.into_iter().collect();
-            let mut diag =
-                machine
-                    .ctx
-                    .error(site, "parse", format!("expected {}", expected.join(" or ")));
-            if let Some(origin) = origin {
-                diag.data = Some(DataSpan::new(
-                    &origin.path,
-                    &origin.source,
-                    m.range.map(|byte| byte + origin.offset),
-                    expected,
-                ));
+        (
+            "__line_bounds" | "__word_bounds",
+            [V::PatternInput(cursor), V::Int(start), V::Int(end)],
+        ) => {
+            let [start, end] = cursor.region(ctx, start, end)?;
+            let text = &cursor.input.text;
+            if name == "__line_bounds" {
+                return Ok(line_at(text, start, end)
+                    .map_or_else(|| bounds(end, end), |r| bounds(r.body_end, r.next)));
             }
-            Err(diag.into())
+            let region = &text[start..end];
+            let word = region.trim_start_matches([' ', '\t']);
+            let at = end - word.len();
+            Ok(bounds(
+                at,
+                at + word.find([' ', '\t']).unwrap_or(word.len()),
+            ))
         }
+        (
+            "__after_literal",
+            [V::PatternInput(cursor), V::Int(start), V::Int(end), V::Text(lit, _)],
+        ) => {
+            let [start, end] = cursor.region(ctx, start, end)?;
+            Ok(integer(
+                if cursor.input.text[start..end].starts_with(lit.as_ref()) {
+                    start + lit.len()
+                } else {
+                    start
+                },
+            ))
+        }
+        ("__reject_region", [V::PatternInput(cursor), V::Int(pos), V::Text(expected, _)]) => {
+            let pos = cursor.offset(ctx, pos)?;
+            let next = Machine {
+                ctx,
+                input: cursor.input.clone(),
+            }
+            .next(pos, cursor.bounds[1]);
+            Err(Signal::Mismatch(Mismatch::new(
+                pos,
+                next,
+                expected.to_string(),
+            )))
+        }
+        _ => Err(ctx
+            .error(site, "grammar", "invalid pattern cursor operation")
+            .into()),
     }
+}
+
+/// One bounded attempt for the source parse and scan policies. Positions are
+/// byte offsets at scalar boundaries. Each failure carries its original site.
+pub fn attempt(
+    ctx: &mut Context<'_>,
+    grammar: &FrozenGrammar,
+    text: &Rc<str>,
+    origin: Option<&TextOrigin>,
+    offset: &num_bigint::BigInt,
+    whole: bool,
+) -> EvalResult<(usize, Option<Value>)> {
+    let site = grammar.site;
+    let caller = std::mem::replace(&mut ctx.path, grammar.module.clone());
+    let result = (|| {
+        let start = usize::try_from(offset)
+            .ok()
+            .filter(|p| text.is_char_boundary(*p))
+            .ok_or_else(|| ctx.error(site, "bounds", "invalid text cursor offset"))?;
+        let mut machine = Machine {
+            ctx,
+            input: Rc::new(Input {
+                text: text.clone(),
+                origin: origin.cloned(),
+                active: RefCell::default(),
+            }),
+        };
+        match machine.grammar(grammar, start, text.len(), whole, site) {
+            Ok((end, _)) if !whole && start == end => Err(machine
+                .ctx
+                .error(site, "grammar", "a scanned match consumed no input")
+                .into()),
+            Ok((end, item)) => Ok((end, Some(item))),
+            Err(Rejection::Fatal(err)) => Err(err),
+            Err(Rejection::Mismatch(_)) if !whole => Ok((machine.next(start, text.len()), None)),
+            Err(Rejection::Mismatch(m)) => {
+                let expected: Vec<_> = m.expected.into_iter().collect();
+                let mut diag =
+                    machine
+                        .ctx
+                        .error(site, "parse", format!("expected {}", expected.join(" or ")));
+                if let Some(origin) = origin {
+                    diag.data = Some(DataSpan::new(
+                        &origin.path,
+                        &origin.source,
+                        m.range.map(|byte| byte + origin.offset),
+                        expected,
+                    ));
+                }
+                Err(diag.into())
+            }
+        }
+    })();
+    ctx.path = caller;
+    result
 }
 
 /// A grammar pattern treats an ordinary mismatch as a failed arm. A fatal
@@ -524,15 +580,17 @@ pub fn parse(
 pub fn recognize(
     ctx: &mut Context<'_>,
     grammar: &FrozenGrammar,
-    text: &str,
+    text: &Rc<str>,
     origin: Option<&TextOrigin>,
     site: Range,
 ) -> EvalResult<Option<Value>> {
     let mut machine = Machine {
         ctx,
-        text,
-        origin,
-        active: HashSet::new(),
+        input: Rc::new(Input {
+            text: text.clone(),
+            origin: origin.cloned(),
+            active: RefCell::default(),
+        }),
     };
     match machine.grammar(grammar, 0, text.len(), true, site) {
         Ok((_, v)) => Ok(Some(v)),
@@ -553,18 +611,6 @@ mod tests {
         assert_eq!(&s[..a.body_end], "a");
         assert_eq!(&s[a.next..b.body_end], "b\rc");
         assert!(line_at(s, b.next, s.len()).is_none());
-    }
-
-    #[test]
-    fn sections_preserve_internal_endings_and_spaces() {
-        let s = "\r\n\n α\r\n \n\n\nβ\r\n\r\n";
-        let (at, first) = section_at(s, 0, s.len());
-        let first = first.unwrap();
-        assert_eq!(&s[at..first.body_end], " α\r\n ");
-        let (at, second) = section_at(s, first.next, s.len());
-        let second = second.unwrap();
-        assert_eq!(&s[at..second.body_end], "β");
-        assert_eq!(second.next, s.len());
     }
 
     #[test]

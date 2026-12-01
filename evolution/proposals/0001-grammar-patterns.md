@@ -6,6 +6,8 @@
 | First release | [v0.1.0](https://github.com/yabalaban/ravel-lang/releases/tag/v0.1.0) |
 | Record | Retrospective, based on the released specification and conformance tests |
 
+[RE-0005](0005-pattern-keyword.md) revises the declaration keyword after v0.1.0.
+
 ## Motivation
 
 A puzzle may first present a clean list of coordinates, then mix coordinates with instructions. The spelling of a coordinate and the shape of its captures should stay consistent as the input gets more varied.

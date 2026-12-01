@@ -62,12 +62,12 @@ part 5 = 1 % -5
 part 6 = 123456789012345678901234567890 * 98765432109876543210`, run(answers(
             int('9223372036854775808'), int(-1), int(4), int(-1), int(-4),
             int(123456789012345678901234567890n * 98765432109876543210n)))),
-        project('C05', 'whole point grammar and error suffixes', `let point = grammar { x=int "," y=int; }
+        project('C05', 'whole point grammar and error suffixes', `let point = pattern { x=int "," y=int; }
 part 1 = #resource("input.txt").parse { point }`,
             run(answers(record({x: int(1), y: int(2)})), input('01,2')),
             run(errRun('parse', at(2), inputAt([1,2], [1,3])), input('1.2oops')),
             run(errRun('parse', at(2), inputAt([1,4], [1,8])), input('1,2oops'))),
-        project('C06', 'ordered and partial match', `let point = grammar { int "," int; }
+        project('C06', 'ordered and partial match', `let point = pattern { int "," int; }
 let value = #resource("input.txt").parse { point }
 part 1 = match value {
     (0, _) => 1;
@@ -75,7 +75,7 @@ part 1 = match value {
 }`, run(answers(int(1)), input('0,0')), run(answers(int(2)), input('3,0')),
             run(errRun('match', at(3)), input('1,2'))),
         staticCase('C07', 'transitive pattern effects', `var calls = 0
-fn tick(n: Int) { calls += 1; n }
+fn tick(_ n: Int) { calls += 1; n }
 let read = match { n => tick(n); }
 part 1 = match 4 { read(n) => n; }`, 'effect'),
         staticCase('C08', 'nominal record equality', `type Point = { x: Int, y: Int }
@@ -117,11 +117,11 @@ part 4 = d.len()`, run(answers(int(9), int(0), int(3), int(1)))),
             {'b.rl': 'import { a } from "./main.rl"\nexport let b = a'}),
         staticCase('C13', 'missing dependency',
             'import { x } from "./absent.rl"\npart 1 = x', 'module'),
-        project('C15', 'scalar columns after CRLF and a non-BMP character', `let prefixed = grammar { "🙂" int; }
+        project('C15', 'scalar columns after CRLF and a non-BMP character', `let prefixed = pattern { "🙂" int; }
 part 1 = #resource("input.txt").parse { lines { prefixed } }`,
             run(answers(list(int(2), int(8))), input('🙂2\r\n🙂8\r\n')),
             run(errRun('parse', at(2), inputAt([2,2], [2,3])), input('🙂2\r\n🙂x'))),
-        project('C16', 'whole selection versus committed prefix', `let ab = grammar { "a" => 1; "ab" => 2; }
+        project('C16', 'whole selection versus committed prefix', `let ab = pattern { "a" => 1; "ab" => 2; }
 part 1 = "ab".parse { (ab) }
 part 2 = match #resource("input.txt") { s => s.parse { ab "!" }; }`,
             run(answers(int(2), int(1)), input('a!')),
@@ -156,7 +156,7 @@ part 1 = (id(4), id("four"))`, run(answers(tuple(int(4),text('four'))))),
         staticCase('E08', 'unconstrained empty collection', 'let empty = []', 'type'),
         staticCase('E09', 'comparison chain', 'part 1 = 0 < 1 < 2', 'syntax', at(1)),
         staticCase('E10', 'mandatory match clause terminator', 'part 1 = match 1 { n => n }', 'syntax', at(1)),
-        staticCase('E11', 'mandatory grammar clause terminator', 'let g = grammar { int }', 'syntax', at(1)),
+        staticCase('E11', 'mandatory grammar clause terminator', 'let g = pattern { int }', 'syntax', at(1)),
         staticCase('E12', 'immutable root of nested place', 'let xs = [[1]]\nxs[0][0] = 0', 'type', at(2)),
         staticCase('E13', 'unprintable part', 'part 1 = x => x', 'type'),
         project('E14', 'negative bounds fail without retaining earlier parts', `part 1 = 2
@@ -179,7 +179,7 @@ part 3 = '🙂'`, run({parts: [{label:'9',value:int(1002)},{label:'3',value:{Cha
         project('E22', 'zero-cost graph edge fails', `let moves = n => [edge(n + 1, cost: 0)]
 let result = dijkstra(0, moves, goal: n => n == 1)
 part 1 = result.cost`, run(errRun('requirement'))),
-        staticCase('E23', 'project cannot declare extensions', 'extension fn add_one(self: Int) { self + 1 }', 'type'),
+        staticCase('E23', 'project cannot attach an extension to Int', 'extension fn add_one(self: Int) { self + 1 }', 'type'),
         project('E24', 'all portable result encodings', `type Point = { x: Int }
 type Choice = Nothing | Item(Text)
 var m: Map<Text, Int> = {}
@@ -204,14 +204,796 @@ part 7 = 1..3`, run(answers(
                 'std/numbers.rl':'export let multiplier = 2',
             }, runs:[run(answers(int(40)))],
         },
+        {
+            id: 'Modules01', title: 're-exports preserve nominal identity through multiple modules',
+            files: {
+                'main.rl': 'import { Choice } from "./api.rl"\npart 1 = Chosen(8)',
+                'api.rl': 'export import { Choice } from "./middle.rl"',
+                'middle.rl': 'export import { Choice } from "./choice.rl"',
+                'choice.rl': 'export type Choice = Chosen(Int) | Empty',
+            }, runs: [run(answers({Variant: {type: 'choice.rl::Choice', tag: 'Chosen', args: [int(8)]}}))],
+        },
+        staticCase('Modules02', 'ordinary imports stay private beside re-exports',
+            'import { secret } from "./api.rl"', 'module', at(1), {
+                'api.rl': 'import { secret } from "./values.rl"\nexport import { visible } from "./values.rl"',
+                'values.rl': 'export let secret = 3\nexport let visible = 4',
+            }),
+        {
+            id: 'Methods01', title: 'type imports carry public methods through re-exports',
+            files: {
+                'lib/batch.rl': `export type Batch<T> = { values: List<T> }
+extension fn storage(self: Batch<_>) { self.values }
+export extension fn head(self: Batch<_>) { self.storage()[0] }
+export extension fn add(self: Batch<_>, _ value) { self.head() + value }`,
+                'api.rl': 'export import { Batch } from "./lib/batch.rl"',
+                'main.rl': `import { Batch } from "./api.rl"
+type Score = Points(Int)
+extension fn head(self: Score) { match self { Points(n) => n; } }
+let batch = Batch { values: [4, 7] }
+let head = batch.head
+part 1 = (head(), Points(9).head(), batch.add(3))
+part 2 = Batch { values: ["ok"] }.head()
+part 3 = ({wrapped: [batch]}).wrapped[0].head()`,
+            }, runs: [run(answers(tuple(int(4), int(9), int(7)), text('ok'), int(4)))],
+        },
+        staticCase('Methods02', 'private receiver methods stay local',
+            'import { Box } from "./types.rl"\npart 1 = Box{n:3}.secret()', 'type', at(2), {
+                'types.rl': 'export type Box = { n:Int }\nextension fn secret(self: Box) { self.n }',
+            }),
+        staticCase('Methods03', 'a module cannot attach a method to an imported type',
+            'import { Box } from "./types.rl"\nextension fn size(self: Box) { self.n }', 'type', at(2),
+            {'types.rl': 'export type Box = { n:Int }'}),
+        staticCase('Methods04', 'a project receiver cannot call storage primitives',
+            'type Box = { xs: List<Int> }\nextension fn size(self: Box) { __len(self.xs) }', 'type', at(2)),
+        staticCase('Methods05', 'duplicate method on the same type is an error',
+            'type Box = { n:Int }\nextension fn size(self: Box){self.n}\nextension fn size(self: Box){0}', 'type', at(3)),
+        project('Methods06', 'same-module receiver types and field precedence',
+            `type A = { x: Int }
+type B = { x: Int }
+type C = { size: fn(Int) -> Int }
+extension fn size(self: A) { self.x }
+extension fn size(self: B, times n) { self.x * n }
+extension fn size(self: C) { 0 }
+part 1 = (A{x:2}.size(), B{x:3}.size(times: 4), C{size: x => x + 1}.size(4))`,
+            run(answers(tuple(int(2), int(12), int(5))))),
+        project('Syntax01', 'local clauses, ordered captures and immediate use', `var calls = 0
+fn next() { calls += 1
+    calls }
+syntax pair {
+    "reverse" a=expr "," b=expr => (b, a);
+    x=ident => (x, x);
+}
+let value = 7
+part 1 = pair { reverse next(), next() }
+part 2 = pair { value }
+part 3 = calls`, run(answers(tuple(int(2), int(1)), tuple(int(7), int(7)), int(2)))),
+        {
+            id: 'Syntax02', title: 'imported projections keep their helpers and caller bindings',
+            files: {
+                'lib/forms.rl': `fn adjust(_ x) { x + 1 }
+export syntax shifted { x=expr => adjust(x); }`,
+                'api.rl': 'export import { shifted } from "./lib/forms.rl"',
+                'main.rl': `import { shifted } from "./api.rl"
+fn adjust(_ x) { x * 10 }
+part 1 = shifted { adjust(3) }`,
+            }, runs: [run(answers(int(31)))],
+        },
+        project('Syntax03', 'library partial match captures and skips mismatches', `let point = pattern { x=int "," y=int; }
+let x = 90
+let f = matching { point(p) => p.x + x }
+part 1 = ["3,5", "noise", "8,1"].filter_map(f)
+part 2 = [None, Some(5)].filter_map(matching { Some(x) => x + 1 })`,
+            run(answers(ints(93,98), ints(6)))),
+        project('Syntax04', 'arm projection failures preserve caller line', `let f = matching { Some(n) => 1 div n }
+part 1 = [None, Some(0)].filter_map(f)`, run(errRun('arithmetic', at(1)))),
+        staticCase('Syntax05', 'syntax capture diagnostics identify the caller',
+            'syntax keep { x=expr => x; }\npart 1 = keep { missing }', 'type', at(2)),
+        staticCase('Syntax06', 'syntax rejects ambiguous literal prefixes',
+            'syntax dup { "by" a=expr => a;\n "by" b=ident => b; }', 'syntax', at(2)),
+        staticCase('Syntax07', 'a private form cannot be imported',
+            'import { keep } from "./forms.rl"', 'module', at(1),
+            {'forms.rl': 'syntax keep { x=expr => x; }'}),
+        staticCase('Syntax08', 'unknown clause keyword is diagnosed at the invocation',
+            'syntax pick { "from" x=expr => x; }\npart 1 = pick { other 2 }', 'syntax', at(2)),
+        project('Syntax09', 'grammar separators bound expressions outside nested delimiters',
+            `syntax ends { a=expr ".." b=expr => (a, b); }
+part 1 = ends { (1..4).len() .. ends { 2 .. 3 } }`,
+            run(answers(tuple(int(3), tuple(int(2), int(3)))))),
+        project('Sets01', 'source set construction preserves first encounter across element types',
+            `let numbers = set([2, 9, 2, 3])
+let letters = "baba".to_set()
+part 1 = collect { for n in numbers { yield n } }
+part 2 = collect { for c in letters { yield c } }`,
+            run(answers(ints(2,9,3), list({Char:'b'}, {Char:'a'})))),
+        project('Bounds01', 'one constrained body accepts native storage and type-owned methods',
+            `type Batch<T> = { values: List<T> }
+extension fn len(self: Batch<_>) { self.values.len() }
+fn twice(_ xs: Countable) { let get = xs.len
+    get() + get() }
+let f = twice
+part 1 = (twice([1,2,3]), f("🙂α"), twice(Batch{values:[7]}))`,
+            run(answers(tuple(int(6), int(4), int(2))))),
+        {
+            id:'Bounds02', title:'imported composed constraints and associated result types',
+            files:{
+                'api.rl': `export constraint Read<T> { read(at: Int) -> T }
+export constraint SizedRead<T> { Countable; Read<T> }
+export fn first(_ xs: SizedRead<_>) { xs.read(at: 0) }`,
+                'main.rl': `import { SizedRead, first } from "./api.rl"
+type Sample<T> = { values: List<T> }
+export extension fn read(self: Sample<_>, at index: Int) { self.values[index] }
+export extension fn len(self: Sample<_>) { self.values.len() }
+fn forward(_ xs: SizedRead<_>) { first(xs) }
+part 1 = forward(Sample{values:["abc"]})
+part 2 = forward(Sample{values:[8]})`,
+            }, runs:[run(answers(text('abc'), int(8)))],
+        },
+        staticCase('Bounds03', 'body can use only promised receiver operations',
+            'fn invalid(_ xs: Countable) { xs[0] }', 'type', at(1)),
+        staticCase('Bounds04', 'body cannot silently specialize an abstract parameter',
+            'fn invalid(_ xs: Countable) { xs * 2 }', 'type', at(1)),
+        staticCase('Bounds05', 'unused bounds still require an implementation',
+            'constraint Read { read() -> Int }\nfn ignore(_ x: Read) { 0 }\npart 1 = ignore(2)', 'type', at(3)),
+        staticCase('Bounds06', 'a witness has to return the declared type',
+            'type Box = { n:Int }\nextension fn len(self: Box){false}\nfn use(_ x: Countable) {x.len()}\npart 1 = use(Box{n:1})', 'type', at(4)),
+        staticCase('Bounds07', 'constraint evidence checks external argument labels',
+            'constraint Read { read(at: Int) -> Int }\ntype Box = { n:Int }\nextension fn read(self: Box, _ n){n}\nfn f(_ x: Read){x.read(at: 0)}\npart 1 = f(Box{n:1})', 'type', at(5)),
+        project('Bounds08', 'native comparison and key constraints compose on one receiver',
+            `constraint RankedKey { Comparable; Hashable }
+fn record_min(_ a: RankedKey, _ b) {
+    var table = map()
+    table[a] = b
+    if a < table[a] { a } else { b }
+}
+part 1 = record_min(3, 9)
+part 2 = record_min("z", "a")
+part 3 = record_min('δ', 'β')`, run(answers(int(3), text('a'), {Char:'β'}))),
+        staticCase('Bounds09', 'Bool does not satisfy scalar ordering',
+            'fn identity(_ a: Comparable) {a}\npart 1 = identity(true)', 'type', at(2)),
+        staticCase('Bounds10', 'lists cannot satisfy a hash-key constraint',
+            'fn ignore(_ a: Hashable) {true}\npart 1 = ignore([1])', 'type', at(2)),
+        staticCase('Bounds11', 'equality alone cannot justify ordering the receiver',
+            'constraint Equal { self == self }\nfn bad(_ x: Equal) {x < x}', 'type', at(2)),
+        project('Bounds12', 'a callable record field takes precedence as evidence',
+            'fn size(_ xs: Countable) { xs.len() }\npart 1 = size({len: () => 4})', run(answers(int(4)))),
+        {
+            id: 'Bounds13', title: 'a fallback cannot supply its own structural evidence',
+            library: {'std/prelude.rl': `export constraint Needs { probe() -> Int }
+export extension fn probe(self: Needs) { 1 }`},
+            files: {'main.rl': 'fn f(_ v: Needs) { v.probe() }\npart 1 = f(3)'},
+            invalid: err('compile', 'type', at(2)),
+        },
+        {
+            id: 'Iter01', title:'one user operation supplies traversal, map, fold and queries',
+            files: {
+                'batch.rl':`export type Batch<T> = { values: List<T> }
+export extension fn iter(self: Batch<_>) { self.values.iter() }`,
+                'main.rl':`import { Batch } from "./batch.rl"
+let xs = Batch{values:[3,1,5]}
+fn total(_ values: Iterable<Int>) { sum n for n in values }
+part 1 = xs.map(n => n * 2)
+part 2 = xs.fold(0, (acc,n) => acc * 10 + n)
+part 3 = total(xs)
+part 4 = collect { for case Some(x) in Batch{values:[None, Some(4)]} { yield x } }`
+            }, runs:[run(answers(ints(6,2,10),int(315),int(9),ints(4)))],
+        },
+        project('Iter02', 'cursor snapshots and exhaustion on built-in storage', `var xs = [3,7]
+let next = xs.iter()
+xs.push(9)
+part 1 = (next()!, next()!, next() == None, next() == None)
+let ch = "🙂β".iter()
+part 2 = (ch()!, ch()!)
+let big = (0..999999999999999999999999999).iter()
+part 3 = (big()!, big()!)
+var m = map()
+m["a"] = 3
+let pairs = m.iter()
+part 4 = pairs()!`,
+            run(answers(tuple(int(3),int(7),bool(true),bool(true)), tuple({Char:'🙂'},{Char:'β'}), tuple(int(0),int(1)), tuple(text('a'),int(3))))),
+        project('Iter03', 'an unsized tree traversal produces only demanded leaves', `type Tree<T> = Leaf(T) | Branch(Tree<T>,Tree<T>)
+var pulls = 0
+extension fn iter(self: Tree<_>) {
+    var stack = [self]
+    () => {
+        pulls += 1
+        while stack.len() > 0 {
+            match stack.pop_last() {
+                Leaf(x) => { return Some(x) };
+                Branch(a,b) => { stack.push(b)
+                    stack.push(a) };
+            }
+        }
+        None
+    }
+}
+let tree = Branch(Leaf(1), Branch(Leaf(3), Leaf(2)))
+part 1 = any x in tree where x == 1
+part 2 = pulls
+part 3 = collect { for x in tree { yield x } }`,
+            run(answers(bool(true),int(1),ints(1,3,2)))),
+        staticCase('Iter04', 'iteration-only functions cannot assume a length',
+            'fn bad(_ xs: Iterable<_>) { xs.len() }', 'type', at(1)),
+        staticCase('Iter05', 'a traversal must return an option-producing cursor',
+            'type Box = { n:Int }\nextension fn iter(self: Box) { () => self.n }\npart 1 = collect { for x in Box{n:1} { yield x } }', 'type', at(3)),
+        project('Bounds14', 'lambda bounds and read-only method evidence', `fn size(_ xs: Countable) { xs.len() }
+let g = pattern { n=int => size([n]); }
+let f = (xs: Countable) => xs.len()
+part 1 = ("2".parse { g }, f("β"))`, run(answers(tuple(int(1),int(1))))),
+        staticCase('Bounds15', 'read-only projections check concrete method effects',
+            'type Box = { n:Int }\nvar changes=0\nextension fn len(self: Box) { changes += 1\nself.n }\nfn size(_ xs: Countable){xs.len()}\nlet p=pattern { n=int => size(Box{n:n}); }\npart 1="4".parse { p }', 'effect'),
+        project('Iter06', 'unsized collections support full sorting, bounded sorting and rolling windows',
+            `type Batch<T> = { values: List<T> }
+extension fn iter(self: Batch<_>) { self.values.iter() }
+let xs = Batch{values:[3,1,4,2]}
+part 1 = xs.sort()
+part 2 = xs.sort(key: x => -x, first: 2)
+part 3 = xs.windows(2)
+part 4 = xs.windows(6)
+part 5 = xs.zip("ab")
+part 6 = xs.adjacent_pairs()
+part 7 = sum(xs)
+part 8 = xs.filter(x => x > 2)
+part 9 = counter(xs)[3]`, run(answers(ints(1,2,3,4),ints(4,3),list(ints(3,1),ints(1,4),ints(4,2)),list(),
+                list(tuple(int(3),{Char:'a'}),tuple(int(1),{Char:'b'})),intPairs([3,1],[1,4],[4,2]),int(10),ints(3,4),int(1)))),
+        project('Iter07', 'zip advances left first and stops at the first exhausted cursor',
+            `type Stream = { side:Int, n:Int }
+var trace = 0
+extension fn iter(self: Stream) {
+    let next = (0..self.n).iter()
+    () => { trace = trace * 10 + self.side
+        next() }
+}
+part 1 = Stream{side:1,n:1}.zip(Stream{side:2,n:3})
+part 2 = trace
+trace = 0
+part 3 = Stream{side:1,n:3}.zip(Stream{side:2,n:1})
+part 4 = trace`, run(answers(intPairs([0,0]),int(121),intPairs([0,0]),int(1212)))),
+        project('Bounds16', 'unannotated generic calls infer custom methods and prefer owned witnesses',
+            `type Box = { n:Int }
+extension fn read(self: Box, at i: Int) { self.n + i }
+extension fn len(self: Box) { self.n }
+fn get(_ xs) { xs.read(at: 2) }
+fn size(_ xs) { xs.len() }
+part 1 = (get(Box{n:7}), size(Box{n:4}), size([1,2,3]))`,
+            run(answers(tuple(int(9),int(4),int(3))))),
+        {
+            id: 'Index01', title: 'structural subscripts preserve keys, lazy fallback and distinct membership',
+            files:{
+                'lib.rl': `export type Slots = { cells: Map<Text,Int> }
+export extension fn at(self: Slots, _ k: Text) { self.cells[k, default: -1] }
+export extension fn lookup(self: Slots, _ k: Text) {
+    if k in self.cells { Some(self.cells[k]) } else { None }
+}
+export extension fn contains(self: Slots, _ k: Text) { k in self.cells }
+export extension fn updated(self: Slots, _ k: Text, _ v: Int) {
+    var cells = self.cells
+    cells[k] = v
+    Slots{cells:cells}
+}`,
+                'main.rl': `import { Slots } from "./lib.rl"
+constraint OptionalRead<K,V> { lookup(K) -> Option<V> }
+fn get(_ xs: Indexable<Text,Int>, _ k) { xs[k] }
+fn otherwise(_ xs: OptionalRead<Text,Int>, _ k) { xs[k, default: 7] }
+var seen = 0
+fn fallback() { seen += 1
+    5 }
+var xs = Slots{cells:{}}
+xs["a"] = 2
+part 1 = (get(xs,"a"), get(xs,"z"), otherwise(xs,"z"), "z" in xs)
+xs["a", default: fallback()] += 3
+xs["b", default: fallback()] += 1
+part 2 = (get(xs,"a"), xs["b"], seen, "b" in xs)
+`,
+            },runs:[run(answers(tuple(int(2),int(-1),int(7),bool(false)),tuple(int(5),int(6),int(1),bool(true))))],
+        },
+        project('Index02', 'nested value updates evaluate keys once and keep bound mutators live',
+            `type Cells<T> = { data: List<T> }
+var reads = 0
+var writes = 0
+var keys = 0
+fn key() { keys += 1
+    0 }
+extension fn at(self: Cells<_>, _ k: Int) { reads += 1
+    self.data[k] }
+extension fn updated(self: Cells<_>, _ k: Int, _ v) {
+    writes += 1
+    var data = self.data
+    data[k] = v
+    Cells{data:data}
+}
+var x = [Cells{data:[[3]]}]
+let saved = x
+x[key()][key()][key()] += 5
+part 1 = (keys, reads, writes, saved[0].data[0][0], x[0].data[0][0])
+let append = x[0][key()].push
+append(9)
+append(10)
+part 2 = (keys, x[0].data[0])
+x[0][key()].push(11)
+part 3 = (keys, reads, writes, x[0].data[0])`,
+            run(answers(tuple(int(3),int(1),int(1),int(3),int(8)),tuple(int(4),ints(8,9,10)),tuple(int(5),int(5),int(4),ints(8,9,10,11))))),
+        project('Index03', 'plain assignment needs only the replacement operation',
+            `type Box = { n:Int }
+extension fn updated(self: Box, _ k: Int, _ value: Bool) {
+    Box{n:if value { k } else { 0 }}
+}
+var x = Box{n:0}
+x[7] = true
+part 1 = x.n`, run(answers(int(7)))),
+        staticCase('Index04', 'bound list mutation requires writable intermediate subscripts',
+            'type Box = { xs: List<Int> }\nextension fn at(self: Box, _ k: Int) { self.xs }\nvar x=Box{xs:[1]}\nlet append=x[0].push', 'type', at(4)),
+        staticCase('Index05', 'defaulted access requires a lookup returning Option',
+            'type Box = { n:Int }\nextension fn lookup(self: Box, _ k: Int) { self.n }\npart 1=Box{n:4}[2, default:0]', 'type', at(3)),
+        staticCase('Index06', 'a replacement must return its receiver type',
+            'type Box = { n:Int }\nextension fn updated(self: Box, _ k, _ v) { 1 }\nvar x=Box{n:0}\nx[2]=3', 'type', at(4)),
+        staticCase('Index07', 'read-only projections check the selected subscript method',
+            'type Box = { n:Int }\nvar calls=0\nextension fn at(self: Box, _ k) { calls += 1\nself.n }\nlet g=pattern { n=int => Box{n:n}[0]; }\npart 1="3".parse { g }', 'effect'),
+        project('Index08', 'a structural setter can update a sibling of its receiver', `type Box = { n:Int }
+var xs = [Box{n:1}, Box{n:2}]
+extension fn updated(self: Box, _ key: Int, _ value: Int) {
+    xs[1] = Box{n:9}
+    Box{n:value}
+}
+xs[0][0] = 7
+part 1 = (xs[0].n, xs[1].n)`, run(answers(tuple(int(7),int(9))))),
+        project('Grid01', 'rectangular bounds and row-major coordinates', `let g = [[1,2,3],[4,5,6]].grid()
+let empty: Grid<Int> = [[],[]].grid()
+part 1 = (g.contains_pos((2,1)), g.contains_pos((3,1)), g.contains_pos((0,-1)), g.contains_pos((100000000000000000000,0)))
+part 2 = (g.only_position(4), g.only_position(3), empty.contains_pos((0,0)))`,
+            run(answers(tuple(bool(true),bool(false),bool(false),bool(false)),tuple(tuple(int(0),int(1)),tuple(int(2),int(0)),bool(false))))),
+        project('Grid02', 'only_position requires a match', 'part 1 = [[1]].grid().only_position(2)', run(errRun('requirement'))),
+        project('Grid03', 'only_position rejects duplicate matches across rows', 'part 1 = [[1],[1]].grid().only_position(1)', run(errRun('requirement'))),
+        project('Grid04', 'grid construction checks row widths', 'part 1 = [[1],[]].grid()', run(errRun('requirement'))),
+        project('Rank01', 'reusable descending text order and stable bounded ties', `let rows = [("az",1),("λ",2),("az",3),("az",4)]
+let by_name = order { descending match { (name, _) => name; } }
+part 1 = rows.rank(by_name, first: 3).map { (_, i) => i }
+part 2 = rows.rank(order { ascending match { (name, _) => name; } }).map { (_, i) => i }`,
+            run(answers(ints(2,1,3), ints(1,3,4,2)))),
+        project('Rank02', 'caller-defined order preserves equivalence and caches keys', `var calls = 0
+fn key(_ x) { calls += 1
+    x }
+fn even_first(_ a, _ b) { a % 2 < b % 2 }
+let ordering = order { key using even_first }
+part 1 = [3,2,1,4,5].rank(ordering, first: 0)
+part 2 = calls
+part 3 = [3,2,1,4,5].rank(ordering)
+part 4 = calls`, run(answers(ints(),int(0),ints(2,4,3,1,5),int(5)))),
+        staticCase('Rank03', 'ordering rejects a comparison returning an integer', 'part 1 = [1,2].rank(order { x => x using (a,b) => a-b })', 'type'),
+        project('Contract01', 'a project can require read-only callbacks at selected positions', `fn apply(_ f: readonly fn(Int) -> Int, _ x, then next) { next(f(x)) }
+var calls = 0
+fn tally(_ n) { calls += 1
+    n }
+let invoke = apply
+part 1 = invoke(x => x+1, 4, tally)
+part 2 = calls`, run(answers(int(5),int(1)))),
+        staticCase('Contract02', 'forwarded callback must satisfy the declared read-only contract',
+            `var calls = 0
+fn bad(_ x) { calls += 1
+    x }
+fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }
+fn apply(_ work, _ op) { work(op) }
+part 1 = apply(guarded, bad)`, 'effect'),
+        staticCase('Contract03', 'private module handles cannot escape inside a part',
+            'import { make } from "./mod.rl"\npart 1 = [make()]', 'type', at(2),
+            {'mod.rl':'type Tree = { root: Int }\nexport fn make() { Tree{root:2} }'}),
+        project('Contract04', 'a private handle can expose a printable value',
+            'part 1 = bfs(0, x => [x]).distance_to(0)!', run(answers(int(0)))),
+        staticCase('Contract05', 'nested instances of a public wrapper preserve private payload checks',
+            'import { make } from "./mod.rl"\ntype Box<T> = { value:T }\npart 1 = Box{value:Box{value:make()}}', 'type', at(3),
+            {'mod.rl':'type Hidden = H\nexport fn make() { H }'}),
+        project('Contract06', 'phantom type parameters do not escape into the host value',
+            'type Marker<T> = Mark\nlet m: Marker<fn(Int) -> Int> = Mark\npart 1 = m',
+            run(answers({Variant:{type:'main.rl::Marker',tag:'Mark',args:[]}}))),
+        staticCase('Contract07', 'selecting a restricted function from a list keeps its contract',
+            `fn guard(_ f: readonly fn(Int) -> Int) { f(1) }
+var calls = 0
+fn bad(_ x) { calls += 1
+    x }
+let ops = [guard]
+part 1 = ops[0](bad)`, 'effect'),
+        staticCase('Contract08', 'callable record fields preserve read-only contracts',
+            `fn guard(_ f: readonly fn(Int) -> Int) { f(1) }
+var hits=0
+let r = {work:guard}
+part 1 = r.work(n => { hits += 1
+    n })`, 'effect'),
+        project('Contract09', 'callbacks selected from storage can use fresh local mutation',
+            `fn guard(_ f: readonly fn(Int) -> Int) { f(3) }
+let ops = [guard]
+part 1 = ops[0](n => { var m = n
+    m += 2
+    m })`, run(answers(int(5)))),
+        project('Query01', 'embedded query control transfers target the source function and loop',
+            `fn pick() {
+    let answer = any x in [2] where if x == 2 { return 7 } else { false }
+    0
+}
+var hits = 0
+for x in [1,2,3] {
+    let ignored = count y in [1] where if x == 1 { continue } else { true }
+    let stop = all y in [1] where if x == 3 { break } else { true }
+    hits += x
+}
+part 1 = (pick(), hits)`, run(answers(tuple(int(7),int(2))))),
+        project('Query02', 'nested queries preserve binders, empty identities and filter order',
+            `var calls = 0
+fn term(_ n) { calls += 1
+    n }
+part 1 = sum term(x) for x in [1,2,3] where any y in [x] where y > 1
+part 2 = calls
+part 3 = (all x in 0..0 where false, any x in 0..0 where true)
+part 4 = collect { let n = count x in [1,2] where if true { yield x
+    true } else { false }
+    yield n }`, run(answers(int(5),int(2),tuple(bool(true),bool(false)),ints(1,2,2)))),
+        staticCase('Query03', 'query iteration does not make source break legal',
+            'part 1 = any x in [1] where if true { break } else { false }', 'type', at(1)),
+        staticCase('Query04', 'short-circuited operands are still type checked',
+            'part 1 = true or 3', 'type', at(1)),
+        project('Collect01', 'nested builders, explicit returns and captured iteration bindings',
+            `fn batches(_ values) {
+    collect {
+        for x in values {
+            if x == 0 { return [[0]] }
+            yield collect { yield x
+                yield x + 1 }
+        }
+    }
+}
+let functions = collect { for x in [2,4] { yield () => x } }
+part 1 = batches([2,3])
+part 2 = batches([2,0])
+part 3 = functions.map(f => f())
+let empty: List<Int> = collect {}
+part 4 = empty`, run(answers(list(ints(2,3),ints(3,4)),list(ints(0)),ints(2,4),ints()))),
+        staticCase('Collect02', 'a nested function cannot yield into its caller',
+            'part 1 = collect { fn emit() { yield 1 }\n    emit() }', 'type', at(1)),
+        staticCase('Collect03', 'yield requires a lexical collector', 'yield 1', 'type', at(1)),
+        project('Bounds17', 'an alias constrains the items of any traversal', `constraint Sortable { Iterable<Comparable> }
+type Batch<T> = { items: List<T> }
+extension fn iter(self: Batch<_>) { self.items.iter() }
+fn ordered(_ xs: Sortable) { xs.sort() }
+part 1 = ordered(Batch{items:[3,1,2]})
+part 2 = ordered(["z","a"])`, run(answers(ints(1,2,3),list(text('a'),text('z'))))),
+        project('Bounds18', 'a nested structural method resolves for each item type',
+            `constraint Batches { Iterable<Countable> }
+type Item = { size:Int }
+extension fn len(self:Item) { self.size }
+fn sizes(_ xs:Batches) { collect { for x in xs { yield x.len() } } }
+part 1 = sizes([Item{size:3},Item{size:5}])
+part 2 = sizes(["🙂a",""])`, run(answers(ints(3,5),ints(2,0)))),
+        staticCase('Bounds19', 'an item bound does not imply scalar arithmetic',
+            'fn broken(_ xs: Iterable<Comparable>) { for x in xs { let v = x + 1 } }', 'type'),
+        staticCase('Bounds20', 'a missing item operation is rejected at the generic call',
+            'constraint Batches { Iterable<Countable> }\nfn sizes(_ xs:Batches) { xs }\npart 1=sizes([1])', 'type', at(3)),
+        project('Syntax10', 'a block capture can be skipped or invoked repeatedly', `syntax times {
+    n=expr "do" action=block => { for i in 0..n { action() } };
+}
+var hits = 0
+times { 0 do { hits += 10 } }
+times { 3 do { hits += 2 } }
+part 1 = hits`, run(answers(int(6)))),
+        project('Syntax11', 'retained place captures freeze keys and update the live slot',
+            `syntax slot { where_to=place => where_to; }
+var keys = 0
+fn key() { keys += 1
+    0 }
+var xs = [[1]]
+let edit = slot { xs[key()][key()] }
+xs[0] = [9]
+edit(n => n+2)
+edit(n => n*2)
+part 1 = (keys, xs[0][0])`, run(answers(tuple(int(2),int(22))))),
+        staticCase('Syntax12', 'place captures require a mutable root even when unused',
+            'syntax ignore { slot=place => 0; }\nlet xs=[1]\npart 1=ignore { xs[0] }', 'type', at(3)),
+        staticCase('Syntax13', 'computed values cannot be captured as places',
+            'syntax slot { p=place => p; }\nlet x=slot { 1+2 }', 'syntax', at(2)),
+        staticCase('Syntax14', 'a block capture owns its loop control',
+            'syntax later { b=block => b; }\nwhile true { let work = later { { break } } }', 'type', at(2)),
+        project('Syntax15', 'imported-style repeated clauses consume rows in source order',
+            `syntax pairs { rows=many {
+    a=expr ":" b=expr ";" => (a,b);
+    a=expr ";" => (a,a);
+} => rows; }
+var calls=0
+fn tick() { calls += 1
+    calls }
+part 1 = pairs { tick():tick(); tick(); }
+let empty: List<(Int,Int)> = pairs {}
+part 2 = empty`, run(answers(intPairs([1,2],[3,3]),list()))),
+        project('Syntax16', 'a project receiver form accepts a pattern and keeps its lexical captures',
+            `syntax matches(text) { rule=pattern => match text { rule(_) => true; _ => false; }; }
+let digits = pattern { int; }
+part 1 = ("23".matches { digits }, "x".matches { digits })
+part 2 = "🙂30🙂41".scan { "🙂" int }`, run(answers(tuple(bool(true),bool(false)),ints(30,41)))),
+        staticCase('Syntax17', 'repeated clauses must consume a recognizable row',
+            'syntax broken { x=many { => 1; } => x; }', 'syntax'),
+        {
+            id: 'PatternTerm01', title: 'imported syntax composes with bundled pattern terms and lexical receiver expressions',
+            files: {
+                'rows.rl': 'export syntax row(delimiter) { field=pattern => pattern { sep(delimiter) { field }; }; }',
+                'api.rl': 'export import { row } from "./rows.rl"',
+                'main.rl': `import { row } from "./api.rl"
+syntax table { field=pattern => pattern { lines { row(",") { field } }; }; }
+part 1 = "1,2\\r\\n3".parse { table { int } }
+part 2 = "\\r\\n\\n".parse { sections { int } }`,
+            }, runs: [run(answers(list(ints(1,2),ints(3)),list()))],
+        },
+        project('PatternTerm02', 'separator mismatch retries the enclosing alternative',
+            `let rows = pattern { sep(",") { ident } => 1; "a," => 2; }
+part 1 = "a,".parse { rows }`, run(answers(int(2)))),
+        project('PatternTerm03', 'recursion through a source pattern driver shares the active cursor',
+            'let g = pattern { many { g } => 0; }\npart 1 = "x".parse { g }', run(errRun('grammar', at(1)))),
+        staticCase('PatternTerm04', 'effectful pattern factories are checked even in an unused rule',
+            'var n=0\nsyntax dirty { r=pattern => { n += 1\n r }; }\nlet g=pattern { dirty { int }; }', 'effect'),
+        staticCase('PatternTerm05', 'a syntax projection used in a recognition sequence must produce Grammar',
+            'syntax twice { n=expr => n+n; }\nlet g=pattern { twice { 3 }; }','type',at(2)),
+        project('PatternTerm06', 'an empty computed separator reports the invoking term',
+            'let delimiter = ""\npart 1 = "".parse { sep(delimiter) { int } }', run(errRun('requirement', at(2)))),
+        project('Collections01', 'structural traversal supports search, enumeration and flattening',
+            `type Batch = { items:List<Int> }
+extension fn iter(self:Batch) { self.items.iter() }
+let xs = Batch{items:[4,5,6]}
+var visited = []
+fn hit(_ n) { visited.push(n)
+    n == 5 }
+part 1 = (xs.find(hit)!, visited)
+part 2 = xs.enumerate()
+part 3 = xs.flat_map(n => 0..(n-4))
+part 4 = (0..0).find(n => true) == None`, run(answers(tuple(int(5),ints(4,5)),intPairs([0,4],[1,5],[2,6]),ints(0,0,1),bool(true)))),
+        project('Collections02', 'keyed views and set operations preserve insertion order and inputs',
+            `var m:Map<Int,Option<Int>> = map()
+m[8] = Some(2)
+m[3] = None
+m[8] = Some(7)
+part 1 = (m.keys(), m.lookup(3) == Some(None), m.lookup(5) == None, m.len())
+part 2 = m.values() == [Some(7), None]
+let a=set([8,2,4])
+let b=set([4,8,7])
+part 3 = (a.union(b), a.intersection(b), a)`, run(answers(tuple(ints(8,3),bool(true),bool(true),int(2)),bool(true),tuple({Set:[8,2,4,7].map(int)},{Set:[8,4].map(int)},{Set:[8,2,4].map(int)})))),
+        project('Graph04', 'literal and runtime graph builders preserve order, direction and isolated vertices',
+            `let pairs = [(3,1),(1,1),(3,1),(1,4)]
+let d = digraph(vertices: 8..10, edges:pairs)
+let u = graph(vertices:[8,9], edges:pairs)
+let literal = graph { 8; 9; 3 -- 1; 1 -- 1; 1 -- 4; }
+part 1 = (d.vertices(), d.neighbors(1), d.neighbors(8))
+part 2 = (d.has_vertex(8), d.has_vertex(10), d.has_edge(3,1), d.has_edge(1,3), d.has_edge(10,3))
+part 3 = (u.vertices() == literal.vertices(), u.neighbors(1), u.has_edge(1,3))
+part 4 = bfs(3, d.neighbors).path_to(4)!`, run(answers(tuple(ints(8,9,3,1,4),ints(1,4),ints()),tuple(bool(true),bool(false),bool(true),bool(false),bool(false)),tuple(bool(true),ints(3,1,4),bool(true)),ints(3,1,4)))),
+        staticCase('Graph05', 'edge endpoints and explicit vertices must have the same type',
+            'let g = graph(vertices:[1], edges:[("a","b")])','type',at(1)),
+        staticCase('Intrinsic01', 'project files cannot import the private intrinsic module',
+            'import { storage_len } from "std/intrinsic.rl"','module',at(1)),
+        {
+            id:'Intrinsic02', title:'custom library modules must explicitly bind native operations',
+            files:{'main.rl':'part 1 = f()'}, library:{'std/prelude.rl':'export fn f() { __len([1]) }'},
+            invalid:err('compile','type',at(1,'std/prelude.rl')),
+        },
+        {
+            id:'Intrinsic03', title:'imported pattern driver bindings check the callback effect',
+            files:{'main.rl':'part 1 = 1'}, library:{
+                'std/intrinsic.rl':'export let driver = __pattern',
+                'std/prelude.rl':'import { driver } from "./intrinsic.rl"\nvar n = 0\nlet bad = driver((input,start,end) => { n += 1\n (end, n) })',
+            }, invalid:err('compile','effect'),
+        },
+        project('Order20', 'plain sort keeps provably read-only callbacks in pattern projections',
+            'let g=pattern { n=int => [n,0].sort(); }\npart 1="3".parse { g }',run(answers(ints(0,3)))),
+        project('List01', 'list imports and the collections facade retain mutating places',
+            'import { push } from "std/list.rl"\nimport { pop_last } from "std/collections.rl"\nvar xs=[[1]]\nlet append=xs[0].push\nappend(2)\npart 1=(xs[0].pop_last(),xs[0])\npart 2=([2,7,3].reversed(), (0..0).enumerate().reversed())',run(answers(tuple(int(2),ints(1)),tuple(ints(3,7,2),list())))),
+        project('Review01', 'read-only ranking preserves key and comparison evidence',
+            `let by_value=order { descending x => x }
+let g=pattern { n=int => ([n,0].rank(by_value), counter([n,n]).least_common()); }
+part 1="3".parse { g }`,run(answers(tuple(ints(3,0),intPairs([3,2]))))),
+        staticCase('Review02','an effectful projected key stays effectful',
+            'var called=0\nfn key(_ n) { called += 1\n n }\nlet g=pattern { n=int => [n].rank(order { ascending key }); }','effect'),
+        staticCase('Review03','an effectful comparator stays effectful through a forwarding factory',
+            'var hits=0\nfn cmp(_ a,_ b) { hits += 1\n a<b }\nfn wrap(_ f) { {key:x=>x,before:f} }\nlet g=pattern { n=int => [n,0].rank(wrap(cmp)); }','effect'),
+        project('Review04','zero demand skips cursor creation and bounded traversal never overpulls',
+            `type Stream={limit:Int}
+var opens=0
+var pulls=0
+extension fn iter(self:Stream) { opens += 1
+    let next=(0..self.limit).iter()
+    () => { pulls += 1
+        next() } }
+let s=Stream{limit:999999999999999999999999}
+part 1=(s.take(0),opens,pulls)
+part 2=(s.take(2),opens,pulls)
+part 3=Stream{limit:1}.take(3)
+part 4=pulls`,run(answers(tuple(ints(),int(0),int(0)),tuple(ints(0,1),int(1),int(2)),ints(0),int(4)))),
+        project('Review05','requirement failure is attributed to the library caller',
+            'fn bad() { [1].take(-1) }\npart 1=bad()',run(errRun('requirement',at(1)))),
+        project('Review06','callback failures retain their own caller location',
+            'fn bad(_ n) { fail("bad item") }\npart 1=[1].map(bad)',run(errRun('requirement',at(1)))),
+        staticCase('Review07','unrelated records cannot masquerade as BFS results',
+            'let fake={start:0,distances:map(),parents:map()}\npart 1=fake.path_to(1) == None','type'),
+        project('Review08','an edited BFS parent cycle terminates with a diagnostic',
+            'var tree=bfs(0, n => if n==0 { [1] } else { [] })\ntree.parents[1]=1\npart 1=tree.path_to(1)!',run(errRun('requirement',at(3)))),
+        project('Review09','unreachable weighted goals are data and parallel edges record one predecessor',
+            `fn moves(_ n) { if n==0 { [edge(1,cost:1),edge(1,cost:1),edge(2,cost:1)] }
+    else { if n==1 or n==2 { [edge(3,cost:1),edge(3,cost:1)] } else { [] } } }
+let r=try_dijkstra(0,moves,goal:n=>n==3)!
+part 1=(r.cost,r.parents[1],r.parents[3])
+part 2=match try_dijkstra(0,moves,goal:n=>n==9) { None=>true; Some(_)=>false; }`, run(answers(tuple(int(2),ints(0),ints(1,2)),bool(true)))),
+        project('Review10','try_dijkstra still reports invalid weights',
+            'let r=try_dijkstra(0,n=>[edge(1,cost:0)],goal:n=>n==1)',run(errRun('requirement',at(1)))),
+        project('Review11','generic initializer, bound removal, reinsertion order and snapshots',
+            `var m:Map<Int,Int>=map()
+m[1]=1
+m[2]=2
+let snapshot=m
+let drop=m.remove
+part 1=(drop(1),drop(1))
+m[1]=3
+part 2=(m.keys(),snapshot.keys(),m[1]>=2)
+var sets=[set([2,1,3])]
+part 3=(sets[0].remove(1),sets[0].remove(9),sets[0])`,run(answers(tuple(bool(true),bool(false)),tuple(ints(2,1),ints(1,2),bool(true)),tuple(bool(true),bool(false),{Set:[int(2),int(3)]})))),
+        staticCase('Review12','key removal needs a mutable place','let xs=set([1])\npart 1=xs.remove(1)','type',at(2)),
+        staticCase('Review13','key removal checks the key type','var xs=set([1])\npart 1=xs.remove("a")','type',at(2)),
+        project('Review14','text subscripts use Unicode scalar positions',
+            `let s="a🙂é"
+part 1=(s[0],s[1],s[2])`,run(answers(tuple({Char:'a'},{Char:'🙂'},{Char:'é'})))),
+        project('Review15','text construction, joins and slices use scalar order',
+            `type Letters={s:Text}
+extension fn iter(self:Letters) { self.s.iter() }
+let s=text(Letters{s:"a🙂é"})
+let empty:List<Text>=[]
+part 1=(s,s.slice(1..4),s.slice(4..4))
+part 2=(["","🙂",""].join("/"),empty.join("x"))
+part 3=text(s.take(2))`,run(answers(tuple(text('a🙂é'),text('🙂é'),text('')),tuple(text('/🙂/'),text('')),text('a🙂')))),
+        project('Review16','slicing preserves original resource coordinates through nested scans',
+            'let piece=#resource("input.txt").slice(2..5).slice(1..3)\npart 1=piece.parse { "🙂" int }',run(errRun('parse',at(2),inputAt([2,3],[2,4])),input('α\nq🙂x'))),
+        project('Review17','out-of-range slices fail at the invoking source',
+            'part 1="🙂".slice(0..999999999999999999999)',run(errRun('bounds',at(1)))),
+        project('Review18','minimum and maximum retain the first equivalent item',
+            `type Card={n:Int,id:Int}
+extension fn before(self:Card,_ other:Card){self.n<other.n}
+let xs=[Card{n:2,id:1},Card{n:1,id:2},Card{n:2,id:3},Card{n:1,id:4}]
+part 1=(xs.min().id,xs.max().id)
+part 2=(0..5).max()`,run(answers(tuple(int(2),int(1)),int(4)))),
+        project('Review19','empty maximum follows the minimum requirement contract',
+            'part 1=(0..0).max()',run(errRun('requirement',at(1)))),
+        staticCase('Review20','a factory with a possible early return cannot promise its callbacks',
+            `var writes=0
+fn dirty(_ x) { writes += 1
+   x }
+fn make(_ f) { {key:f, before:(a,b)=>a<b, extra: if true { return {key:dirty,before:(a,b)=>a<b,extra:0} } else { 1 }} }
+let r=pattern { n=int => [n,0].rank(make(x=>x)); }`,'effect'),
+        project('Review22','compact type initializers preserve enclosing syntax delimiters',
+            `syntax bounds { lo=expr ".." hi=expr => (lo,hi); }
+part 1=bounds { if true {
+    var xs:List<Int>=[3]
+    xs[0]
+} else { 0 } .. 5 }`,run(answers(tuple(int(3),int(5))))),
+        project('Case01', 'conditional patterns evaluate the subject once and scope captures to the successful branch',
+            `var calls=0
+fn read(_ v) { calls += 1
+    v }
+let n=70
+let present=if case Some(n)=read(Some(8)) { n+1 } else { n }
+let absent=if case Some(n)=read(None) { n+1 } else if case [a,b]=[3,4] { a+b } else { n }
+part 1=(present,absent,calls,n)
+part 2=if case Some(x)=Some(3) { x }`,run(answers(tuple(int(9),int(7),int(2),int(70)),{Unit:null}))),
+        project('Case02','while case binds afresh and preserves loop control and the final failed pull',
+            `let next=(0..8).iter()
+var hits=0
+fn pull() { hits+=1
+    next() }
+let callbacks=collect { while case Some(n)=pull() {
+    if n==1 { continue }
+    if n==4 { break }
+    yield () => n
+} }
+part 1=(callbacks.map(f=>f()),hits)
+let rest=collect { while case Some(n)=pull() { yield n } }
+part 2=(rest,hits)`,run(answers(tuple(ints(0,2,3),int(5)),tuple(ints(5,6,7),int(9))))),
+        staticCase('Case03','conditional bindings stay out of the else branch','part 1=if case Some(hidden)=Some(2) { hidden } else { hidden }','type',at(1)),
+        staticCase('Case04','a mismatching body is still checked','while case Some(x)=3 { }','type',at(1)),
+        project('Case05','guarded arms check patterns first and preserve order and callback effects',
+            `var calls=0
+fn keep(_ n) { calls+=1
+    n>1 }
+let f=match { Some(n) where keep(n) => n; Some(_) => -1; None => 0; }
+let on=true
+part 1=([None,Some(0),Some(3)].map(f),calls)
+part 2=match 4 { x where on => x; _ => 0; }`,run(answers(tuple(ints(0,-1,3),int(2)),int(4)))),
+        staticCase('Case06','guards must be boolean','part 1=match 2 { n where n => true; _ => false; }','type',at(1)),
+        project('Case07','text recognition in a case header preserves fatal projection errors',
+            'let g=pattern { n=int => 1 div n; }\npart 1=if case g(n)="0" { n } else { -1 }',run(errRun('arithmetic',at(1)))),
+        project('Select01','selection is lazy, composable and supports an enormous source',
+            `var visits=0
+fn even(_ n) { visits+=1
+    n%2==0 }
+let xs=(0..99999999999999999999).select { n where even(n) => n+1 }
+let ys=xs.select { n where n>=3 => n*10 }
+part 1=(visits,ys.take(0),visits)
+part 2=(ys.take(2),visits)
+part 3=(xs.take(1),visits)`,run(answers(tuple(int(0),ints(),int(0)),tuple(ints(30,50),int(5)),tuple(ints(1),int(6))))),
+        project('Select02','each cursor is independent and exhaustion is sticky',
+            `type Feed={n:Int}
+var opens=0
+var pulls=0
+extension fn iter(self:Feed) { opens+=1
+    let next=(0..self.n).iter()
+    () => { pulls+=1
+        next() } }
+let ys=Feed{n:2}.select { n where n==1 => n }
+let a=ys.iter()
+let b=ys.iter()
+part 1=(opens,pulls,a()!,b()!,pulls)
+part 2=(a()==None,a()==None,pulls)`,run(answers(tuple(int(2),int(0),int(1),int(1),int(4)),tuple(bool(true),bool(true),int(5))))),
+        project('Select03','named text patterns and captured guarded arms agree on eager and lazy selection',
+            `let number=pattern { int; }
+let xs=["x","2","-1","5"]
+let eager=xs.filter_map(matching { number(n) where n>0 => n })
+part 1=(eager,xs.select { number(n) where n>0 => n }.take(8))`,run(answers(tuple(ints(2,5),ints(2,5))))),
+        project('Select04','selection captures the receiver once and reads the guard at pull time',
+            `var source=[1,2,3]
+var reads=0
+fn read() { reads+=1
+    source }
+var floor=0
+let xs=read().select { n where n>=floor => n }
+source=[9]
+floor=2
+part 1=(reads,xs.take(3))
+floor=3
+part 2=(reads,xs.take(3))`,run(answers(tuple(int(1),ints(2,3)),tuple(int(1),ints(3))))),
+        staticCase('Select05','pulling an effectful selection in a read-only projection is rejected',
+            'var visits=0\nfn bump(_ n) { visits+=1\n n }\nlet rule=pattern { n=int => [n].select { x => bump(x) }.take(1); }','effect'),
+        project('Graph06','arcs are ordered by vertex then neighbor, with one occurrence per self-loop',
+            `let u=graph { 9; 2 -- 1; 2 -- 2; 1 -- 2; }
+let d=digraph(vertices:u.vertices(), edges:u.arcs())
+part 1=(u.vertices(),u.arcs(),d.arcs())
+part 2=(digraph { 2 -> 1; 1 -> 3; }).arcs()`,run(answers(tuple(ints(9,2,1),intPairs([2,1],[2,2],[1,2]),intPairs([2,1],[2,2],[1,2])),intPairs([2,1],[1,3])))),
+        project('Graph01', 'graph syntax evaluates endpoints once and preserves ordered adjacency', `var n = 0
+fn tick() { n += 1
+    n }
+let g = graph { tick() -- tick(); 1 -- 3; 1 -- 2; 4; }
+part 1 = (n, g.neighbors(1), g.neighbors(2), g.neighbors(4))
+let d: Graph<Int> = digraph {}
+part 2 = true`, run(answers(tuple(int(2),ints(2,3),ints(1),ints()),bool(true)))),
+        staticCase('Graph02', 'a directed graph rejects an undirected edge', 'let g=digraph { 1 -- 2; }', 'syntax', at(1)),
+        staticCase('Graph03', 'graph construction checks endpoint hashability', 'let g=graph { [1] -- [2]; }', 'type', at(1)),
+        project('Bounds21', 'a nominal ordering supplies comparisons, minimum and stable sorting',
+            `type Card = { value:Int, id:Int }
+extension fn before(self:Card, _ other:Card) { self.value < other.value }
+constraint Sortable { Iterable<Comparable> }
+fn ordered(_ xs:Sortable) { xs.sort() }
+let a=Card{value:2,id:1}
+let b=Card{value:1,id:2}
+let c=Card{value:2,id:3}
+part 1 = ordered([a,b,c]).map(card => card.id)
+part 2 = (a < b, a > b, a <= c, c >= a, [a,b].min().id)`, run(answers(ints(2,1,3),tuple(bool(false),bool(true),bool(true),bool(true),int(2))))),
+        staticCase('Bounds22', 'custom comparison effects are checked in a read-only projection',
+            `type Card = { n:Int }
+var calls=0
+extension fn before(self:Card, _ other:Card) { calls += 1
+    self.n < other.n }
+let rule=pattern { n=int => Card{n:n} < Card{n:3}; }`, 'effect'),
+        project('Core01', 'unwrap composes with both nominal methods and generic option results',
+            `type Box<T> = { value:T }
+extension fn unwrap(self:Box<_>) { self.value }
+fn demand(_ x) { x! }
+part 1 = (demand(Box{value:4}),demand(Some("ok")))
+part 2 = if true { Some(6)! } else { 0 }`, run(answers(tuple(int(4),text('ok')),int(6)))),
+        project('Core02', 'a failed standard unwrap points to the postfix expression',
+            'let missing: Option<Int> = None\npart 1 = missing!', run(errRun('requirement', at(2)))),
+        staticCase('Core03', 'dense indices exclude maps', 'let m: Map<Text,Int> = {}\npart 1=m.indices()', 'type', at(2)),
+        project('Pattern01', 'pattern keyword and former keyword as a binding',
+            'let grammar: Grammar<Int> = pattern { int; }\npart 1 = "42".parse { grammar }',
+            run(answers(int(42)))),
+        staticCase('Pattern02', 'old recognizer declaration requires migration',
+            'let p = grammar { int; }', 'syntax', at(1)),
+        staticCase('Pattern03', 'pattern is reserved',
+            'let pattern = 1', 'syntax', at(1)),
         project('E26', 'fields and functions can share an extension spelling', `let object = { len: 4, map: x => x + 1 }
 part 1 = object.len
 part 2 = object.map(6)`, run(answers(int(4),int(7)))),
-        project('E27', 'prelude search name can be shadowed', 'fn bfs(a,b) { a + b }\npart 1 = bfs(1,2)', run(answers(int(3)))),
+        project('E27', 'prelude search name can be shadowed', 'fn bfs(_ a,_ b) { a + b }\npart 1 = bfs(1,2)', run(answers(int(3)))),
         staticCase('E28', 'aliased search retains callback effect checks', `var expanded = 0
 let moves = n => { expanded += 1; [edge(n + 1, cost: 1)] }
 let search = dijkstra
-part 1 = search(0, moves, goal: n => n == 1).cost`, 'effect'),
+part 1 = search(0, moves, n => n == 1).cost`, 'effect'),
         staticCase('E29', 'mutating method bound through immutable receiver', `let xs = [1]
 let append = xs.push
 append(2)
@@ -235,7 +1017,7 @@ part 1 = f()`, run(answers(int(2)))),
         staticCase('E32', 'inapplicable library operation points to caller', 'part 1 = 1.len()', 'type', at(1)),
         project('E33', 'seeded fold visits the snapshot in order and returns the final state', `var calls = 0
 var digits = [1, 2, 3]
-fn append_digit(state, digit) {
+fn append_digit(_ state, _ digit) {
     calls += 1
     digits.push(9)
     state * 10 + digit
@@ -252,15 +1034,31 @@ part 8 = set([3, 1, 3, 2]).fold(0, (s, n) => s * 10 + n)
 var pairs: Map<Text, Int> = {}
 pairs["b"] = 7
 pairs["a"] = 4
-fn append_value(state, (_, value)) { state * 10 + value }
+fn append_value(_ state, (_, value)) { state * 10 + value }
 part 9 = pairs.fold(0, append_value)`, run(answers(...[7, 0, 4123, 3, 6, 567, 1, 312, 74].map(int)))),
-        project('E34', 'fold propagates the first callback failure', `fn step(s, x) {
+        project('E34', 'fold propagates the first callback failure', `fn step(_ s, _ x) {
     if x == 0 { fail("reached a later item") }
     s div (2 - x)
 }
 part 1 = [1, 2, 0].fold(12, step)`, run(errRun('arithmetic', at(3)))),
         staticCase('E35', 'fold callback result must match the seed', 'part 1 = [1].fold(0, (s, x) => true)', 'type', at(1)),
         staticCase('E36', 'fold callback takes two arguments', 'part 1 = [1].fold(0, s => s)', 'type', at(1)),
+        project('Labels01', 'public labels, positional values and left-to-right evaluation', `var calls = 0
+fn next() { calls += 1
+    calls }
+fn digits(_ hundreds, tens t, ones) { hundreds * 100 + t * 10 + ones }
+fn pair((a,b)) { a+b }
+let f = digits
+part 1 = digits(next(), tens: next(), ones: next())
+part 2 = f(4, 5, 6)
+part 3 = pair((7, 8))
+part 4 = calls`, run(answers(int(123), int(456), int(15), int(3)))),
+        staticCase('Labels02', 'bare name requires its label', 'fn f(n) { n }\npart 1 = f(3)', 'type', at(2)),
+        staticCase('Labels03', 'local name cannot replace a public label', 'fn f(first n) { n }\npart 1 = f(n: 3)', 'type', at(2)),
+        staticCase('Labels04', 'labels retain declaration order', 'fn f(a, b) { a+b }\npart 1 = f(b: 2, a: 1)', 'type', at(2)),
+        staticCase('Labels05', 'function values take positional arguments', 'fn f(n) { n }\nlet g = f\npart 1 = g(n: 1)', 'type', at(3)),
+        staticCase('Labels06', 'duplicate labels point to the second declaration', 'fn f(first x,\n first y) { x+y }', 'syntax', at(2)),
+        staticCase('Labels07', 'positional parameters reject local names as labels', 'fn f(_ x) { x }\npart 1 = f(x: 1)', 'type', at(2)),
         project('Order01', 'counter lookup and stable frequency ranking', `let counts = counter([7, 2, 9, 2, 7, 9, 2, 4])
 part 1 = counts[2]
 part 2 = counts[99]
@@ -283,15 +1081,11 @@ part 3 = xs.sort(first: 0)
 part 4 = xs.sort(first: 99999999999999999999999999)
 part 5 = xs`, run(answers(ints(-2, -2, 1, 5, 9), ints(-2, -2), list(),
             ints(-2, -2, 1, 5, 9), ints(5, -2, 9, -2, 1)))),
-        project('Order03', 'key sort accepts labeled and positional callback forms', `let pairs = [(4, 8), (1, 7), (3, 7), (6, 8), (9, 7)]
+        project('Order03', 'keyed sort with or without a limit', `let pairs = [(4, 8), (1, 7), (3, 7), (6, 8), (9, 7)]
 let by_second = match { (_, n) => n; }
 part 1 = pairs.sort(key: by_second, first: 2)
-part 2 = pairs.sort(by_second, 2)
-part 3 = pairs.sort(key: by_second)
-part 4 = pairs.sort(by_second)`, run(answers(
-            intPairs([1,7],[3,7]), intPairs([1,7],[3,7]),
-            intPairs([1,7],[3,7],[9,7],[4,8],[6,8]),
-            intPairs([1,7],[3,7],[9,7],[4,8],[6,8])))),
+part 2 = pairs.sort(key: by_second)`, run(answers(
+            intPairs([1,7], [3,7]), intPairs([1,7], [3,7], [9,7], [4,8], [6,8])))),
         project('Order04', 'Char and Text keys use scalar ordering', `let words = ["🙂z", "λ", "🙂a", "𐀀", "Ａ"]
 part 1 = words.sort()
 part 2 = words.sort(key: word => word[0])
@@ -301,7 +1095,7 @@ part 3 = words.sort(key: word => word[0], first: 4)`, run(answers(
             list(...['λ','Ａ','𐀀','🙂z'].map(text))))),
         project('Order05', 'zero skips sort keys and positive prefixes visit the snapshot once', `var xs = [5, 2, 8, 3]
 var seen: List<Int> = []
-fn by_parity(n: Int) {
+fn by_parity(_ n: Int) {
     seen.push(n)
     xs.push(11)
     n % 2
@@ -325,7 +1119,7 @@ part 2 = d[3]`, run(errRun('key', at(4)))),
             run(answers(int(8), int(-2)), {'readings.txt':'9\n-1\n9\n-1\n2\n2\n'})),
         project('Order14', 'negative frequency limit fails fast',
             'part 1 = counter([2,3]).most_common(-1)', run(errRun('requirement'))),
-        staticCase('Order15', 'unlabeled single argument supplies the sort key',
+        staticCase('Order15', 'sort rejects an unlabeled argument',
             'part 1 = [9,8,7].sort(2)', 'type', at(1)),
         project('Order16', 'bound sort keeps its canonical positional call form',
             'let order = [1,4,8].sort\npart 1 = order(n => -n, 2)', run(answers(ints(8,4)))),

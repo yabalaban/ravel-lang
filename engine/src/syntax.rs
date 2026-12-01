@@ -1,9 +1,12 @@
 //! UTF-8 byte ranges are retained on executable nodes and translated to scalar
 //! coordinates only when rendering a diagnostic.
+mod clauses;
 mod expr;
 mod lexer;
+mod lowering;
 mod pattern;
 use crate::ast::*;
+pub(crate) use clauses::{syntax_helper, Forms};
 use lexer::{Kind, Token};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,17 +25,15 @@ impl Error {
 type Result<T> = std::result::Result<T, Error>;
 
 pub fn parse(source: &str) -> Result<Module> {
-    Parser {
-        tokens: lexer::lex(source)?,
-        at: 0,
-    }
-    .module()
-}
-struct Parser {
-    tokens: Vec<Token>,
-    at: usize,
+    Parser::new(source)?.finish_local()
 }
 
+pub(crate) struct Parser {
+    tokens: Vec<Token>,
+    at: usize,
+    forms: Forms,
+    published: Forms,
+}
 const RESERVED: &[&str] = &[
     "import",
     "from",
@@ -55,7 +56,9 @@ const RESERVED: &[&str] = &[
     "yield",
     "collect",
     "match",
-    "grammar",
+    "pattern",
+    "syntax",
+    "constraint",
     "expect",
     "true",
     "false",
@@ -115,6 +118,22 @@ impl Parser {
         }
         i
     }
+    fn after_group(&self, open: usize) -> Option<usize> {
+        let mut depth = 0;
+        for i in open..self.tokens.len() {
+            match self.word_at(i) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
     fn eof(&self) -> bool {
         self.token().kind == Kind::End
     }
@@ -160,6 +179,22 @@ impl Parser {
             items.push(item(self)?);
             self.lines();
             if !self.eat(",") {
+                if end == ">" && self.word() == ">=" {
+                    // Only a type argument list can split this token. Leave the
+                    // initializer at its original byte offset.
+                    let [start, end] = self.token().span;
+                    self.tokens[self.at] = Token {
+                        kind: Kind::Symbol(">"),
+                        span: [start, start + 1],
+                    };
+                    self.tokens.insert(
+                        self.at + 1,
+                        Token {
+                            kind: Kind::Symbol("="),
+                            span: [start + 1, end],
+                        },
+                    );
+                }
                 self.need(end)?;
                 break;
             }
@@ -180,25 +215,65 @@ impl Parser {
             Ok(xs)
         }
     }
-    fn module(mut self) -> Result<Module> {
+    pub(crate) fn new(source: &str) -> Result<Self> {
+        Ok(Self {
+            tokens: lexer::lex(source)?,
+            at: 0,
+            forms: Forms::new(),
+            published: Forms::new(),
+        })
+    }
+    fn finish_local(mut self) -> Result<Module> {
+        let imports = self.imports()?;
+        Ok(self.module(imports, Forms::new(), Forms::new())?.0)
+    }
+    pub(crate) fn imports(&mut self) -> Result<Vec<Node<Import>>> {
         self.lines();
         let mut imports = vec![];
-        while self.word() == "import" {
+        while self.word() == "import"
+            || (self.word() == "export" && self.word_at(self.at + 1) == "import")
+        {
             let start = self.start();
-            self.at += 1;
+            let exported = self.eat("export");
+            self.need("import")?;
             self.need("{")?;
             let names = self.nonempty_csv("}", Self::ident)?;
             self.need("from")?;
             let path = self.string()?;
-            imports.push(Node::new(start, self.end(), Import { names, path }));
+            imports.push(Node::new(
+                start,
+                self.end(),
+                Import {
+                    names,
+                    path,
+                    exported,
+                },
+            ));
             self.separator()?;
         }
+        Ok(imports)
+    }
+    pub(crate) fn module(
+        mut self,
+        imports: Vec<Node<Import>>,
+        forms: Forms,
+        published: Forms,
+    ) -> Result<(Module, Forms)> {
+        self.forms = forms;
+        self.published = published;
         let mut body = vec![];
         while !self.eof() {
+            let exported = self.word() == "export";
+            if self.word_at(self.at + usize::from(exported)) == "syntax" {
+                self.at += usize::from(exported);
+                self.syntax_decl(exported, &mut body)?;
+                self.separator()?;
+                continue;
+            }
             let stmt = self.statement(true)?;
             body.push(self.finish_statement(stmt)?);
         }
-        Ok(Module { imports, body })
+        Ok((Module { imports, body }, self.published))
     }
     fn separator(&mut self) -> Result<bool> {
         let semi = self.eat(";");
@@ -222,10 +297,17 @@ impl Parser {
             "import" => return Err(self.error("imports must precede all module declarations")),
             "export" if top => {
                 self.at += 1;
-                if !matches!(self.word(), "let" | "type" | "extension" | "fn") {
+                if !matches!(
+                    self.word(),
+                    "let" | "type" | "constraint" | "extension" | "fn"
+                ) {
                     return Err(self.error("expected an exportable declaration"));
                 }
                 S::Export(Box::new(self.statement(true)?))
+            }
+            "constraint" if top => {
+                self.at += 1;
+                self.constraint_decl()?
             }
             "type" if top => {
                 self.at += 1;
@@ -239,7 +321,24 @@ impl Parser {
                 self.need("fn")?;
                 let name = self.value_name()?;
                 self.need("(")?;
-                let params = self.many_csv(")", Self::param)?;
+                let mut receiver = extension;
+                let mut labels = std::collections::BTreeSet::new();
+                let params = self.many_csv(")", |parser| {
+                    if std::mem::take(&mut receiver) {
+                        return parser.param();
+                    }
+                    let span = parser.token().span;
+                    let param = parser.decl_param()?;
+                    if let Some(label) = &param.label {
+                        if !labels.insert(label.clone()) {
+                            return Err(Error::new(
+                                span,
+                                format!("duplicate argument label {label}"),
+                            ));
+                        }
+                    }
+                    Ok(param)
+                })?;
                 let result = if self.eat("->") {
                     Some(self.ty()?)
                 } else {
@@ -256,7 +355,11 @@ impl Parser {
             }
             "let" => {
                 self.at += 1;
-                let (pat, ann) = self.param()?;
+                let Param {
+                    pattern: pat,
+                    annotation: ann,
+                    ..
+                } = self.param()?;
                 self.need("=")?;
                 self.lines();
                 S::Let(pat, ann, self.expr()?)
@@ -288,8 +391,8 @@ impl Parser {
             }
             "while" => {
                 self.at += 1;
-                let condition = self.expression(true)?;
-                S::While(condition, self.block()?)
+                let (pattern, subject) = self.condition()?;
+                S::While(subject, self.block()?, pattern)
             }
             "for" => {
                 self.at += 1;
@@ -300,6 +403,7 @@ impl Parser {
                 let domain = self.expression(true)?;
                 let body = self.block()?;
                 S::For {
+                    target: None,
                     skip,
                     pat,
                     domain,
@@ -320,7 +424,8 @@ impl Parser {
             }
             "yield" => {
                 self.at += 1;
-                S::Yield(self.expr()?)
+                let slot = Node::new(start, self.end(), E::Name(COLLECTOR.into()));
+                S::Assign(slot, APPEND.into(), self.expr()?)
             }
             _ => return self.arm_statement(),
         };
@@ -378,7 +483,52 @@ impl Parser {
         }
     }
     fn param(&mut self) -> Result<Param> {
-        Ok((self.pattern()?, self.annotation()?))
+        Ok(Param {
+            pattern: self.pattern()?,
+            annotation: self.annotation()?,
+            label: None,
+            readonly: false,
+        })
+    }
+    fn decl_param(&mut self) -> Result<Param> {
+        // A leading name followed by another name separates the label from the binding.
+        let explicit = matches!(self.token().kind, Kind::Name(_))
+            && matches!(
+                self.tokens.get(self.at + 1).map(|t| &t.kind),
+                Some(Kind::Name(_))
+            );
+        let label = if explicit && !self.eat("_") {
+            Some(self.ident()?)
+        } else {
+            None
+        };
+        let pattern = self.pattern()?;
+        let typed = self.eat(":");
+        let readonly = typed && self.eat("readonly");
+        let annotation = if typed { Some(self.ty()?) } else { None };
+        if readonly && !matches!(annotation.as_ref().map(|t| &t.kind), Some(T::Fn(..))) {
+            return Err(self.error("readonly requires a function type"));
+        }
+        let mut param = Param {
+            pattern,
+            annotation,
+            label: None,
+            readonly,
+        };
+        if explicit && !matches!(param.pattern.kind, P::Name(_)) {
+            return Err(Error::new(
+                param.pattern.span,
+                "expected a local parameter name",
+            ));
+        }
+        param.label = if explicit {
+            label
+        } else if let P::Name(name) = &param.pattern.kind {
+            Some(name.clone())
+        } else {
+            None
+        };
+        Ok(param)
     }
     fn type_field(&mut self) -> Result<(String, Ty)> {
         let name = self.ident()?;
@@ -413,6 +563,52 @@ impl Parser {
             T::Named(name, args)
         };
         Ok(Node::new(start, self.end(), kind))
+    }
+    fn constraint_decl(&mut self) -> Result<S> {
+        let name = self.typename()?;
+        let params = if self.eat("<") {
+            self.nonempty_csv(">", Self::typename)?
+        } else {
+            vec![]
+        };
+        self.need("{")?;
+        self.lines();
+        let mut requirements = vec![];
+        while !self.eat("}") {
+            let start = self.start();
+            let requirement = if self.eat("type") {
+                Requirement::Storage(self.ty()?)
+            } else if self.word() == "self" && matches!(self.word_at(self.at + 1), "<" | "==") {
+                self.at += 1;
+                let operator = self.word().to_owned();
+                self.at += 1;
+                self.need("self")?;
+                Requirement::Compare(operator)
+            } else if self.word().starts_with(|c: char| c.is_ascii_uppercase()) {
+                Requirement::Include(self.ty()?)
+            } else {
+                let method = self.value_name()?;
+                self.need("(")?;
+                let args = self.many_csv(")", |p| {
+                    let label = if p.word_at(p.at + 1) == ":" {
+                        let label = p.value_name()?;
+                        p.need(":")?;
+                        Some(label)
+                    } else {
+                        None
+                    };
+                    Ok((label, p.ty()?))
+                })?;
+                self.need("->")?;
+                Requirement::Method(method, args, self.ty()?)
+            };
+            requirements.push(Node::new(start, self.end(), requirement));
+            self.separator()?;
+        }
+        if requirements.is_empty() {
+            return Err(self.error("a constraint requires an operation"));
+        }
+        Ok(S::Constraint(name, params, requirements))
     }
     fn type_decl(&mut self) -> Result<S> {
         let name = self.typename()?;

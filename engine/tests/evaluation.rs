@@ -4,10 +4,7 @@ use serde_json::{json, Value};
 
 fn evaluate(source: &str) -> Vec<Value> {
     let sources = Files::from([("main.rl".into(), source.into())]);
-    let std = Files::from([(
-        PRELUDE_PATH.into(),
-        include_str!("../../std/prelude.rl").into(),
-    )]);
+    let std = ravel_engine::standard_library();
     let p = compile_bundle("main.rl", &sources, &std).unwrap();
     eval::run(&p, &Files::new()).unwrap()["parts"]
         .as_array()
@@ -68,7 +65,7 @@ part 3 = xs[1]
 fn closure_keeps_escaped_local_frame_alive() {
     let out = evaluate(
         r#"
-fn counter(seed: Int) {
+fn counter(_ seed: Int) {
     var n = seed
     let bump = () => { n += 1; n }
     bump

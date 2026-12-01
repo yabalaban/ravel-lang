@@ -1,28 +1,20 @@
 // From the repository root, build the native binary and browser compiler first.
-// Optional: RAVEL_BIN, RAVEL_COMPILER_WASM, RAVEL_CHROME, or a case filter argv[2].
+// Pass --native for CLI-only verification. An optional substring selects cases.
+// Environment overrides: RAVEL_BIN, RAVEL_COMPILER_WASM, RAVEL_CHROME.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {run} from '../web/compiler.mjs';
+import {readLibrary} from './stdlib.mjs';
 import {projects} from './conformance/projects.mjs';
 import {generated} from './conformance/generated.mjs';
 import {offlineBrowser} from './conformance/browser.mjs';
 
 const bin = resolve(process.env.RAVEL_BIN || 'target/debug/ravel');
 const compilerPath = resolve(process.env.RAVEL_COMPILER_WASM || 'target/wasm32-unknown-unknown/release/ravel_lang.wasm');
-
-async function readLibrary(dir = 'std') {
-    const files = {};
-    for (const child of await readdir(dir, {withFileTypes:true})) {
-        const path = dir + '/' + child.name;
-        if (child.isDirectory()) Object.assign(files, await readLibrary(path));
-        else if (child.name.endsWith('.rl')) files[path] = await readFile(path, 'utf8');
-    }
-    return files;
-}
 
 async function writeFiles(root, files) {
     for (const [path, text] of Object.entries(files)) {
@@ -95,6 +87,18 @@ async function testCase(test, defaultLibrary, browser) {
             await writeFiles(custom, library);
             stdFlags.push('--stdlib', join(custom, 'std'));
         }
+        if (!browser) {
+            if (test.invalid) {
+                check(cliOutput(cli(dir, ['run', 'main.rl', ...stdFlags])), test.invalid, files, {});
+            } else {
+                for (const input of test.runs) {
+                    await writeFiles(dir, input.resources);
+                    check(cliOutput(cli(dir, ['run', 'main.rl', ...stdFlags])), input.expect, files, input.resources);
+                    for (const path of Object.keys(input.resources)) await rm(join(dir, path));
+                }
+            }
+            return;
+        }
         // There are no resources on disk at build time.
         const native = cli(dir, ['build', 'main.rl', '-o', 'program.wasm', ...stdFlags]);
         const page = await browser.test({files:test.files, library, resources:(test.runs || []).map(r => r.resources)});
@@ -126,15 +130,18 @@ async function testCase(test, defaultLibrary, browser) {
     } finally { await rm(dir, {recursive:true, force:true}); }
 }
 
-const selected = [...await projects(), ...generated()].filter(test => !process.argv[2] || (test.id + ' ' + test.title).includes(process.argv[2]));
-assert.ok(selected.length, 'No projects match ' + process.argv[2]);
+const args = process.argv.slice(2);
+const nativeOnly = args.includes('--native');
+const filter = args.filter(arg => arg !== '--native').join(' ');
+const selected = [...await projects(), ...generated()].filter(test => (test.id + ' ' + test.title).includes(filter));
+assert.ok(selected.length, 'No projects match ' + filter);
 const library = await readLibrary();
 const hash = createHash('sha256');
 for (const path of Object.keys(library).sort()) hash.update(path).update('\0').update(library[path]).update('\0');
 const pkg = await readFile('Cargo.toml', 'utf8');
 const version = /^version\s*=\s*"([^"]+)"/m.exec(pkg)?.[1];
-const browser = await offlineBrowser(compilerPath);
-console.log(`Ravel ${version} | std sha256:${hash.digest('hex')} | ${process.platform}/${process.arch} | Node ${process.version} | offline ${browser.version}`);
+const browser = nativeOnly ? null : await offlineBrowser(compilerPath);
+console.log(`Ravel ${version} | std sha256:${hash.digest('hex')} | ${process.platform}/${process.arch} | Node ${process.version} | ${browser ? 'offline ' + browser.version : 'native CLI'}`);
 let failed = 0;
 try {
     for (const test of selected) {
@@ -142,6 +149,6 @@ try {
         try { await testCase(test, library, browser); console.log('PASS ' + name); }
         catch (error) { failed++; console.error('FAIL ' + name + '\n' + error.message); }
     }
-} finally { await browser.close(); }
+} finally { await browser?.close(); }
 console.log(`${selected.length - failed}/${selected.length} projects passed`);
 if (failed) process.exitCode = 1;

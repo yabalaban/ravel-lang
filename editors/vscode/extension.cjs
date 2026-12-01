@@ -6,8 +6,8 @@ const kinds = vscode.CompletionItemKind;
 const itemKind = {
     binding: kinds.Variable, import: kinds.Reference, keyword: kinds.Keyword,
     type: kinds.Class, constructor: kinds.Constructor, field: kinds.Field,
-    function: kinds.Function, method: kinds.Method, grammar: kinds.Function,
-    recognizer: kinds.Method, resource: kinds.File,
+    function: kinds.Function, method: kinds.Method, pattern: kinds.Function,
+    receiverSyntax: kinds.Method, resource: kinds.File,
 };
 
 function asItem(option, range) {
@@ -27,8 +27,8 @@ function asItem(option, range) {
 
 async function activate(context) {
     const {completions, libraryCompletions} = await import('./completion.mjs');
-    const prelude = await readFile(join(__dirname, 'prelude.rl'), 'utf8');
-    const library = libraryCompletions({'std/prelude.rl': prelude});
+    const sources = JSON.parse(await readFile(join(__dirname, 'stdlib.json'), 'utf8'));
+    const library = libraryCompletions(sources);
     const provider = vscode.languages.registerCompletionItemProvider('ravel', {
         async provideCompletionItems(document, position, token, trigger) {
             const source = document.getText();

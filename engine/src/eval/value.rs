@@ -5,7 +5,7 @@ pub(super) fn literal(l: &Lit) -> Value {
         Lit::Unit => Value::Unit,
         Lit::Bool(b) => Value::Bool(*b),
         Lit::Char(c) => Value::Char(*c),
-        Lit::Text(s) => Value::Text(s.clone(), None),
+        Lit::Text(s) => Value::Text(Rc::from(s.as_str()), None),
         Lit::Int(s) => Value::Int(s.replace('_', "").parse().expect("validated integer token")),
     }
 }
@@ -28,7 +28,7 @@ impl Value {
             Bool(b) => json!({"Bool":b}),
             Int(n) => json!({"Int":n.to_string()}),
             Char(c) => json!({"Char":c}),
-            Text(s, _) => json!({"Text":s}),
+            Text(s, _) => json!({"Text":s.as_ref()}),
             Tuple(xs) => json!({"Tuple":list(xs)?}),
             List(xs) => json!({"List":list(xs)?}),
             Set(xs) => json!({"Set":xs.iter().map(Value::encode).collect::<Option<Vec<_>>>()?}),
@@ -63,7 +63,9 @@ impl PartialEq for Value {
             (Record(i, x), Record(j, y)) => i == j && x == y,
             (Variant(i, t, x), Variant(j, s, y)) => i == j && t == s && x == y,
             (Mutator(x), Mutator(y)) => Rc::ptr_eq(x, y),
+            (PatternInput(x), PatternInput(y)) => Rc::ptr_eq(x, y),
             (Grammar(x), Grammar(y)) => Rc::ptr_eq(x, y),
+            (Cursor(x), Cursor(y)) => Rc::ptr_eq(x, y),
             (Fn(x), Fn(y)) => Rc::ptr_eq(x, y),
             (Graph(x), Graph(y)) => Rc::ptr_eq(x, y),
             (Primitive(x), Primitive(y)) => x == y,

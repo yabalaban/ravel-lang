@@ -60,7 +60,7 @@ impl Cx<'_> {
                             return Err(self.error(
                                 p.span,
                                 "type",
-                                format!("{n} must be a grammar or a named match"),
+                                format!("{n} must be a text pattern or a named match"),
                             ));
                         }
                         self.unify(p.span, &t, &fun(vec![subject.clone()], captured.clone()))?;
@@ -85,15 +85,25 @@ impl Cx<'_> {
         Ok(())
     }
     pub(super) fn arms(&mut self, arms: &[Arm], subject: &Y) -> Result<Y> {
-        let out = self.fresh();
-        for (p, body) in arms {
+        let mut out = None;
+        for Arm(p, body, guard) in arms {
             self.scopes.push(Scope::default());
             self.pattern(p, subject)?;
+            if let Some(test) = guard {
+                let t = self.expr(test)?;
+                self.unify(test.span, &atom("Bool"), &t)?;
+            }
             let a = self.stmts(body)?;
-            self.unify(p.span, &out, &a)?;
+            if self.norm(&a) != Y::Never {
+                if let Some(previous) = &out {
+                    self.unify(p.span, previous, &a)?;
+                } else {
+                    out = Some(a);
+                }
+            }
             self.scopes.pop();
         }
-        Ok(out)
+        Ok(out.unwrap_or(Y::Never))
     }
     pub(super) fn sequence(&mut self, seq: &Seq) -> Result<(Option<Y>, Map<String, Y>)> {
         let mut positional = vec![];
@@ -102,7 +112,7 @@ impl Cx<'_> {
             if let G::Bind(n, inner) = &term.kind {
                 self.record_fields.insert(n.clone());
                 let t = self.gterm(inner)?.ok_or_else(|| {
-                    self.error(term.span, "type", "cannot bind a noncapturing grammar term")
+                    self.error(term.span, "type", "cannot bind a noncapturing pattern term")
                 })?;
                 if named.insert(n.clone(), t).is_some() {
                     return Err(self.error(term.span, "type", format!("duplicate capture {n}")));
@@ -143,24 +153,26 @@ impl Cx<'_> {
                         "hspace" => None,
                         "chars" => Some(list(atom("Char"))),
                         _ => {
-                            return Err(self.error(t.span, "type", format!("unknown grammar {n}")))
+                            return Err(self.error(
+                                t.span,
+                                "type",
+                                format!("unknown text pattern {n}"),
+                            ))
                         }
                     }
                 }
             }
             G::Group(seq) => self.sequence(seq)?.0,
             G::Bind(_, inner) => self.gterm(inner)?,
-            G::Comb(n, sep, seq) => {
-                if n == "sep" && sep.as_deref() == Some("") {
-                    return Err(self.error(t.span, "type", "separator must be nonempty"));
-                }
-                let (v, _) = self.sequence(seq)?;
-                let v = v.unwrap_or_else(|| atom("Unit"));
-                if matches!(n.as_str(), "line" | "section") {
-                    Some(v)
-                } else {
-                    Some(list(v))
-                }
+            G::Expression(expr) => {
+                let id = self.effect();
+                let outer = self.current.replace(id);
+                let grammar = self.expr(expr)?;
+                self.current = outer;
+                self.callsafe.push((id, self.path.clone(), expr.span));
+                let result = self.fresh();
+                self.unify(expr.span, &app("Grammar", vec![result.clone()]), &grammar)?;
+                Some(result)
             }
         })
     }

@@ -1,12 +1,9 @@
-use ravel_engine::{compile_bundle, eval::run, Diagnostic, Files, PRELUDE_PATH};
+use ravel_engine::{compile_bundle, eval::run, Diagnostic, Files};
 use serde_json::{json, Value};
 
 fn execute(source: &str) -> Result<Vec<Value>, Diagnostic> {
     let sources = Files::from([("main.rl".into(), source.into())]);
-    let library = Files::from([(
-        PRELUDE_PATH.into(),
-        include_str!("../../std/prelude.rl").into(),
-    )]);
+    let library = ravel_engine::standard_library();
     let program = compile_bundle("main.rl", &sources, &library)?;
     let output = run(&program, &Files::new())?;
     Ok(output["parts"]

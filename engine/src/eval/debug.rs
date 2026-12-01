@@ -11,12 +11,16 @@ impl Env {
         let mut cursor = Some(self.clone());
         while let Some(env) = cursor {
             for (name, binding) in env.0.names.borrow().iter() {
+                if name.starts_with('@') {
+                    continue;
+                }
                 bindings.entry(name.clone()).or_insert_with(|| {
                     let value = binding.cell.borrow();
                     let repr = value.encode().unwrap_or_else(|| {
                         let kind = match &*value {
                             Value::Fn(..)
                             | Value::Method(..)
+                            | Value::Cursor(..)
                             | Value::Primitive(..)
                             | Value::Ctor(..) => "function",
                             Value::Grammar(..) => "grammar",
@@ -157,7 +161,7 @@ impl Env {
                 break;
             }
             for (name, binding) in env.0.names.borrow().iter() {
-                if !names.insert(name.clone()) {
+                if name.starts_with('@') || !names.insert(name.clone()) {
                     continue;
                 }
                 let value = binding.cell.borrow();
@@ -260,8 +264,11 @@ fn preview(value: &Value, depth: usize) -> String {
             "{tag}({})",
             sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
         ),
-        Fn(_) | Method(..) | Mutator(_) | Primitive(_) | Ctor(..) => "<function>".into(),
-        Grammar(_) => "<grammar>".into(),
+        Fn(_) | Cursor(_) | Method(..) | Mutator(_) | Primitive(_) | Ctor(..) => {
+            "<function>".into()
+        }
+        Grammar(_) => "<pattern>".into(),
+        PatternInput(_) => "<pattern input>".into(),
         Uninitialized => "<uninitialized>".into(),
     }
 }

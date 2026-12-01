@@ -1,5 +1,5 @@
 type Tile = Wall | Floor | Start | Exit
-let tile = grammar {
+let tile = pattern {
     "#" => Wall;
     "." => Floor;
     "S" => Start;

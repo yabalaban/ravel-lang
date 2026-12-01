@@ -1,4 +1,4 @@
-let pulse = grammar { "pulse(" int ")"; }
+let pulse = pattern { "pulse(" int ")"; }
 let read = match {
     pulse(n) => n;
     _ => 0;

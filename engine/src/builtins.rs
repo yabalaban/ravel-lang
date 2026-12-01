@@ -1,27 +1,43 @@
 //! The storage primitives used by the bundled Ravel standard library.
-//! Higher-order functions, traversal and priority queue logic live in prelude.rl.
+//! Higher-order functions, traversal and priority queue logic live in the source standard library.
 use crate::ast::Range;
 use crate::eval::{Context, EvalResult, Value};
 use indexmap::{IndexMap, IndexSet};
 use num_bigint::BigInt;
 use std::rc::Rc;
 
+pub(crate) fn writable_method(name: &str) -> bool {
+    matches!(name, "push" | "pop_last" | "add" | "remove")
+}
+
 pub fn primitive(name: &str) -> bool {
     matches!(
         name,
         "__len"
-            | "__contains"
-            | "__indices"
+            | "__dense_len"
             | "__grid"
-            | "__contains_pos"
-            | "__only_position"
-            | "__neighbors"
-            | "__set"
+            | "__grid_shape"
+            | "__graph_storage"
+            | "__adjacency"
+            | "__recognize"
+            | "__pattern"
+            | "__match_region"
+            | "__match_step"
+            | "__line_bounds"
+            | "__word_bounds"
+            | "__after_literal"
+            | "__reject_region"
+            | "__cursor"
+            | "__empty_set"
             | "__empty_map"
             | "__fail"
             | "__push"
             | "__pop_last"
             | "__add"
+            | "__remove"
+            | "__pack_chars"
+            | "__slice_text"
+            | "__join_text"
     )
 }
 
@@ -57,19 +73,6 @@ pub fn contains(collection: &Value, needle: &Value) -> Option<bool> {
     })
 }
 
-fn inside(rows: &[Vec<Value>], position: &Value) -> Option<bool> {
-    let Value::Tuple(pair) = position else {
-        return None;
-    };
-    let [Value::Int(x), Value::Int(y)] = pair.as_slice() else {
-        return None;
-    };
-    let Some(row) = usize::try_from(y).ok().and_then(|index| rows.get(index)) else {
-        return Some(false);
-    };
-    Some(usize::try_from(x).is_ok_and(|index| index < row.len()))
-}
-
 pub fn invoke(
     ctx: &mut Context<'_>,
     name: &str,
@@ -77,28 +80,98 @@ pub fn invoke(
     site: Range,
 ) -> EvalResult<Value> {
     use Value as V;
+    if matches!(
+        name,
+        "__pattern"
+            | "__match_region"
+            | "__match_step"
+            | "__line_bounds"
+            | "__word_bounds"
+            | "__after_literal"
+            | "__reject_region"
+    ) {
+        return crate::grammar::cursor_operation(ctx, name, &args, site);
+    }
     match (name, args.as_slice()) {
+        (
+            "__recognize",
+            [V::Text(text, origin), V::Grammar(pattern), V::Int(pos), V::Bool(whole), some, none],
+        ) => {
+            let (next, item) =
+                crate::grammar::attempt(ctx, pattern, text, origin.as_ref(), pos, *whole)?;
+            let wrapped = match item {
+                Some(value) => ctx.call(some.clone(), vec![value], site)?,
+                None => none.clone(),
+            };
+            return Ok(V::Tuple(vec![V::Int(next.into()), wrapped]));
+        }
+        ("__cursor", [domain, some, none]) => {
+            return ctx.storage_cursor(domain.clone(), some.clone(), none.clone(), site)
+        }
+        ("__pack_chars", [V::List(chars)]) => {
+            let mut text = String::with_capacity(chars.len());
+            for ch in chars.iter() {
+                let V::Char(ch) = ch else {
+                    return Err(ctx.error(site, "type", "expected characters").into());
+                };
+                text.push(*ch);
+            }
+            return Ok(V::Text(text.into(), None));
+        }
+        ("__join_text", [V::List(parts), V::Text(separator, _)]) => {
+            let mut text = String::new();
+            for (i, part) in parts.iter().enumerate() {
+                let V::Text(part, _) = part else {
+                    return Err(ctx.error(site, "type", "expected text parts").into());
+                };
+                if i > 0 {
+                    text.push_str(separator);
+                }
+                text.push_str(part);
+            }
+            return Ok(V::Text(text.into(), None));
+        }
+        ("__slice_text", [V::Text(text, origin), V::Range(start, end)]) => {
+            let bounds = || {
+                ctx.error(
+                    site,
+                    "bounds",
+                    format!(
+                        "invalid scalar slice {start}..{end} for text of length {}",
+                        text.chars().count()
+                    ),
+                )
+            };
+            let first = usize::try_from(start).map_err(|_| bounds())?;
+            let last = usize::try_from(end).map_err(|_| bounds())?;
+            if last < first {
+                return Err(bounds().into());
+            }
+            let mut offsets = text
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(text.len()));
+            let lo = offsets.nth(first).ok_or_else(bounds)?;
+            let hi = if first == last {
+                lo
+            } else {
+                offsets.nth(last - first - 1).ok_or_else(bounds)?
+            };
+            return Ok(V::Text(
+                Rc::from(&text[lo..hi]),
+                origin.as_ref().map(|o| o.shift(lo)),
+            ));
+        }
         ("__empty_map", []) => return Ok(V::Map(Rc::new(IndexMap::new()))),
         ("__fail", [V::Text(message, _)]) => {
-            return Err(ctx.error(site, "requirement", message.as_str()).into())
+            return Err(ctx.error(site, "requirement", message.as_ref()).into())
         }
-        ("__len", [v]) => {
+        ("__len" | "__dense_len", [v]) => {
             if let Some(n) = size(v) {
                 return Ok(V::Int(n));
             }
         }
-        ("__indices", [v @ (V::List(_) | V::Text(_, _))]) => {
-            return Ok(V::Range(0.into(), size(v).unwrap()));
-        }
-        ("__contains", [v, key]) => {
-            if let Some(found) = contains(v, key) {
-                return Ok(V::Bool(found));
-            }
-        }
-        ("__set", [v]) => {
-            let items: IndexSet<_> = ctx.iter(v, site)?.into_iter().collect();
-            return Ok(V::Set(Rc::new(items)));
-        }
+        ("__empty_set", []) => return Ok(V::Set(Rc::new(IndexSet::new()))),
         ("__grid", [V::List(rows)]) => {
             let mut output = Vec::with_capacity(rows.len());
             let mut width = None;
@@ -127,38 +200,15 @@ pub fn invoke(
             }
             return Ok(V::Grid(Rc::new(output)));
         }
-        ("__contains_pos", [V::Grid(rows), position]) => {
-            if let Some(found) = inside(rows, position) {
-                return Ok(V::Bool(found));
-            }
+        ("__grid_shape", [V::Grid(rows)]) => {
+            let width = rows.first().map_or(0, Vec::len);
+            return Ok(V::Tuple(vec![
+                V::Int(width.into()),
+                V::Int(rows.len().into()),
+            ]));
         }
-        ("__only_position", [V::Grid(rows), target]) => {
-            let mut found = None;
-            for (y, row) in rows.iter().enumerate() {
-                for (x, cell) in row.iter().enumerate() {
-                    if cell == target {
-                        if let Some((px, py)) = found {
-                            return Err(ctx.error(site,"requirement",format!("only_position found {target:?} at both ({px},{py}) and ({x},{y})")).into());
-                        }
-                        found = Some((x, y));
-                    }
-                }
-            }
-            let (x, y) = found.ok_or_else(|| {
-                ctx.error(
-                    site,
-                    "requirement",
-                    format!("only_position found no cell equal to {target:?}"),
-                )
-            })?;
-            return Ok(V::Tuple(vec![V::Int(x.into()), V::Int(y.into())]));
-        }
-        ("__neighbors", [V::Graph(adjacency), vertex]) => {
-            let adjacent = adjacency.get(vertex).ok_or_else(|| {
-                ctx.error(site, "key", format!("unknown graph vertex {vertex:?}"))
-            })?;
-            return Ok(V::List(Rc::new(adjacent.iter().cloned().collect())));
-        }
+        ("__graph_storage", [V::Map(adjacency)]) => return Ok(V::Graph(adjacency.clone())),
+        ("__adjacency", [V::Graph(adjacency)]) => return Ok(V::Map(adjacency.clone())),
         _ => {}
     }
     Err(ctx
@@ -183,6 +233,22 @@ pub fn mutate(
                 ctx.error(site, "bounds", "cannot pop the last item of an empty list")
                     .into()
             })
+        }
+        ("remove" | "__remove", Value::Map(items), [key]) => {
+            let index = items.get_index_of(key);
+            Ok(Value::Bool(
+                index
+                    .and_then(|i| Rc::make_mut(items).shift_remove_index(i))
+                    .is_some(),
+            ))
+        }
+        ("remove" | "__remove", Value::Set(items), [key]) => {
+            let index = items.get_index_of(key);
+            Ok(Value::Bool(
+                index
+                    .and_then(|i| Rc::make_mut(items).shift_remove_index(i))
+                    .is_some(),
+            ))
         }
         ("add" | "__add", Value::Set(items), [value]) => {
             Rc::make_mut(items).insert(value.clone());

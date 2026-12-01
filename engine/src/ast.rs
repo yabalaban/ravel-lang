@@ -1,13 +1,19 @@
 use serde::{Deserialize, Serialize};
 pub type Range = [usize; 2];
+pub(crate) const COLLECTOR: &str = "@collector";
+pub(crate) const APPEND: &str = "@append";
+pub(crate) const UPDATE: &str = "@update";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Node<T> {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generated: bool,
     pub span: Range,
     pub kind: T,
 }
 impl<T> Node<T> {
     pub fn new(start: usize, end: usize, kind: T) -> Self {
         Self {
+            generated: false,
             span: [start, end],
             kind,
         }
@@ -20,9 +26,21 @@ pub type Ty = Node<T>;
 pub type Term = Node<G>;
 pub type Seq = Vec<Term>;
 pub type Block = Vec<Stmt>;
-pub type Param = (Pat, Option<Ty>);
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Param {
+    pub pattern: Pat,
+    pub annotation: Option<Ty>,
+    pub label: Option<String>,
+    #[serde(default)]
+    pub readonly: bool,
+}
 pub type Arg = (Option<String>, Expr);
-pub type Arm = (Pat, Block);
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Arm(
+    pub Pat,
+    pub Block,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub Option<Expr>,
+);
 pub type Rule = (Seq, Option<Expr>);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Module {
@@ -31,6 +49,8 @@ pub struct Module {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Import {
+    #[serde(default)]
+    pub exported: bool,
     pub names: Vec<String>,
     pub path: String,
 }
@@ -47,7 +67,15 @@ pub enum TypeDef {
     Variant(Vec<(String, Vec<Ty>)>),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Requirement {
+    Compare(String),
+    Storage(Ty),
+    Method(String, Vec<(Option<String>, Ty)>, Ty),
+    Include(Ty),
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum S {
+    Constraint(String, Vec<String>, Vec<Node<Requirement>>),
     Export(Box<Stmt>),
     Type(String, Vec<String>, TypeDef),
     Fn {
@@ -64,8 +92,14 @@ pub enum S {
     Assign(Expr, String, Expr),
     Expr(Expr),
     Discard(Expr),
-    While(Expr, Block),
+    While(
+        Expr,
+        Block,
+        #[serde(default, skip_serializing_if = "Option::is_none")] Option<Pat>,
+    ),
     For {
+        #[serde(default)]
+        target: Option<usize>,
         skip: bool,
         pat: Pat,
         domain: Expr,
@@ -74,7 +108,7 @@ pub enum S {
     Return(Expr),
     Break,
     Continue,
-    Yield(Expr),
+    Leave(usize),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Lit {
@@ -97,28 +131,11 @@ pub enum E {
     Call(Box<Expr>, Vec<Arg>),
     Field(Box<Expr>, String),
     Index(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
-    Unwrap(Box<Expr>),
     Lambda(Vec<Param>, Block),
     If(Box<Expr>, Block, Option<Block>),
-    Collect(Block),
+    Block(Block),
     Match(Option<Box<Expr>>, Vec<Arm>),
     Grammar(Vec<Rule>),
-    Parse {
-        scan: bool,
-        text: Box<Expr>,
-        seq: Seq,
-    },
-    Query {
-        op: String,
-        pat: Pat,
-        domain: Box<Expr>,
-        filter: Option<Box<Expr>>,
-        term: Option<Box<Expr>>,
-    },
-    Graph {
-        directed: bool,
-        edges: Vec<(Expr, Option<Expr>)>,
-    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum P {
@@ -136,5 +153,5 @@ pub enum G {
     Name(String),
     Group(Seq),
     Bind(String, Box<Term>),
-    Comb(String, Option<String>, Seq),
+    Expression(Box<Expr>),
 }

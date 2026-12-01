@@ -23,7 +23,7 @@ fn line_continuations_and_statement_terminators() {
 #[test]
 fn clause_terminators_belong_to_the_arm() {
     assert!(parse("match x { 1 => 2\n}").is_err());
-    assert!(parse("grammar { a=int\n}").is_err());
+    assert!(parse("pattern { a=int\n}").is_err());
     let E::Match(_, arms) = expression("match x { 1 => 2; _ => { 3; }; }") else {
         panic!()
     };
@@ -43,7 +43,8 @@ fn lambda_arity_and_trailing_tuple_pattern() {
     let E::Lambda(params, _) = &args[0].1.kind else {
         panic!()
     };
-    assert!(matches!(&params[..],[(pat,None)] if matches!(pat.kind,P::Tuple(_))));
+    assert_eq!(params.len(), 1);
+    assert!(matches!(params[0].pattern.kind, P::Tuple(_)));
     assert!(parse("if enabled { x => x }").is_ok());
 }
 
@@ -69,9 +70,30 @@ fn unicode_escapes_comments_and_byte_ranges() {
 #[test]
 fn contextual_queries_allow_first_class_sum() {
     for source in ["sum", "sum(xs)", "xs.map(sum)", "sum + 1"] {
-        assert!(!matches!(expression(source), E::Query { .. }));
+        assert!(!matches!(expression(source), E::Block(_)));
     }
     for source in ["sum x +\n1 for x in xs", "count (a,b) in xs where a < b"] {
-        assert!(matches!(expression(source), E::Query { .. }));
+        assert!(matches!(expression(source), E::Block(_)));
     }
+}
+
+#[test]
+fn ordinary_while_and_match_keep_their_checked_image_shapes() {
+    use ravel_engine::ast::Arm;
+    use serde_json::{from_value, to_value};
+
+    let module = parse("while false {}").unwrap();
+    let encoded = to_value(&module.body[0].kind).unwrap();
+    assert_eq!(encoded["While"].as_array().unwrap().len(), 2);
+    assert!(matches!(
+        from_value::<S>(encoded).unwrap(),
+        S::While(_, _, None)
+    ));
+
+    let E::Match(_, arms) = expression("match 1 { x => x; }") else {
+        panic!()
+    };
+    let encoded = to_value(&arms[0]).unwrap();
+    assert_eq!(encoded.as_array().unwrap().len(), 2);
+    assert!(from_value::<Arm>(encoded).unwrap().2.is_none());
 }

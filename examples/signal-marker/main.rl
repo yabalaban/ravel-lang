@@ -1,4 +1,4 @@
-fn marker(signal: List<Char>, width: Int) -> Int {
+fn marker(_ signal: List<Char>, _ width: Int) -> Int {
     let frames = signal.windows(width)
     for i in frames.indices() {
         if frames[i].to_set().len() == width { return i + width }

@@ -53,7 +53,7 @@ EXAMPLES = {
 TOUR_LESSONS = {
     "readings": "Values and answers",
     "recognition": "Recognize a reading",
-    "dispatch": "Use the grammar as a pattern",
+    "dispatch": "Match a reading with a text pattern",
     "relays": "Follow a pulse through a network",
 }
 HOW_TO = {
@@ -62,8 +62,8 @@ HOW_TO = {
 }
 # Keep previously published section links valid when a task acquires a clearer name.
 OLD_IDS = {
-    "tour": {"tour": "a-tour-of-ravel"},
-    "features": {"features": "language-features"},
+    "tour": {"tour": "a-tour-of-ravel", "match-a-reading-with-a-text-pattern": "use-the-grammar-as-a-pattern"},
+    "features": {"features": "language-features", "text-patterns": "grammars"},
     "release": {"release-notes-for-v010": "ravel-010"},
     "guide": {
         "how-to": "getting-started", "load-your-puzzle-input": "run-your-first-puzzle",
@@ -173,6 +173,7 @@ def collect_bundle():
         source = (SITE / "tour" / f"{name}.rl").read_text()
         examples[f"tour-{name}"] = dict(title=f"Tour · {title}", sources={"main.rl": source}, resources={})
     library = {p.relative_to(ROOT).as_posix(): p.read_text() for p in sorted((ROOT / "std").rglob("*.rl"))}
+    (OUT / "stdlib.json").write_text(json.dumps(library, ensure_ascii=False))
     (OUT / "bundle.json").write_text(json.dumps(dict(examples=examples, library=library), ensure_ascii=False))
     return examples
 

@@ -2,9 +2,11 @@
 
 This directory records decisions about changes to Ravel that a program author or host can observe. Start here to propose syntax, a type-system rule, a standard-library operation, or a change to the native or WebAssembly host contract.
 
-The [language specification](../SPEC.md) describes current behavior. A proposal explains a change, the reasoning behind it, and the release that shipped it. Routine fixes and documentation edits can go straight into a pull request.
+The [language specification](../SPEC.md) describes current behavior. Every change to public syntax, semantics, standard-library APIs, or host contracts must include an evolution record and a matching index entry. Update the relevant proposal or add a new one for a new decision. Routine fixes that restore specified behavior and documentation edits can go straight into a pull request.
 
 ## Proposal index
+
+The [implementation plan](implementation-plan.md) tracks dependencies and acceptance criteria for structural constraints, library syntax and the source standard library.
 
 | ID | Title | Status | Release |
 |---|---|---|---|
@@ -12,6 +14,24 @@ The [language specification](../SPEC.md) describes current behavior. A proposal 
 | RE-0002 | [Debugger commands for browser hosts](proposals/0002-browser-debugger.md) | Draft | Pending |
 | RE-0003 | [Seeded left fold](proposals/0003-seeded-left-fold.md) | Accepted | On main, pending a tag |
 | RE-0004 | [Counters and stable ranking](proposals/0004-counters-and-stable-ranking.md) | Accepted | Pending a tag |
+| RE-0005 | [Introduce text recognizers with `pattern`](proposals/0005-pattern-keyword.md) | Accepted | Pending a tag |
+| RE-0006 | [Partial transformations over collections](proposals/0006-partial-collection-transforms.md) | Accepted | Pending |
+| RE-0007 | [Structural constraints for the source standard library](proposals/0007-structural-constraints.md) | Draft | Pending |
+| RE-0008 | [Library syntax and the expression core](proposals/0008-library-syntax.md) (native query lowering) | Draft | Pending |
+| RE-0009 | [Selective module re-exports](proposals/0009-module-reexports.md) | Accepted | Pending a tag |
+| RE-0010 | [Declaration-site argument labels](proposals/0010-argument-labels.md) | Accepted | Pending a tag |
+| RE-0011 | [Type-owned receiver methods](proposals/0011-type-owned-methods.md) | Accepted | Pending a tag |
+| RE-0012 | [Delimited and receiver syntax clauses](proposals/0012-syntax-clauses.md) | Accepted | Pending a tag |
+| RE-0013 | [Structural parameter constraints, associated items and traversal](proposals/0013-structural-parameters.md) | Accepted | Pending a tag |
+| RE-0014 | [Structural subscripts and membership](proposals/0014-structural-subscripts.md) | Accepted | Pending a tag |
+| RE-0015 | [Library-defined ordering](proposals/0015-library-ordering.md) | Accepted | Pending a tag |
+| RE-0016 | [Callback and host representation contracts](proposals/0016-callback-and-host-contracts.md) | Accepted | Pending a tag |
+| RE-0017 | [Type-owned ordering and unwrap](proposals/0017-ordering-and-unwrap.md) | Accepted | Pending a tag |
+| RE-0018 | [Library-defined pattern terms](proposals/0018-pattern-terms.md) | Draft | Pending |
+| RE-0019 | [Standard library modules and collection contracts](proposals/0019-stdlib-modules.md) | Draft | Pending |
+| RE-0020 | [Adversarial review of the standard library](proposals/0020-stdlib-review.md) | Draft | Pending |
+| RE-0021 | [Pattern-directed control flow and lazy selection](proposals/0021-pattern-selection.md) | Draft | Pending |
+| RE-0022 | [Enumerating graph arcs](proposals/0022-graph-arcs.md) | Draft | Pending |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

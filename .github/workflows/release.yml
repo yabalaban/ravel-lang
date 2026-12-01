@@ -33,7 +33,7 @@ jobs:
       - name: Package browser compiler
         run: |
           cd _site
-          zip "../ravel-${{ steps.version.outputs.tag }}-browser.zip" ravelc.wasm compiler.mjs prelude.rl
+          zip "../ravel-${{ steps.version.outputs.tag }}-browser.zip" ravelc.wasm compiler.mjs stdlib.json
       - uses: actions/upload-artifact@v4
         with:
           name: browser

@@ -49,7 +49,9 @@ impl Cx<'_> {
         Ok(())
     }
     fn add_type(&mut self, n: &str, id: String, s: Range) -> Result<()> {
-        if self.scope().types.insert(n.into(), id).is_some() {
+        if self.scope().constraints.contains_key(n)
+            || self.scope().types.insert(n.into(), id).is_some()
+        {
             return Err(self.error(s, "type", format!("duplicate type {n}")));
         }
         Ok(())
@@ -64,6 +66,7 @@ impl Cx<'_> {
                 .unwrap_or_default()
         };
         self.scopes = vec![base, Scope::default()];
+        let mut published = Scope::default();
         for imp in &m.imports {
             let path = crate::resolve(&self.path, &imp.kind.path)
                 .map_err(|e| self.error(imp.span, "module", e))?;
@@ -73,15 +76,65 @@ impl Cx<'_> {
                 })?;
             for n in &imp.kind.names {
                 let mut found = false;
+                if let Some(def) = exports.constraints.get(n) {
+                    if self.scope().types.contains_key(n) {
+                        return Err(self.error(
+                            imp.span,
+                            "module",
+                            format!("duplicate type or constraint import {n}"),
+                        ));
+                    }
+                    found = true;
+                    if self
+                        .scope()
+                        .constraints
+                        .insert(n.clone(), def.clone())
+                        .is_some()
+                    {
+                        return Err(self.error(
+                            imp.span,
+                            "module",
+                            format!("duplicate constraint import {n}"),
+                        ));
+                    }
+                    if imp.kind.exported {
+                        published.constraints.insert(n.clone(), def.clone());
+                    }
+                }
                 let mut same_tag = false;
+                for (key, binding) in &exports.values {
+                    if crate::syntax::syntax_helper(key, n) {
+                        found = true;
+                        self.define(key, binding.clone(), imp.span)?;
+                        if imp.kind.exported {
+                            published.values.insert(key.clone(), binding.clone());
+                        }
+                    }
+                }
                 if let Some(id) = exports.types.get(n) {
                     found = true;
+                    if imp.kind.exported {
+                        published.types.insert(n.clone(), id.clone());
+                    }
                     self.add_type(n, id.clone(), imp.span).map_err(|_| {
                         self.error(imp.span, "module", format!("duplicate import {n}"))
                     })?;
+                    for (method, binding) in &exports.methods {
+                        if crate::overloads::belongs_to(method, id) {
+                            self.scope().methods.insert(method.clone(), binding.clone());
+                            if imp.kind.exported {
+                                published.methods.insert(method.clone(), binding.clone());
+                            }
+                        }
+                    }
                     let ctors = self.decls[id].variants.keys().cloned().collect::<Vec<_>>();
                     for ctor in ctors {
                         same_tag |= ctor == *n;
+                        if imp.kind.exported {
+                            published
+                                .values
+                                .insert(ctor.clone(), exports.values[&ctor].clone());
+                        }
                         self.define(&ctor, exports.values[&ctor].clone(), imp.span)
                             .map_err(|_| {
                                 self.error(imp.span, "module", format!("duplicate import {ctor}"))
@@ -90,6 +143,9 @@ impl Cx<'_> {
                 }
                 if let Some(v) = exports.values.get(n).filter(|_| !same_tag) {
                     found = true;
+                    if imp.kind.exported {
+                        published.values.insert(n.clone(), v.clone());
+                    }
                     self.define(n, v.clone(), imp.span).map_err(|_| {
                         self.error(imp.span, "module", format!("duplicate import {n}"))
                     })?;
@@ -100,6 +156,9 @@ impl Cx<'_> {
                     .filter(|(method, _)| crate::overloads::member_of(method, n))
                 {
                     found = true;
+                    if imp.kind.exported {
+                        published.methods.insert(method.clone(), v.clone());
+                    }
                     if self
                         .scope()
                         .methods
@@ -124,6 +183,7 @@ impl Cx<'_> {
         }
         // Register every nominal identity before inspecting any field or payload.
         for st in &m.body {
+            let host_visible = self.path == self.p.entry || matches!(st.kind, S::Export(_));
             let st = unexport(st);
             if let S::Type(n, ps, _) = &st.kind {
                 if !upper(n)
@@ -167,6 +227,8 @@ impl Cx<'_> {
                 self.decls.insert(
                     id,
                     Decl {
+                        host_visible,
+                        represented: Set::new(),
                         key_params: Set::new(),
                         vars,
                         fields: None,
@@ -234,7 +296,14 @@ impl Cx<'_> {
                 }
             })
             .collect::<Vec<_>>();
+        self.infer_represented_parameters(&nominal_declarations);
         self.infer_key_parameters(&nominal_declarations)?;
+        for top in &m.body {
+            let st = unexport(top);
+            if let S::Constraint(name, params, members) = &st.kind {
+                self.define_constraint(name, params, members, st.span)?;
+            }
+        }
         for st in &m.body {
             let st = unexport(st);
             let mut ns = vec![];
@@ -257,16 +326,20 @@ impl Cx<'_> {
                 self.define(&n, b, st.span)?;
             }
         }
-        let mut exports = Scope::default();
         for top in &m.body {
             let st = unexport(top);
             self.statement(st, true)?;
             if matches!(top.kind, S::Export(_)) {
                 let mut ns = vec![];
                 match &st.kind {
+                    S::Constraint(name, ..) => {
+                        published
+                            .constraints
+                            .insert(name.clone(), self.scope().constraints[name].clone());
+                    }
                     S::Type(n, _, _) => {
                         let id = self.typename(n).unwrap();
-                        exports.types.insert(n.clone(), id.clone());
+                        published.types.insert(n.clone(), id.clone());
                         ns.extend(self.decls[&id].variants.keys().cloned());
                     }
                     S::Fn {
@@ -274,7 +347,7 @@ impl Cx<'_> {
                         extension: true,
                         ..
                     } => {
-                        exports
+                        published
                             .methods
                             .insert(name.clone(), self.method(name).unwrap());
                     }
@@ -287,12 +360,12 @@ impl Cx<'_> {
                     )),
                 }
                 for n in ns {
-                    exports.values.insert(n.clone(), self.find(&n).unwrap());
+                    published.values.insert(n.clone(), self.find(&n).unwrap());
                 }
             }
         }
         self.solve()?;
-        self.exports.insert(self.path.clone(), exports);
+        self.exports.insert(self.path.clone(), published);
         Ok(())
     }
     fn pre_fn(&mut self, st: &Stmt) -> Result<()> {
@@ -311,17 +384,14 @@ impl Cx<'_> {
                     "function names must begin with lowercase or underscore",
                 ));
             }
-            if *extension && (!self.path.starts_with("std/") || params.is_empty()) {
-                return Err(self.error(
-                    st.span,
-                    "type",
-                    "only standard library functions with a receiver may declare extensions",
-                ));
+            if *extension && params.is_empty() {
+                return Err(self.error(st.span, "type", "an extension requires a receiver"));
             }
             let mut ts = vec![];
-            for (_, t) in params {
-                ts.push(if let Some(t) = t {
-                    self.annotation(t)?
+            let mut obligations = vec![];
+            for param in params {
+                ts.push(if let Some(t) = &param.annotation {
+                    self.parameter_type(t, &mut obligations)?
                 } else {
                     self.fresh()
                 });
@@ -332,13 +402,25 @@ impl Cx<'_> {
                 self.fresh()
             };
             let mut b = Binding::new(fun(ts, out));
+            b.constraints = obligations;
             b.labels = Some(Self::labels(params));
             b.effect = Some(self.effect());
             self.deferred
                 .insert(b.effect.unwrap(), (st.clone(), self.scopes.len()));
-            self.effects[b.effect.unwrap()].search =
-                self.path == crate::PRELUDE_PATH && name == "dijkstra" && !*extension;
+            let slots: Set<_> = params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, param)| param.readonly.then_some(i))
+                .collect();
+            let Y::Fn(_, _, contract) = &b.ty else {
+                unreachable!()
+            };
+            contract.add(&slots);
+            self.effects[b.effect.unwrap()].readonly_params = slots;
             if *extension {
+                let target = (self.path.clone(), name.clone());
+                b.method_target = Some(target.clone());
+                self.implementations.insert(target, b.clone());
                 if self.scope().methods.insert(name.clone(), b).is_some() {
                     return Err(self.error(st.span, "type", format!("duplicate extension {name}")));
                 }
@@ -372,14 +454,16 @@ impl Cx<'_> {
             self.find(name)
         })
         .unwrap();
-        let Y::Fn(ts, out) = self.norm(&b.ty) else {
+        let Y::Fn(ts, out, _) = self.norm(&b.ty) else {
             unreachable!()
         };
-        self.function(b.effect.unwrap(), params, body, &ts, &out)?;
+        self.function(b.effect.unwrap(), params, body, &ts, &out, &b.constraints)?;
         if !self.effects[b.effect.unwrap()].capture {
             self.generalize(&mut b, Some(name))?;
         }
         if *extension {
+            self.implementations
+                .insert(b.method_target.clone().unwrap(), b.clone());
             self.scope().methods.insert(name.clone(), b);
         } else {
             self.scope().values.insert(name.clone(), b);
@@ -394,20 +478,44 @@ impl Cx<'_> {
         body: &Block,
         args: &[Y],
         out: &Y,
+        obligations: &[Req],
     ) -> Result<()> {
-        let (cur, ret, col, lp) = (
+        let mut bound = Set::new();
+        for r in obligations
+            .iter()
+            .filter(|r| matches!(r.kind, Check::Bound))
+        {
+            let Y::Var(id) = r.args[0] else {
+                unreachable!()
+            };
+            if !bound.insert(id) {
+                continue;
+            }
+            if !matches!(self.norm(&r.args[0]), Y::Var(_)) {
+                return Err(self.error(
+                    r.span,
+                    "type",
+                    "a constrained receiver was specialized before checking",
+                ));
+            }
+            self.rigid.insert(
+                id,
+                obligations
+                    .iter()
+                    .filter(|o| o.args[0] == r.args[0])
+                    .cloned()
+                    .collect(),
+            );
+        }
+        let (cur, ret, lp) = (
             self.current.replace(id),
             self.ret.replace(out.clone()),
-            self.collect.take(),
             self.loops,
         );
         self.loops = 0;
         self.scopes.push(Scope::default());
-        for (slot, ((p, ann), t)) in params.iter().zip(args).enumerate() {
-            if let Some(a) = ann {
-                let required = self.annotation(a)?;
-                self.unify(a.span, &required, t)?;
-            }
+        for (slot, (param, t)) in params.iter().zip(args).enumerate() {
+            let p = &param.pattern;
             self.pattern(p, t)?;
             if let P::Name(n) = &p.kind {
                 let param = self.parameter_effect(id, slot);
@@ -415,12 +523,18 @@ impl Cx<'_> {
             }
         }
         let res = self.stmts(body)?;
+        self.record_factory(id, body);
         let span = body.last().map_or([0, 0], |s| s.span);
         self.unify(span, out, &res)?;
+        if !bound.is_empty() {
+            self.solve()?;
+            for id in bound {
+                self.rigid.remove(&id);
+            }
+        }
         self.scopes.pop();
         self.current = cur;
         self.ret = ret;
-        self.collect = col;
         self.loops = lp;
         Ok(())
     }
@@ -445,8 +559,8 @@ impl Cx<'_> {
     fn statement(&mut self, st: &Stmt, top: bool) -> Result<Y> {
         let s = st.span;
         match &st.kind {
-            S::Type(..) if top => {}
-            S::Type(..) | S::Export(_) => {
+            S::Constraint(..) | S::Type(..) if top => {}
+            S::Constraint(..) | S::Type(..) | S::Export(_) => {
                 return Err(self.error(s, "module", "declaration requires module scope"))
             }
             S::Fn {
@@ -477,7 +591,22 @@ impl Cx<'_> {
                 self.require(e.span, Check::Print, vec![t]);
             }
             S::Let(p, _, e) | S::Expect(p, e) => {
-                let ty = self.expr(e)?;
+                let intrinsic = match (&st.kind, &e.kind) {
+                    (S::Let(_, None, _), E::Name(n))
+                        if top
+                            && self.path == crate::INTRINSIC_PATH
+                            && matches!(p.kind, P::Name(_))
+                            && self.find(n).is_none()
+                            && crate::builtins::primitive(n) =>
+                    {
+                        Some(n.clone())
+                    }
+                    _ => None,
+                };
+                let ty = match &intrinsic {
+                    Some(name) => self.intrinsic_signature(name, e.span)?,
+                    None => self.expr(e)?,
+                };
                 if let S::Let(_, Some(a), _) = &st.kind {
                     let req = self.annotation(a)?;
                     self.unify(a.span, &req, &ty)?;
@@ -502,16 +631,10 @@ impl Cx<'_> {
                 for n in names {
                     let mut b = self.scope().values.remove(&n).unwrap();
                     if matches!(p.kind, P::Name(_)) {
+                        b.intrinsic = intrinsic.clone();
                         b.effect = effect;
                         b.matcher = matches!(e.kind, E::Match(None, _))
                             || matches!(&e.kind,E::Name(n) if self.find(n).is_some_and(|b|b.matcher));
-                        b.labels = if let E::Lambda(ps, _) = &e.kind {
-                            Some(Self::labels(ps))
-                        } else if let E::Name(n) = &e.kind {
-                            self.find(n).and_then(|b| b.labels)
-                        } else {
-                            None
-                        };
                     }
                     if syntactic(e)
                         && safe
@@ -544,10 +667,29 @@ impl Cx<'_> {
                 b.owner = self.current;
                 self.define(n, b, s)?;
             }
+            S::Assign(place, op, e) if op == APPEND => {
+                let slot = self
+                    .find(COLLECTOR)
+                    .filter(|b| b.owner == self.current)
+                    .ok_or_else(|| self.error(s, "type", "yield outside collect"))?;
+                let item = self.expr(e)?;
+                self.unify(e.span, &slot.ty, &list(item))?;
+                self.write_target(place)?;
+            }
             S::Assign(place, op, e) => {
+                let t = match (&place.kind, op.as_str()) {
+                    (E::Index(x, k, d), "=") => {
+                        self.index_type(x, k, d.as_deref(), place.span, false)?
+                    }
+                    _ => self.expr(place)?,
+                };
                 self.write(place)?;
-                let t = self.expr(place)?;
                 let v = self.expr(e)?;
+                if op == UPDATE {
+                    self.unify(s, &v, &fun(vec![t.clone()], t))?;
+                    self.call_effect(self.origin(e), vec![None], s);
+                    return Ok(atom("Unit"));
+                }
                 self.unify(s, &t, &v)?;
                 if op == "+=" {
                     self.require(s, Check::Add, vec![t]);
@@ -559,24 +701,35 @@ impl Cx<'_> {
             S::Discard(e) => {
                 self.expr(e)?;
             }
-            S::While(c, body) => {
-                let t = self.expr(c)?;
-                self.unify(c.span, &t, &atom("Bool"))?;
-                self.loops += 1;
-                self.block(body)?;
-                self.loops -= 1;
-            }
-            S::For {
-                pat, domain, body, ..
-            } => {
-                let d = self.expr(domain)?;
-                let elem = self.fresh();
-                self.require(domain.span, Check::Iter, vec![d, elem.clone()]);
+            S::While(subject, body, pattern) => {
+                let t = self.expr(subject)?;
                 self.scopes.push(Scope::default());
-                self.pattern(pat, &elem)?;
+                if let Some(pat) = pattern {
+                    self.pattern(pat, &t)?;
+                } else {
+                    self.unify(subject.span, &t, &atom("Bool"))?;
+                }
                 self.loops += 1;
                 self.stmts(body)?;
                 self.loops -= 1;
+                self.scopes.pop();
+            }
+            S::For {
+                target,
+                pat,
+                domain,
+                body,
+                ..
+            } => {
+                let d = self.expr(domain)?;
+                let elem = self.fresh();
+                self.iteration(domain.span, d, elem.clone());
+                self.scopes.push(Scope::default());
+                self.pattern(pat, &elem)?;
+                let source_loop = usize::from(target.is_none());
+                self.loops += source_loop;
+                self.stmts(body)?;
+                self.loops -= source_loop;
                 self.scopes.pop();
             }
             S::Return(e) => {
@@ -588,19 +741,12 @@ impl Cx<'_> {
                 self.unify(s, &out, &t)?;
                 return Ok(self.fresh());
             }
+            S::Leave(_) => return Ok(Y::Never),
             S::Break | S::Continue => {
                 if self.loops == 0 {
                     return Err(self.error(s, "type", "loop control outside a loop"));
                 }
                 return Ok(self.fresh());
-            }
-            S::Yield(e) => {
-                let out = self
-                    .collect
-                    .clone()
-                    .ok_or_else(|| self.error(s, "type", "yield outside collect"))?;
-                let t = self.expr(e)?;
-                self.unify(s, &out, &t)?;
             }
         }
         Ok(atom("Unit"))

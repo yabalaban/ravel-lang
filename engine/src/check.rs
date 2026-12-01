@@ -3,8 +3,10 @@ use crate::ast::*;
 use crate::{Diagnostic, Program};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use std::fmt;
+mod constraints;
+use constraints::{Constraint, Operation};
 mod effects;
-use effects::{Effect, Invocation};
+use effects::{CallbackContract, Effect, Invocation};
 mod expressions;
 mod inference;
 mod patterns;
@@ -20,7 +22,7 @@ enum Type {
     Named(String, Vec<Type>),
     Tuple(Vec<Type>),
     Record(Map<String, Type>),
-    Fn(Vec<Type>, Box<Type>),
+    Fn(Vec<Type>, Box<Type>, CallbackContract),
 }
 use Type as Y;
 fn app(name: &str, args: Vec<Y>) -> Y {
@@ -36,7 +38,7 @@ fn pair(a: Y, b: Y) -> Y {
     Y::Tuple(vec![a, b])
 }
 fn fun(args: Vec<Y>, out: Y) -> Y {
-    Y::Fn(args, Box::new(out))
+    Y::Fn(args, Box::new(out), CallbackContract::default())
 }
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -55,7 +57,7 @@ impl fmt::Display for Type {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Self::Fn(args, out) => write!(f, "fn({}) -> {out}", display(args)),
+            Self::Fn(args, out, _) => write!(f, "fn({}) -> {out}", display(args)),
         }
     }
 }
@@ -67,22 +69,27 @@ fn display(xs: &[Y]) -> String {
 }
 #[derive(Clone, Debug)]
 enum Check {
+    Bound,
+    Required(Operation),
     Eq,
-    Ord,
+    Ord(Option<Id>),
     Key,
     Print,
     Add,
-    Iter,
-    Contains,
-    Index(bool),
+    Iter(Id),
+    StorageIter,
+    Contains(Id),
+    Index(bool, Id),
     Field(String),
     Member(String, Box<Binding>),
+    KeyedStorage,
     Size,
     Indices,
-    WritableIndex,
+    WritableIndex(Id),
 }
 #[derive(Clone, Debug)]
 struct Req {
+    evidence: Vec<((String, String), Y)>,
     kind: Check,
     args: Vec<Y>,
     path: String,
@@ -98,6 +105,8 @@ struct Binding {
     effect: Option<Id>,
     labels: Option<Vec<Option<String>>>,
     matcher: bool,
+    method_target: Option<(String, String)>,
+    intrinsic: Option<String>,
 }
 impl Binding {
     fn new(ty: Y) -> Self {
@@ -110,17 +119,22 @@ impl Binding {
             effect: None,
             labels: None,
             matcher: false,
+            method_target: None,
+            intrinsic: None,
         }
     }
 }
 #[derive(Clone, Default)]
 struct Scope {
+    constraints: Map<String, Constraint>,
     values: Map<String, Binding>,
     types: Map<String, String>,
     methods: Map<String, Binding>,
 }
 #[derive(Clone)]
 struct Decl {
+    represented: Set<usize>,
+    host_visible: bool,
     key_params: Set<Id>,
     vars: Vec<Id>,
     fields: Option<Map<String, Y>>,
@@ -128,6 +142,11 @@ struct Decl {
 }
 
 struct Cx<'a> {
+    witnesses: crate::Witnesses,
+    witness_effects: Map<String, Id>,
+    rigid: Map<Id, Vec<Req>>,
+    implementations: Map<(String, String), Binding>,
+    method_sites: crate::MethodSites,
     deferred: Map<Id, (Stmt, usize)>,
     p: &'a Program,
     path: String,
@@ -139,17 +158,22 @@ struct Cx<'a> {
     empty: Vec<(Y, String, Range)>,
     entries: Vec<Invocation>,
     record_fields: Set<String>,
+    index_types: Map<(String, Range), Vec<Y>>,
     origins: Map<(String, Range), Id>,
     effects: Vec<Effect>,
     current: Option<Id>,
     callsafe: Vec<(Id, String, Range)>,
     ret: Option<Y>,
-    collect: Option<Y>,
     loops: usize,
     parts: Set<String>,
 }
-pub fn check(program: &Program) -> Result<()> {
+pub(crate) fn check(program: &Program) -> Result<(crate::MethodSites, crate::Witnesses)> {
     let mut cx = Cx {
+        witnesses: Map::new(),
+        witness_effects: Map::new(),
+        rigid: Map::new(),
+        implementations: Map::new(),
+        method_sites: Map::new(),
         deferred: Map::new(),
         p: program,
         path: String::new(),
@@ -161,12 +185,12 @@ pub fn check(program: &Program) -> Result<()> {
         empty: vec![],
         entries: vec![],
         record_fields: Set::new(),
+        index_types: Map::new(),
         origins: Map::new(),
         effects: vec![Effect::default()],
         current: None,
         callsafe: vec![],
         ret: None,
-        collect: None,
         loops: 0,
         parts: Set::new(),
     };
@@ -195,7 +219,8 @@ pub fn check(program: &Program) -> Result<()> {
             ));
         }
     }
-    cx.verify_effects()
+    cx.verify_effects()?;
+    Ok((cx.method_sites, cx.witnesses))
 }
 impl Cx<'_> {
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {
@@ -213,7 +238,11 @@ impl Cx<'_> {
     }
     fn method(&self, n: &str) -> Option<Binding> {
         // An explicit import shadows the entire prelude extension family.
-        let base = n.split_once('/').map_or(n, |(base, _)| base);
+        let base = if n.contains('#') {
+            n
+        } else {
+            n.split_once('/').map_or(n, |(base, _)| base)
+        };
         self.scopes
             .iter()
             .rev()
@@ -230,14 +259,6 @@ impl Cx<'_> {
             .cloned()
     }
     fn labels(ps: &[Param]) -> Vec<Option<String>> {
-        ps.iter()
-            .map(|(p, _)| {
-                if let P::Name(n) = &p.kind {
-                    Some(n.clone())
-                } else {
-                    None
-                }
-            })
-            .collect()
+        ps.iter().map(|p| p.label.clone()).collect()
     }
 }

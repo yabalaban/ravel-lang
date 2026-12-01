@@ -1,3 +1,4 @@
+use super::lowering::{lower_query, Query};
 use super::*;
 
 fn precedence(op: &str) -> u8 {
@@ -22,7 +23,7 @@ impl Parser {
         // Test the parameter form without committing unless its arrow follows.
         let params =
             if matches!(self.token().kind, Kind::Name(_)) && self.word_at(self.at + 1) == "=>" {
-                Some(vec![(self.pattern()?, None)])
+                Some(vec![self.param()?])
             } else if self.word() == "(" {
                 let saved = self.at;
                 self.at += 1;
@@ -70,7 +71,7 @@ impl Parser {
             lhs = Node::new(
                 lhs.span[0],
                 rhs.span[1],
-                E::Binary(op, Box::new(lhs), Box::new(rhs)),
+                super::lowering::infix(op, lhs, rhs),
             );
         }
         Ok(lhs)
@@ -103,14 +104,10 @@ impl Parser {
                     self.at += 1;
                     self.lines();
                     let name = self.ident()?;
-                    if matches!(name.as_str(), "parse" | "scan") && self.eat("{") {
-                        let seq = self.seq()?;
-                        self.need("}")?;
-                        E::Parse {
-                            scan: name == "scan",
-                            text: Box::new(expr),
-                            seq,
-                        }
+                    if self.forms.get(&name).is_some_and(|form| form.receiver)
+                        && self.syntax_brace(header)
+                    {
+                        self.syntax_call(&name, start, Some(expr))?
                     } else {
                         E::Field(Box::new(expr), name)
                     }
@@ -130,7 +127,14 @@ impl Parser {
                 }
                 "!" => {
                     self.at += 1;
-                    E::Unwrap(Box::new(expr))
+                    let end = self.end();
+                    let method = Node::new(start, end, E::Field(Box::new(expr), "unwrap".into()));
+                    expr = Node {
+                        generated: true,
+                        span: [start, end],
+                        kind: E::Call(Box::new(method), vec![]),
+                    };
+                    continue;
                 }
                 "{" if !header => {
                     let saved = self.at;
@@ -224,40 +228,67 @@ impl Parser {
                 }
                 "collect" => {
                     self.at += 1;
-                    E::Collect(self.block()?)
+                    let body = self.block()?;
+                    super::lowering::collect(start, self.end(), body)
                 }
                 "match" => {
                     self.at += 1;
                     self.match_expr()?
                 }
-                "grammar" => {
+                "pattern" => {
                     self.at += 1;
                     self.grammar()?
                 }
-                "graph" | "digraph" if self.word_at(self.at + 1) == "{" => {
-                    let directed = self.word() == "digraph";
-                    self.at += 1;
-                    self.graph(directed)?
-                }
                 _ => {
                     let name = self.ident()?;
-                    if name.starts_with(|c: char| c.is_ascii_uppercase())
+                    if self.forms.get(&name).is_some_and(|form| !form.receiver)
+                        && self.syntax_brace(header)
+                    {
+                        self.syntax_call(&name, start, None)?
+                    } else if name.starts_with(|c: char| c.is_ascii_uppercase())
                         && self.word() == "{"
                         && self.record_fields_ahead()
                     {
                         self.at += 1;
                         E::Record(Some(name), self.nonempty_csv("}", Self::record_field)?)
                     } else {
-                        self.name_or_query(name, header)?
+                        self.name_or_query(name, header, start)?
                     }
                 }
             }
         };
         Ok(Node::new(start, self.end(), kind))
     }
+    fn syntax_brace(&self, header: bool) -> bool {
+        if self.word() != "{" {
+            return false;
+        }
+        if !header {
+            return true;
+        }
+        // In a control header the last brace opens the body, even when the
+        // value before it has the same name as a visible syntax declaration.
+        self.after_group(self.at).is_some_and(|after| {
+            let word = self.word_at(after);
+            matches!(word, "{" | "(" | "[" | "." | "!")
+                || precedence(word) > 0
+                || self.word_at(self.nonline(after)) == "."
+        })
+    }
+    pub(super) fn condition(&mut self) -> Result<(Option<Pat>, Expr)> {
+        let pattern = if self.eat("case") {
+            let pattern = self.pattern()?;
+            self.need("=")?;
+            self.lines();
+            Some(pattern)
+        } else {
+            None
+        };
+        Ok((pattern, self.expression(true)?))
+    }
     fn if_expr(&mut self) -> Result<E> {
-        let condition = self.expression(true)?;
-        let yes = self.block()?;
+        let (pattern, condition) = self.condition()?;
+        let mut yes = self.block()?;
         let next = self.nonline(self.at);
         let no = if self.word_at(next) == "else" {
             self.at = next + 1;
@@ -274,7 +305,26 @@ impl Parser {
         } else {
             None
         };
-        Ok(E::If(Box::new(condition), yes, no))
+        if let Some(pat) = pattern {
+            let [start, end] = pat.span;
+            // A conditional without else discards the selected branch value.
+            if no.is_none() {
+                yes.push(super::lowering::statement(
+                    pat.span,
+                    S::Expr(Node::new(start, end, E::Lit(Lit::Unit))),
+                ));
+            }
+            let otherwise = Node::new(start, end, P::Wildcard);
+            Ok(E::Match(
+                Some(Box::new(condition)),
+                vec![
+                    Arm(pat, yes, None),
+                    Arm(otherwise, no.unwrap_or_default(), None),
+                ],
+            ))
+        } else {
+            Ok(E::If(Box::new(condition), yes, no))
+        }
     }
     fn record_field(&mut self) -> Result<(String, Expr)> {
         let name = self.ident()?;
@@ -285,6 +335,20 @@ impl Parser {
     fn empty_map_subject(&self) -> bool {
         let close = self.nonline(self.at + 1);
         self.word_at(close) == "}" && self.word_at(close + 1) == "{"
+    }
+    pub(super) fn arm_head(&mut self) -> Result<(Pat, Option<Expr>)> {
+        let pat = self.pattern()?;
+        let guard = if self.eat("where") {
+            self.lines();
+            // The top-level arrow belongs to the arm, including after a bare
+            // boolean name. Parenthesized expressions use the full parser.
+            Some(self.infix(1, false)?)
+        } else {
+            None
+        };
+        self.need("=>")?;
+        self.lines();
+        Ok((pat, guard))
     }
     fn match_expr(&mut self) -> Result<E> {
         let subject =
@@ -300,37 +364,16 @@ impl Parser {
             return Err(self.error("expected at least one match arm"));
         }
         while !self.eat("}") {
-            let pat = self.pattern()?;
-            self.need("=>")?;
-            self.lines();
+            let (pat, guard) = self.arm_head()?;
             let body = self.body()?;
             self.lines();
             self.need(";")?;
             self.lines();
-            arms.push((pat, body));
+            arms.push(Arm(pat, body, guard));
         }
         Ok(E::Match(subject, arms))
     }
-    fn graph(&mut self, directed: bool) -> Result<E> {
-        self.need("{")?;
-        self.lines();
-        let mut edges = vec![];
-        while !self.eat("}") {
-            let from = self.expr()?;
-            let to = if self.eat(if directed { "->" } else { "--" }) {
-                self.lines();
-                Some(self.expr()?)
-            } else {
-                None
-            };
-            self.lines();
-            self.need(";")?;
-            self.lines();
-            edges.push((from, to));
-        }
-        Ok(E::Graph { directed, edges })
-    }
-    fn name_or_query(&mut self, name: String, header: bool) -> Result<E> {
+    fn name_or_query(&mut self, name: String, header: bool, start: usize) -> Result<E> {
         let saved = self.at;
         if matches!(name.as_str(), "any" | "all" | "count") {
             if let Ok(pat) = self.pattern() {
@@ -339,13 +382,19 @@ impl Parser {
                     let domain = self.expr()?;
                     self.need("where")?;
                     let filter = self.expression(header)?;
-                    return Ok(E::Query {
-                        op: name,
+                    let op = match name.as_str() {
+                        "any" => Query::Any,
+                        "all" => Query::All,
+                        _ => Query::Count,
+                    };
+                    return Ok(lower_query(
+                        start,
+                        self.end(),
+                        op,
                         pat,
-                        domain: Box::new(domain),
-                        filter: Some(Box::new(filter)),
-                        term: None,
-                    });
+                        domain,
+                        Some(filter),
+                    ));
                 }
             }
         } else if name == "sum" && self.sum_query_ahead() {
@@ -356,17 +405,18 @@ impl Parser {
             self.lines();
             let domain = self.expression(header)?;
             let filter = if self.eat("where") {
-                Some(Box::new(self.expression(header)?))
+                Some(self.expression(header)?)
             } else {
                 None
             };
-            return Ok(E::Query {
-                op: name,
+            return Ok(lower_query(
+                start,
+                self.end(),
+                Query::Sum(term),
                 pat,
-                domain: Box::new(domain),
+                domain,
                 filter,
-                term: Some(Box::new(term)),
-            });
+            ));
         }
         self.at = saved;
         Ok(E::Name(name))

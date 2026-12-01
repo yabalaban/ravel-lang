@@ -49,7 +49,7 @@ def check_ide(page, base):
     files.get_by_role("button", name="New file", exact=True).click()
     files.get_by_role("textbox", name="File path").fill("math.rl")
     files.get_by_role("button", name="Add file", exact=True).click()
-    helper = "export fn twice(value: Int) -> Int {\n    let doubled = value * 2\n    return doubled\n}"
+    helper = "export fn twice(_ value: Int) -> Int {\n    let doubled = value * 2\n    return doubled\n}"
     editor.fill(helper)
     expect(files.locator(".editor-highlight .tok-keyword").first).to_be_attached()
     breakpoint = files.locator('.editor-line[data-line="2"]')
@@ -62,12 +62,12 @@ def check_ide(page, base):
     expect(editor).to_have_value("42")
     files.get_by_role("button", name="main.rl", exact=True).click()
 
-    editor.fill("gramm")
+    editor.fill("patt")
     editor.press("End")
     editor.press("Control+Space")
-    expect(files.get_by_role("option", name="grammar", exact=True)).to_be_visible()
+    expect(files.get_by_role("option", name="pattern", exact=True)).to_be_visible()
     editor.press("Tab")
-    expect(editor).to_have_value("grammar")
+    expect(editor).to_have_value("pattern")
 
     check_completion(page, editor)
 
