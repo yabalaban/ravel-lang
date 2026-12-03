@@ -169,6 +169,13 @@ struct Decl {
     variants: Map<String, Vec<Y>>,
 }
 
+struct TypeDeclaration<'a> {
+    id: String,
+    span: Range,
+    params: &'a [String],
+    definition: &'a TypeDef,
+}
+
 struct DeferredFunction {
     statement: Stmt,
     depth: usize,

@@ -1,14 +1,30 @@
 use super::*;
 
+impl Decl {
+    fn members(&self) -> impl Iterator<Item = &Y> {
+        self.fields
+            .iter()
+            .flat_map(|fs| fs.values())
+            .chain(self.variants.values().flatten())
+    }
+}
+
 impl Y {
+    // Structural walks include function results after their arguments.
+    fn children(&self) -> impl Iterator<Item = &Y> {
+        let (args, fields, result): (&[Y], _, _) = match self {
+            Y::Named(_, args) | Y::Tuple(args) => (args, None, None),
+            Y::Fn(args, result, _) => (args, None, Some(result.as_ref())),
+            Y::Record(fields) => (&[], Some(fields), None),
+            Y::Var(_) | Y::Never => (&[], None, None),
+        };
+        args.iter()
+            .chain(fields.into_iter().flat_map(|fs| fs.values()))
+            .chain(result)
+    }
     pub(super) fn contains_type_argument(&self, ty: &Y) -> bool {
-        let contains = |child: &Y| child == ty || child.contains_type_argument(ty);
-        match self {
-            Y::Named(_, args) | Y::Tuple(args) => args.iter().any(contains),
-            Y::Record(fields) => fields.values().any(contains),
-            Y::Fn(args, out, _) => contains(out) || args.iter().any(contains),
-            _ => false,
-        }
+        self.children()
+            .any(|child| child == ty || child.contains_type_argument(ty))
     }
 
     fn map_vars(&self, f: &mut impl FnMut(Id) -> Y) -> Y {
@@ -51,12 +67,7 @@ impl Cx<'_> {
                 Some(t) => self.visit_free(t, visit),
                 None => visit(*v),
             },
-            Y::Tuple(ts) | Y::Named(_, ts) => ts.iter().for_each(|t| self.visit_free(t, visit)),
-            Y::Record(fs) => fs.values().for_each(|t| self.visit_free(t, visit)),
-            Y::Fn(ts, out, _) => {
-                ts.iter().for_each(|t| self.visit_free(t, visit));
-                self.visit_free(out, visit);
-            }
+            _ => ty.children().for_each(|t| self.visit_free(t, visit)),
         }
     }
 
@@ -329,45 +340,28 @@ impl Cx<'_> {
     /// Collect the hashability obligations of an application without expanding
     /// recursive types. Nominal declarations carry their inferred obligations
     /// on their formal parameters, including obligations from other modules.
-    pub(super) fn storage_bounds(&mut self, ty: &Y, span: Range) {
-        match ty {
-            Y::Named(n, args) => {
-                if n == "OrderedMap" {
-                    self.require(span, Check::Key, vec![args[0].clone()]);
-                }
-                if let Some(decl) = self.decls.get(n) {
-                    let keys = decl
-                        .vars
-                        .iter()
-                        .zip(args)
-                        .filter(|(v, _)| decl.key_params.contains(v))
-                        .map(|(_, arg)| arg.clone())
-                        .collect::<Vec<_>>();
-                    for key in keys {
-                        self.require(span, Check::Key, vec![key]);
+    fn collect_keys(&self, ty: &Y, keys: &mut Vec<Y>) {
+        if let Y::Named(n, args) = ty {
+            if n == "OrderedMap" {
+                keys.push(args[0].clone());
+            }
+            if let Some(decl) = self.decls.get(n) {
+                for (v, arg) in decl.vars.iter().zip(args) {
+                    if decl.key_params.contains(v) {
+                        keys.push(arg.clone());
                     }
                 }
-                for arg in args {
-                    self.storage_bounds(arg, span);
-                }
             }
-            Y::Fn(args, result, _) => {
-                for arg in args {
-                    self.storage_bounds(arg, span);
-                }
-                self.storage_bounds(result, span);
-            }
-            Y::Tuple(items) => {
-                for item in items {
-                    self.storage_bounds(item, span);
-                }
-            }
-            Y::Record(fields) => {
-                for item in fields.values() {
-                    self.storage_bounds(item, span);
-                }
-            }
-            Y::Var(_) | Y::Never => {}
+        }
+        for child in ty.children() {
+            self.collect_keys(child, keys);
+        }
+    }
+    pub(super) fn storage_bounds(&mut self, ty: &Y, span: Range) {
+        let mut keys = Vec::new();
+        self.collect_keys(ty, &mut keys);
+        for key in keys {
+            self.require(span, Check::Key, vec![key]);
         }
     }
     pub(super) fn annotation(&mut self, node: &Ty) -> Result<Y> {
@@ -379,7 +373,7 @@ impl Cx<'_> {
     // Find the parameters that actually contribute a value to each nominal
     // representation. Recursive declarations can forward a parameter through
     // one another, so propagate until no declaration gains a represented slot.
-    pub(super) fn infer_represented_parameters(&mut self, declarations: &[(String, Range)]) {
+    pub(super) fn infer_represented_parameters(&mut self, declarations: &[TypeDeclaration<'_>]) {
         fn visit(t: &Y, decls: &Map<String, Decl>, vars: &mut Set<Id>) {
             match t {
                 Y::Var(id) => {
@@ -390,30 +384,19 @@ impl Cx<'_> {
                         visit(&args[*i], decls, vars);
                     }
                 }
-                Y::Named(_, args) | Y::Tuple(args) => {
-                    for arg in args {
-                        visit(arg, decls, vars);
-                    }
-                }
-                Y::Record(fields) => {
-                    for field in fields.values() {
-                        visit(field, decls, vars);
-                    }
-                }
                 Y::Fn(..) | Y::Never => {}
+                _ => t.children().for_each(|arg| visit(arg, decls, vars)),
             }
         }
         loop {
             let mut changed = false;
-            for (name, _) in declarations {
+            for TypeDeclaration { id: name, .. } in declarations {
                 let decl = &self.decls[name];
+                if decl.vars.len() == decl.represented.len() {
+                    continue;
+                }
                 let mut used = Set::new();
-                for ty in decl
-                    .fields
-                    .iter()
-                    .flat_map(|fs| fs.values())
-                    .chain(decl.variants.values().flatten())
-                {
+                for ty in decl.members() {
                     visit(ty, &self.decls, &mut used);
                 }
                 let slots = decl
@@ -435,22 +418,24 @@ impl Cx<'_> {
     /// A field in A<T> may refer to B<T> before B's key constraint is
     /// discovered. Each pass only adds constraints, and the number of nominal
     /// parameters in a source bundle is finite.
-    pub(super) fn infer_key_parameters(&mut self, declarations: &[(String, Range)]) -> Result<()> {
+    pub(super) fn infer_key_parameters(
+        &mut self,
+        declarations: &[TypeDeclaration<'_>],
+    ) -> Result<()> {
         let surrounding = std::mem::take(&mut self.pending);
         loop {
             let mut changed = false;
-            for (name, span) in declarations {
+            for TypeDeclaration { id: name, span, .. } in declarations {
                 let decl = &self.decls[name];
-                let members = decl
-                    .fields
-                    .iter()
-                    .flat_map(|fs| fs.values())
-                    .chain(decl.variants.values().flatten())
-                    .chain(decl.alias.iter())
-                    .cloned()
-                    .collect::<Vec<_>>();
-                for member in &members {
-                    self.storage_bounds(member, *span);
+                let mut keys = Vec::new();
+                for member in decl.members().chain(&decl.alias) {
+                    self.collect_keys(member, &mut keys);
+                }
+                if keys.is_empty() {
+                    continue;
+                }
+                for key in keys {
+                    self.require(*span, Check::Key, vec![key]);
                 }
                 self.solve()?;
                 let residual = std::mem::take(&mut self.pending);
@@ -468,8 +453,11 @@ impl Cx<'_> {
             }
         }
         self.pending = surrounding;
-        for (name, span) in declarations {
+        for TypeDeclaration { id: name, span, .. } in declarations {
             let decl = &self.decls[name];
+            if decl.key_params.is_empty() || decl.variants.is_empty() {
+                continue;
+            }
             let obligations = decl
                 .key_params
                 .iter()
@@ -743,7 +731,6 @@ impl Cx<'_> {
         Ok(true)
     }
     fn data_cap(&mut self, t: &Y, kind: &Check, s: Range, seen: &mut Set<String>) -> Result<()> {
-        let mut children = vec![];
         match t {
             Y::Never => return Ok(()),
             Y::Var(_) => {
@@ -753,8 +740,7 @@ impl Cx<'_> {
             Y::Fn(..) => {
                 return Err(self.error(s, "type", format!("functions cannot be used for {kind:?}")))
             }
-            Y::Tuple(a) => children = a.clone(),
-            Y::Record(fs) => children.extend(fs.values().cloned()),
+            Y::Tuple(_) | Y::Record(_) => {}
             Y::Named(n, a) => {
                 // The scalar sequence, including the empty sequence, is hashable.
                 if n == TEXT_TYPE {
@@ -772,27 +758,25 @@ impl Cx<'_> {
                     return Err(self.error(s, "type", format!("{t} is not hashable")));
                 }
                 if let Some(d) = self.decls.get(n) {
-                    let represented = d.represented.clone();
-                    for index in represented {
-                        self.data_cap(&a[index], kind, s, &mut seen.clone())?;
+                    // Check each application, including repeated occurrences with
+                    // different arguments. Only the erased body is shared.
+                    for index in d.represented.clone() {
+                        self.data_cap(&a[index], kind, s, seen)?;
                     }
-                    if !seen.insert(n.clone()) {
-                        return Ok(());
+                    if seen.insert(n.clone()) {
+                        let d = &self.decls[n];
+                        let sub = d.vars.iter().map(|v| (*v, Y::Never)).collect();
+                        let members = d.members().map(|t| t.replace(&sub)).collect::<Vec<_>>();
+                        for member in &members {
+                            self.data_cap(member, kind, s, seen)?;
+                        }
                     }
-                    let d = &self.decls[n];
-                    let sub = d.vars.iter().map(|v| (*v, Y::Never)).collect();
-                    if let Some(fs) = &d.fields {
-                        children.extend(fs.values().map(|t| t.replace(&sub)));
-                    } else {
-                        children.extend(d.variants.values().flatten().map(|t| t.replace(&sub)));
-                    }
-                } else {
-                    children = a.clone();
+                    return Ok(());
                 }
             }
         }
-        for c in &children {
-            self.data_cap(c, kind, s, &mut seen.clone())?;
+        for child in t.children() {
+            self.data_cap(child, kind, s, seen)?;
         }
         Ok(())
     }

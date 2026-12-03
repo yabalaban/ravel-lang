@@ -99,7 +99,7 @@ struct Machine<'a, 'program> {
     input: Rc<Input>,
 }
 
-impl Machine<'_, '_> {
+impl<'program> Machine<'_, 'program> {
     fn next(&self, start: usize, limit: usize) -> usize {
         start
             + self.input.text[start..limit]
@@ -173,7 +173,7 @@ impl Machine<'_, '_> {
 
     fn rules(
         &mut self,
-        rules: &[Rule],
+        rules: &'program [Rule],
         env: &Env,
         start: usize,
         limit: usize,
@@ -208,7 +208,7 @@ impl Machine<'_, '_> {
     fn sequence(
         &mut self,
         env: &Env,
-        seq: &Seq,
+        seq: &'program Seq,
         start: usize,
         limit: usize,
         whole: bool,
@@ -259,7 +259,7 @@ impl Machine<'_, '_> {
     fn term(
         &mut self,
         env: &Env,
-        term: &Term,
+        term: &'program Term,
         start: usize,
         limit: usize,
         whole: bool,
@@ -396,10 +396,10 @@ impl Cursor {
 
 /// A compiled clause list is a closure with the same calling convention as
 /// a driver written in Ravel. Only mismatches participate in backtracking.
-pub(crate) fn run_rules(
-    ctx: &mut Context<'_>,
+pub(crate) fn run_rules<'program>(
+    ctx: &mut Context<'program>,
     env: &Env,
-    rules: &[Rule],
+    rules: &'program [Rule],
     args: &[Value],
     site: Range,
 ) -> EvalResult<Value> {
@@ -528,7 +528,7 @@ pub fn attempt(
     whole: bool,
     callsite: Range,
 ) -> EvalResult<(usize, Option<Value>)> {
-    let (module, site) = driver.pattern_site().unwrap_or((&ctx.path, callsite));
+    let (module, site) = driver.pattern_site(ctx).unwrap_or((&ctx.path, callsite));
     let module = module.to_owned();
     let caller = std::mem::replace(&mut ctx.path, module);
     let result = (|| {

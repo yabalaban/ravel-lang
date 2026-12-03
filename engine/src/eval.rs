@@ -28,6 +28,7 @@ struct Frame {
     lifetime: lifetime::Lifetime,
     fixed: std::cell::Cell<bool>,
     prelude_exports: std::cell::Cell<bool>,
+    snapshot: RefCell<std::rc::Weak<Frame>>,
     pending: RefCell<BTreeMap<String, Binding>>,
     parent: Option<Env>,
     names: RefCell<BTreeMap<String, Binding>>,
@@ -52,8 +53,9 @@ impl Binding {
     }
 }
 impl Env {
-    pub fn child(&self) -> Self {
-        self.nested()
+    fn install(&self, name: &str, binding: Binding) {
+        *self.0.snapshot.borrow_mut() = std::rc::Weak::new();
+        self.0.names.borrow_mut().insert(name.to_owned(), binding);
     }
     fn lookup(&self, name: &str) -> Option<Binding> {
         self.0
@@ -74,20 +76,18 @@ impl Env {
             .remove(name)
             .unwrap_or_else(|| Binding::vacant(mutable));
         *binding.cell.borrow_mut() = value;
-        self.0.names.borrow_mut().insert(name.to_owned(), binding);
+        self.install(name, binding);
     }
-    fn reserve(&self, name: &str, mutable: bool, visible: bool) -> Binding {
+    fn reserve(&self, name: &str, mutable: bool, visible: &Env) {
         let b = Binding::vacant(mutable);
         self.0
             .pending
             .borrow_mut()
             .insert(name.to_owned(), b.clone());
-        if visible {
-            self.0.names.borrow_mut().insert(name.to_owned(), b.clone());
-        }
-        b
+        visible.install(name, b);
     }
     fn import_checked(&self, names: &std::collections::BTreeSet<String>, source: &Self) {
+        debug_assert!(self.0.fixed.get());
         let mut values = self.0.names.borrow_mut();
         for name in names {
             values.insert(name.clone(), source.lookup(name).expect("checked value binding"));
@@ -97,18 +97,16 @@ impl Env {
 
 #[derive(Clone)]
 pub struct Function {
-    body: FunctionBody,
+    code: usize,
     defaults: RefCell<BTreeMap<usize, Value>>,
     env: Env,
     path: String,
 }
-#[derive(Clone)]
-enum FunctionBody {
-    // Top-level declarations live in the immutable program for the whole run.
-    Declared(usize),
-    Lambda(Vec<Param>, Block),
-    Match(Vec<Arm>, Range),
-    Pattern(Vec<Rule>, Range),
+#[derive(Clone, Copy)]
+enum FunctionBody<'a> {
+    Lambda(&'a [Param], &'a Block),
+    Match(&'a Vec<Arm>, Range),
+    Pattern(&'a Vec<Rule>, Range),
 }
 
 impl Value {
@@ -119,10 +117,10 @@ impl Value {
         }
     }
 
-    pub(crate) fn pattern_site(&self) -> Option<(&str, Range)> {
+    pub(crate) fn pattern_site(&self, ctx: &Context<'_>) -> Option<(&str, Range)> {
         if let Value::Fn(f) = self {
-            if let FunctionBody::Pattern(_, site) = &f.body {
-                return Some((&f.path, *site));
+            if let Some(FunctionBody::Pattern(_, site)) = ctx.body(f) {
+                return Some((&f.path, site));
             }
         }
         None
@@ -225,6 +223,8 @@ pub struct Context<'a> {
     pub path: String,
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<Observer<'a>>,
+    heap: Rc<lifetime::ScopeHeap>,
+    code: IndexMap<*const (), FunctionBody<'a>>,
     extensions: Vec<Value>,
     parts: Vec<Json>,
 }
@@ -260,6 +260,8 @@ fn run_inner<'a>(
         program,
         path: program.entry.clone(),
         resource,
+        heap: heap.clone(),
+        code: IndexMap::new(),
         extensions: vec![
             Value::Uninitialized;
             program.layouts.values().map(|m| m.extensions.len()).sum()
@@ -311,20 +313,27 @@ impl<'a> Context<'a> {
             Err(self.error(span, "type", "condition requires Bool").into())
         }
     }
-    fn function(&self, body: FunctionBody, env: &Env) -> Value {
+    fn function(&mut self, body: FunctionBody<'a>, env: &Env) -> Value {
+        // The Vec headers, including empty ones, are distinct live objects in
+        // the borrowed program. Generated nodes can share a source span.
+        let key = match body {
+            FunctionBody::Lambda(_, b) => std::ptr::from_ref(b).cast(),
+            FunctionBody::Match(a, _) => std::ptr::from_ref(a).cast(),
+            FunctionBody::Pattern(r, _) => std::ptr::from_ref(r).cast(),
+        };
+        let (code, _) = self.code.insert_full(key, body);
         Value::Fn(Rc::new(Function {
-            body,
+            code,
             defaults: RefCell::new(BTreeMap::new()),
             env: env.capture(),
             path: self.path.clone(),
         }))
     }
-    fn scoped(&mut self, stmts: &Block, env: &Env) -> EvalResult<Value> {
-        let result = self.block(stmts, env);
-        env.release_local_cycle();
-        result
+    fn body(&self, f: &Function) -> Option<FunctionBody<'a>> {
+        // Native observers can retain and rebind values across runs.
+        f.env.belongs_to(&self.heap).then(|| self.code[f.code])
     }
-    fn block(&mut self, stmts: &Block, env: &Env) -> EvalResult<Value> {
+    fn block(&mut self, stmts: &'a Block, env: &Env) -> EvalResult<Value> {
         self.declarations(stmts, env);
         let mut last = Value::Unit;
         for stmt in stmts {
@@ -332,12 +341,15 @@ impl<'a> Context<'a> {
         }
         Ok(last)
     }
-    fn declarations(&mut self, stmts: &Block, env: &Env) {
+    fn declarations(&mut self, stmts: &'a Block, env: &Env) {
         // A module's bindings have stable identities, even before their
         // initializers execute. In a local block only function names are hoisted.
         let module = env.0.fixed.get();
-        let function_block = stmts.iter().any(|s| matches!(s.unexported().kind, S::Fn { .. }));
-        if !function_block && !module {
+        if !module
+            && !stmts
+                .iter()
+                .any(|s| matches!(s.unexported().kind, S::Fn { .. }))
+        {
             return;
         }
         for stmt in stmts {
@@ -346,9 +358,7 @@ impl<'a> Context<'a> {
                     name,
                     extension: false,
                     ..
-                } => {
-                    env.reserve(name, false, true);
-                }
+                } if !module => env.reserve(name, false, env),
                 S::Type(name, _, TypeDef::Variant(ctors)) => {
                     let id = format!("{}::{name}", self.path);
                     for (tag, args) in ctors {
@@ -368,22 +378,12 @@ impl<'a> Context<'a> {
         } else {
             env.snapshot().child()
         };
-        for (index, stmt) in stmts.iter().enumerate() {
+        for stmt in stmts {
             match &stmt.unexported().kind {
                 S::Let(p, ..) | S::Expect(p, _) => {
-                    p.visit_bindings(false, &mut |n, _| {
-                        let b = env.reserve(n, false, module);
-                        if !module {
-                            visible.0.names.borrow_mut().insert(n.to_owned(), b);
-                        }
-                    });
+                    p.visit_bindings(false, &mut |n, _| env.reserve(n, false, &visible));
                 }
-                S::Var(n, _, _) => {
-                    let b = env.reserve(n, true, module);
-                    if !module {
-                        visible.0.names.borrow_mut().insert(n.clone(), b);
-                    }
-                }
+                S::Var(n, _, _) => env.reserve(n, true, &visible),
                 S::Fn {
                     name,
                     params,
@@ -391,12 +391,7 @@ impl<'a> Context<'a> {
                     extension,
                     ..
                 } => {
-                    let code = if module {
-                        FunctionBody::Declared(index)
-                    } else {
-                        FunctionBody::Lambda(params.clone(), body.clone())
-                    };
-                    let f = self.function(code, &visible);
+                    let f = self.function(FunctionBody::Lambda(params, body), &visible);
                     if *extension {
                         let slot = self.program.layouts[&self.path].extensions[name];
                         self.extensions[slot] = f;
@@ -434,7 +429,7 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    fn stmt(&mut self, s: &Stmt, env: &Env) -> EvalResult<Value> {
+    fn stmt(&mut self, s: &'a Stmt, env: &Env) -> EvalResult<Value> {
         self.observe(s, env)?;
         match &s.kind {
             S::Export(s) => return self.stmt(s, env),
@@ -496,7 +491,7 @@ impl<'a> Context<'a> {
                 if !matched {
                     break;
                 }
-                match self.scoped(body, &scope) {
+                match self.block(body, &scope) {
                     Err(Signal::Break) => break,
                     Err(Signal::Continue) => {}
                     result => {
@@ -533,7 +528,7 @@ impl<'a> Context<'a> {
                             return Err(self.no_match(pat.span, &v));
                         }
                     }
-                    match self.scoped(body, &scope) {
+                    match self.block(body, &scope) {
                         Err(Signal::Leave(id)) if *target == Some(id) => break,
                         Err(Signal::Break) if target.is_none() => break,
                         Err(Signal::Continue) if target.is_none() => continue,
@@ -666,7 +661,7 @@ impl<'a> Context<'a> {
         }
         Ok(true)
     }
-    fn arms(&mut self, arms: &[Arm], v: &Value, env: &Env, span: Range) -> EvalResult<Value> {
+    fn arms(&mut self, arms: &'a [Arm], v: &Value, env: &Env, span: Range) -> EvalResult<Value> {
         for Arm(pat, body, guard) in arms {
             let scope = env.child();
             if !self.bind_pattern(pat, v, &scope)? {
@@ -678,7 +673,7 @@ impl<'a> Context<'a> {
                     continue;
                 }
             }
-            return self.scoped(body, &scope);
+            return self.block(body, &scope);
         }
         Err(self.no_match(span, v))
     }
@@ -746,17 +741,13 @@ impl<'a> Context<'a> {
         }
     }
     fn invoke(&mut self, f: &Function, args: Vec<Value>, site: Range) -> EvalResult<Value> {
-        let (params, body) = match &f.body {
-            FunctionBody::Declared(i) => {
-                let stmt = self.program.modules[&f.path].body[*i].unexported();
-                let S::Fn { params, body, .. } = &stmt.kind else {
-                    unreachable!("checked function")
-                };
-                (params, body)
-            }
+        let code = self
+            .body(f)
+            .ok_or_else(|| self.error(site, "requirement", "function belongs to another run"))?;
+        let (params, body) = match code {
             FunctionBody::Lambda(params, body) => (params, body),
             FunctionBody::Match(arms, span) if args.len() == 1 => {
-                return self.arms(arms, &args[0], &f.env.child(), *span);
+                return self.arms(arms, &args[0], &f.env.child(), span);
             }
             FunctionBody::Pattern(rules, _) => {
                 return crate::grammar::run_rules(self, &f.env, rules, &args, site);
@@ -770,9 +761,9 @@ impl<'a> Context<'a> {
         for (param, arg) in params.iter().zip(args) {
             self.must_bind(&param.pattern, arg, &scope)?;
         }
-        self.scoped(body, &scope)
+        self.block(body, &scope)
     }
-    pub fn eval(&mut self, e: &Expr, env: &Env) -> EvalResult<Value> {
+    pub fn eval(&mut self, e: &'a Expr, env: &Env) -> EvalResult<Value> {
         let site = e.span;
         Ok(match &e.kind {
             E::Lit(l) => literal(l),
@@ -865,30 +856,30 @@ impl<'a> Context<'a> {
                     },
                 }
             }
-            E::Lambda(p, body) => self.function(FunctionBody::Lambda(p.clone(), body.clone()), env),
+            E::Lambda(p, body) => self.function(FunctionBody::Lambda(p, body), env),
             E::If(test, yes, no) => {
                 let cond = self.eval(test, env)?;
                 if self.require_bool(cond, test.span)? {
-                    let v = self.scoped(yes, &env.child())?;
+                    let v = self.block(yes, &env.child())?;
                     if no.is_some() {
                         v
                     } else {
                         Value::Unit
                     }
                 } else if let Some(body) = no {
-                    self.scoped(body, &env.child())?
+                    self.block(body, &env.child())?
                 } else {
                     Value::Unit
                 }
             }
-            E::Block(body) => self.scoped(body, &env.child())?,
-            E::Match(None, arms) => self.function(FunctionBody::Match(arms.clone(), site), env),
+            E::Block(body) => self.block(body, &env.child())?,
+            E::Match(None, arms) => self.function(FunctionBody::Match(arms, site), env),
             E::Match(Some(subject), arms) => {
                 let v = self.eval(subject, env)?;
                 self.arms(arms, &v, env, site)?
             }
             E::Grammar(rules) => {
-                let run = self.function(FunctionBody::Pattern(rules.clone(), site), env);
+                let run = self.function(FunctionBody::Pattern(rules, site), env);
                 Value::Record(
                     Some(crate::PATTERN_TYPE.into()),
                     BTreeMap::from([("run".into(), run)]),
@@ -896,7 +887,7 @@ impl<'a> Context<'a> {
             }
         })
     }
-    fn eval_many(&mut self, xs: &[Expr], env: &Env) -> EvalResult<Vec<Value>> {
+    fn eval_many(&mut self, xs: &'a [Expr], env: &Env) -> EvalResult<Vec<Value>> {
         xs.iter().map(|x| self.eval(x, env)).collect()
     }
     fn arrange_arguments(

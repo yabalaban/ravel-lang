@@ -29,6 +29,20 @@ fn main() {
         .map(|i| format!("let x{i} = {i}\n"))
         .collect::<String>();
     measure("compile 2k bindings", || compile(&declarations));
+    let types = (0..500)
+        .map(|i| format!("type Row{i}<T> = {{ item:T }}\ntype Alias{i}<T> = alias Row{i}<T>\n"))
+        .collect::<String>();
+    measure("compile 1k types", || compile(&types));
+    // A linearly sized type graph with two references to each earlier level.
+    let mut graph = String::from("type Row0 = { n:Int }\n");
+    for i in 1..=20 {
+        let prev = i - 1;
+        graph.push_str(&format!("type Row{i} = {{ a:Row{prev}, b:Row{prev} }}\n"));
+        if i == 16 || i == 20 {
+            let source = format!("{graph}fn equal(_ x:Row{i}) {{ x == x }}");
+            measure(&format!("compile shared {i}"), || compile(&source));
+        }
+    }
     let run = |name: &str, source: &str, input: String, expected: i64| {
         let program = compile(source);
         let resources = Files::from([("input".into(), input)]);
@@ -59,6 +73,31 @@ let saved = a.add"#;
             9_000_000,
         );
     }
+    run(
+        "escaping closures",
+        "let fs = collect { for i in 0..1500 { yield { x => i + x } } }\npart 1 = sum f(1) for f in fs",
+        String::new(),
+        1_125_750,
+    );
+    let locals = (0..128)
+        .map(|i| format!("let v{i} = {i}\n"))
+        .collect::<String>();
+    let shared = format!(
+        r#"fn many() {{
+{locals}
+collect {{ for i in 0..1000 {{ yield {{ x => i + x + v0 + v127 }} }} }}
+}}
+part 1 = sum f(1) for f in many()"#
+    );
+    run("wide outer scope", &shared, String::new(), 627_500);
+    let cases = (0..64)
+        .map(|i| format!("if x == {i} {{ return base + {i} }}\n"))
+        .collect::<String>();
+    let factory = format!(
+        r#"fn make(_ base:Int) {{ {{ x => {cases} base + x }} }}
+part 1 = sum make(i)(1) for i in 0..1500"#
+    );
+    run("closure factory", &factory, String::new(), 1_125_750);
     run("range sum", sum, String::new(), 49995000);
     run(
         "parse lines",

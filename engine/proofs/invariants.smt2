@@ -112,3 +112,65 @@
 (assert (not (agrees moved written (+ step 1) j)))
 (check-sat)
 (pop)
+
+; check/inference.rs data_cap. A node is a nominal declaration after erasing
+; its parameters. The frontier contains bodies whose outgoing edges remain
+; to be traversed, including unfinished recursive calls. Discovered nodes
+; are exactly the union of the frontier and completed nodes.
+(declare-fun completed (Int) Bool)
+(declare-fun frontier (Int) Bool)
+(declare-fun member-edge (Int Int) Bool)
+(declare-fun reachable (Int) Bool)
+(declare-const current Int)
+(declare-const u Int)
+(declare-const v Int)
+(define-fun discovered ((n Int)) Bool (or (completed n) (frontier n)))
+(define-fun completed-next ((n Int)) Bool (or (completed n) (= n current)))
+(define-fun frontier-next ((n Int)) Bool
+  (and (not (completed-next n)) (or (frontier n) (member-edge current n))))
+(define-fun discovered-next ((n Int)) Bool (or (completed-next n) (frontier-next n)))
+(push)
+(assert (frontier current))
+(assert (reachable current))
+(assert (=> (discovered v) (reachable v)))
+(assert (=> (member-edge current v) (reachable v)))
+(assert (=> (and (completed u) (member-edge u v)) (discovered v)))
+; Completing one node cannot forget a discovery, invent an unreachable
+; node, or leave an undiscovered edge from any completed node.
+(assert (or (and (discovered v) (not (discovered-next v)))
+            (and (discovered-next v) (not (reachable v)))
+            (and (completed-next u) (member-edge u v) (not (discovered-next v)))))
+(check-sat)
+(pop)
+
+; eval/lifetime.rs. A snapshot freezes the local name-to-cell map. The parent
+; is a frame identity, so both lookups read its current binding for the query.
+; This also covers module frames with cells initialized after capture.
+(declare-const local-names (Array Int Int))
+(declare-const parent-before Int)
+(declare-const parent-after Int)
+(declare-fun inherited (Int Int) Int)
+(declare-const queried-name Int)
+(declare-const installed-name Int)
+(declare-const installed-cell Int)
+(declare-const installed Bool)
+(declare-const cells (Array Int Int))
+(declare-const written-cell Int)
+(declare-const written-value Int)
+(define-fun lookup ((names (Array Int Int)) (parent Int)) Int
+  (ite (= (select names queried-name) (- 1)) (inherited parent queried-name)
+       (select names queried-name)))
+(define-fun names-after () (Array Int Int)
+  (ite installed (store local-names installed-name installed-cell) local-names))
+(define-fun reused () Bool (and (not installed) (= parent-before parent-after)))
+(define-fun captured-cell () Int (lookup local-names parent-before))
+(define-fun fresh-cell () Int (lookup names-after parent-after))
+(define-fun chosen-cell () Int (ite reused captured-cell fresh-cell))
+(define-fun cells-after () (Array Int Int) (store cells written-cell written-value))
+(push)
+(assert (or (distinct chosen-cell fresh-cell)
+            (distinct (select cells-after captured-cell)
+                      (ite (= captured-cell written-cell) written-value
+                           (select cells captured-cell)))))
+(check-sat)
+(pop)

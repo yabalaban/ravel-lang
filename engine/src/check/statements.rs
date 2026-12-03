@@ -175,10 +175,16 @@ impl Cx<'_> {
             }
         }
         self.layouts.insert(self.path.clone(), layout);
+        let mut definitions = Vec::new();
+        let mut aliases = Map::new();
+        let mut concepts = Vec::new();
         // Register every nominal identity before inspecting any field or payload.
         for st in &m.body {
             let host_visible = self.path == self.p.entry || matches!(st.kind, S::Export(_));
             let st = st.unexported();
+            if let S::Concept(name, params, members) = &st.kind {
+                concepts.push((name, params, members, st.span));
+            }
             if let S::Type(n, ps, def) = &st.kind {
                 if !upper(n)
                     || ps.iter().any(|p| !upper(p))
@@ -208,6 +214,15 @@ impl Cx<'_> {
                     self.require_opaque(&id, 0, st.span)?;
                 }
                 self.add_type(n, id.clone(), st.span)?;
+                definitions.push(TypeDeclaration {
+                    id: id.clone(),
+                    span: st.span,
+                    params: ps,
+                    definition: def,
+                });
+                if let TypeDef::Alias(rhs) = def {
+                    aliases.insert(n.as_str(), (ps.as_slice(), rhs));
+                }
                 let vars = ps
                     .iter()
                     .map(|_| {
@@ -233,69 +248,58 @@ impl Cx<'_> {
                 );
             }
         }
-        self.resolve_aliases(m)?;
-        for st in &m.body {
-            let st = st.unexported();
-            if let S::Type(n, ps, def) = &st.kind {
-                let id = self.typename(n).unwrap();
-                let vs = self.decls[&id].vars.clone();
-                let params = ps
-                    .iter()
-                    .cloned()
-                    .zip(vs.iter().copied().map(Y::Var))
-                    .collect();
-                match def {
-                    TypeDef::Opaque => {}
-                    TypeDef::Alias(_) => {}
-                    TypeDef::Record(fs) | TypeDef::OpaqueRecord(fs) => {
-                        let fields = self.declared_fields(fs, Some(&params))?;
-                        self.decls.get_mut(&id).unwrap().fields = Some(fields);
-                    }
-                    TypeDef::Variant(cs) => {
-                        for (c, a) in cs {
-                            if !upper(c) {
-                                return Err(self.error(
-                                    st.span,
-                                    "type",
-                                    "constructors must begin with an uppercase letter",
-                                ));
-                            }
-                            let args = a
-                                .iter()
-                                .map(|t| self.translate(t, Some(&params)))
-                                .collect::<Result<Vec<_>>>()?;
-                            let t = app(&id, vs.iter().copied().map(Y::Var).collect());
-                            let t = if args.is_empty() {
-                                t
-                            } else {
-                                fun(args.clone(), t)
-                            };
-                            let mut b = Binding::new(t);
-                            b.vars = vs.iter().copied().collect();
-                            self.define(c, b, st.span)?;
-                            self.decls
-                                .get_mut(&id)
-                                .unwrap()
-                                .variants
-                                .insert(c.clone(), args);
+        self.resolve_aliases(&aliases)?;
+        for TypeDeclaration {
+            id,
+            span,
+            params,
+            definition,
+        } in &definitions
+        {
+            let vs = self.decls[id].vars.clone();
+            let params = params
+                .iter()
+                .cloned()
+                .zip(vs.iter().copied().map(Y::Var))
+                .collect();
+            match definition {
+                TypeDef::Opaque | TypeDef::Alias(_) => {}
+                TypeDef::Record(fs) | TypeDef::OpaqueRecord(fs) => {
+                    let fields = self.declared_fields(fs, Some(&params))?;
+                    self.decls.get_mut(id).unwrap().fields = Some(fields);
+                }
+                TypeDef::Variant(cs) => {
+                    for (c, a) in cs {
+                        if !upper(c) {
+                            return Err(self.error(
+                                *span,
+                                "type",
+                                "constructors must begin with an uppercase letter",
+                            ));
                         }
+                        let args = a
+                            .iter()
+                            .map(|t| self.translate(t, Some(&params)))
+                            .collect::<Result<Vec<_>>>()?;
+                        let t = app(id, vs.iter().copied().map(Y::Var).collect());
+                        let t = if args.is_empty() {
+                            t
+                        } else {
+                            fun(args.clone(), t)
+                        };
+                        let mut b = Binding::new(t);
+                        b.vars = vs.iter().copied().collect();
+                        self.define(c, b, *span)?;
+                        self.decls
+                            .get_mut(id)
+                            .unwrap()
+                            .variants
+                            .insert(c.clone(), args);
                     }
                 }
             }
         }
-        let nominal_declarations = m
-            .body
-            .iter()
-            .filter_map(|top| {
-                let st = top.unexported();
-                if let S::Type(name, _, _) = &st.kind {
-                    Some((self.typename(name).unwrap(), st.span))
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        for (id, site) in &nominal_declarations {
+        for TypeDeclaration { id, span: site, .. } in &definitions {
             if id == crate::PATTERN_TYPE {
                 self.require_pattern(*site)?;
             }
@@ -303,13 +307,10 @@ impl Cx<'_> {
                 self.text_type(*site)?;
             }
         }
-        self.infer_represented_parameters(&nominal_declarations);
-        self.infer_key_parameters(&nominal_declarations)?;
-        for top in &m.body {
-            let st = top.unexported();
-            if let S::Concept(name, params, members) = &st.kind {
-                self.define_concept(name, params, members, st.span)?;
-            }
+        self.infer_represented_parameters(&definitions);
+        self.infer_key_parameters(&definitions)?;
+        for (name, params, members, span) in concepts {
+            self.define_concept(name, params, members, span)?;
         }
         for st in &m.body {
             let st = st.unexported();

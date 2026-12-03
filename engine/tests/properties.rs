@@ -1029,3 +1029,109 @@ part 3 = plain()(3)"#
         }
     }
 }
+
+#[test]
+fn closure_factories_share_code_but_keep_distinct_defaults_and_cells() {
+    for (a, b) in [(1, 2), (2, 1), (-5, 7), (0, 3), (8, 8)] {
+        let src = format!(
+            r#"
+fn make(_ seed:Int) {{
+    var value = seed
+    fn advance(step:Int=seed) {{ value += step; value }}
+    fn read() {{ value }}
+    ({{ () => advance() }}, {{ () => read() }})
+}}
+let (stepA, readA) = make({a})
+let (stepB, readB) = make({b})
+part 1 = (readA(), stepA(), readB(), stepB(), stepA(), readB(), readA())
+"#
+        );
+        let p = check(&src, &core());
+        let expected = [a, 2 * a, b, 2 * b, 3 * a, 2 * b, 3 * a].map(int);
+        for _ in 0..2 {
+            assert_eq!(
+                values(&p, &Files::new()),
+                vec![json!({"Tuple": expected})],
+                "{src}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_nominal_bodies_still_check_each_represented_argument() {
+    for depth in 0..=6 {
+        let mut graph = String::from("type Node0<T> = { item:T }\n");
+        for i in 1..=depth {
+            let prev = i - 1;
+            graph += &format!("type Node{i}<T> = {{ left:Node{prev}<T>, right:Node{prev}<T> }}\n");
+        }
+        for (operation, bad) in [("key", "Array<Int>"), ("eq", "fn(Int) -> Int")] {
+            for second in ["Int", bad] {
+                for (a, b) in [("Int", second), (second, "Int")] {
+                    let pair = format!("(Node{depth}<{a}>, Node{depth}<{b}>)");
+                    let use_site = if operation == "key" {
+                        format!("type Table = alias OrderedMap<{pair}, Int>")
+                    } else {
+                        format!("fn equal(_ x:{pair}) {{ x == x }}")
+                    };
+                    let src = format!("{graph}{use_site}");
+                    let result = compile(&src, &core());
+                    if second == bad {
+                        let err = result.expect_err("invalid represented argument");
+                        assert_eq!(err.code, "type", "{src}\n{err:?}");
+                        assert!(
+                            err.message.contains(if operation == "key" {
+                                "hashable"
+                            } else {
+                                "functions"
+                            }),
+                            "{src}\n{err:?}"
+                        );
+                    } else {
+                        result.unwrap_or_else(|err| panic!("{src}\n{err:?}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_closures_can_share_spans_without_sharing_code() {
+    use ravel_engine::ast::S;
+    for b in [-3, 0, 4, 8] {
+        let mut p = check(&format!("let f = {{ x => x + 1 }}\nlet g = {{ x => x + ({b}) }}\npart 1 = (f(7), g(7), f(7))"), &core());
+        for stmt in &mut p.modules.get_mut("main.rl").unwrap().body {
+            if let S::Let(_, _, e) = &mut stmt.kind {
+                e.generated = true;
+                e.span = [0, 1];
+            }
+        }
+        assert_eq!(
+            values(&p, &Files::new()),
+            vec![json!({"Tuple": [int(8),int(7+b),int(8)]})]
+        );
+    }
+}
+
+#[test]
+fn match_and_pattern_factories_keep_each_iterations_capture() {
+    let lib = standard_library();
+    for n in [1, 2, 7, 32] {
+        let src = format!(
+            r#"
+fn make(_ base:Int) {{
+    let select = match {{ 0 => base; _ => base + 1; }}
+    let parse = pattern {{ x=int => base + x; }}
+    {{ () => select(0) + "3".parse {{ parse }} + select(1) }}
+}}
+let fs = collect {{ for i in 0..{n} {{ yield make(i) }} }}
+part 1 = sum f() for f in fs
+"#
+        );
+        let p = check(&src, &lib);
+        let expected = int((0..n).map(|i| 3 * i + 4).sum::<i32>());
+        assert_eq!(values(&p, &Files::new()), vec![expected], "{src}");
+    }
+}

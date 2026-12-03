@@ -2,6 +2,52 @@
 
 Evidence for the engine changes since `191a6f7`. All programs here use the normal checker. The claims assume finite source bundles, well-formed UTF-8 and checked program images. Recursive algorithms also assume sufficient host stack and memory.
 
+## Sharing closure code and checking shared types
+
+This pass starts at `9ddfc72`. The evaluator stores one borrowed body for each function, lambda, match or pattern site reached in a run. Each instance still gets its own environment and definition-time defaults. The checker gathers type declarations, aliases and concepts during registration. Free-variable, containment and storage checks share a structural child iterator. Representation inference still finishes before key inference because key checking needs to know which arguments can affect a value.
+
+### Why these optimizations preserve the result
+
+- **Code identity.** A source span is insufficient. Two generated lambdas can have the same span and compute different answers. The table keys are addresses of live vector headers in the borrowed syntax tree. Even two empty vectors have separate headers. The evaluator never dereferences a key. Rust keeps the referenced tree alive for the context lifetime. The table only inserts or updates, so an earlier index still denotes the same body. Before using the index the evaluator checks that the function belongs to this run. A retained observer value keeps a weak handle to its original heap, preventing reuse of that heap's address while the value is live.
+- **Lexical scope.** A frozen frame maps names to cells. Assignment changes the cell, while shadowing creates a new binding. Every local install discards the weak cache. A child also compares its newly captured parent with the cached parent. Without this check, rebinding an outer `x` and recapturing an unchanged child would see the old cell. By induction from the module frame, any reused chain resolves every visible name to the same cell as a fresh snapshot. Generated collection state is excluded and a frame with no remaining names can be skipped. An expired weak cache forces a fresh snapshot.
+- **Cleanup.** Only captured snapshots and their fixed ancestors are registered. The old block-exit scan examined ordinary child frames, which never passed its registration guard. Run teardown still clears registered frame maps to break recursive cycles. Unit tests exercise cycles through a parent, a closure with a self-reference, and release of a shared snapshot while the live scope still exists. Cycles can remain allocated until the end of a run.
+- **Shared types.** The old checker cloned the visited set at each child. With `Row0 = { n:Int }` and two fields of type `Row(i−1)` in each subsequent row, a single equality check visited $2^{d+1}-1$ declaration bodies at depth d. At depth 20 that is 2,097,151 visits to 21 distinct declarations. Inside one equality, printability or key check, each declaration substitutes the same `Never` for its formal parameters before walking its body. Its outgoing dependencies are independent of the incoming path. Visiting each such body once therefore covers the same reachable graph. The checker still visits represented arguments before consulting the set. Skipping those checks would incorrectly allow a key containing both `Box<Int>` and `Box<Array<Int>>` when the box stores its argument.
+
+### Measurements against 9ddfc72
+
+The same release benchmark runs on both revisions. Each row is the median of seven runs with alternating build order, one warmup and five timed samples per run. Compilation includes the shipped standard library. The closure factory creates and calls 1,500 functions with 64 conditional returns each. The wide-scope case retains 1,000 closures with 128 outer locals. Each runtime sample checks its answer. Speedup divides the two medians. Paired speedup takes the median of the seven same-round ratios.
+
+| Workload | Baseline (ms) | Changed (ms) | Speedup | Paired speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Compile | 8.611 | 7.364 | 1.17× | 1.11× |
+| Compile 2,000 bindings | 12.247 | 11.935 | 1.03× | 1.07× |
+| Compile 1,000 types | 11.930 | 11.408 | 1.05× | 1.06× |
+| Compile shared graph, depth 16 | 111.595 | 7.885 | 14.15× | 14.09× |
+| Compile shared graph, depth 20 | 2009.394 | 7.875 | 255.16× | 248.50× |
+| Startup | 0.080 | 0.077 | 1.04× | 1.03× |
+| Direct method | 8.551 | 8.113 | 1.05× | 1.06× |
+| Named method | 8.871 | 8.532 | 1.04× | 0.99× |
+| Default method | 8.315 | 8.402 | 0.99× | 1.00× |
+| Bound method | 7.839 | 7.857 | 1.00× | 0.99× |
+| Structural method | 10.749 | 10.767 | 1.00× | 1.01× |
+| Escaping closures | 5.086 | 4.199 | 1.21× | 1.24× |
+| Closures with a wide outer scope | 24.861 | 3.123 | 7.96× | 7.86× |
+| Closure factory | 52.803 | 4.629 | 11.41× | 11.41× |
+| Range sum | 13.986 | 14.168 | 0.99× | 0.99× |
+| Parse lines | 9.085 | 9.310 | 0.98× | 1.02× |
+| Scalar index | 5.831 | 5.403 | 1.08× | 1.13× |
+| Scalar slice | 11.106 | 10.254 | 1.08× | 1.10× |
+| Scalar length | 4.672 | 4.980 | 0.94× | 1.01× |
+| Parse chars + len | 1.282 | 1.295 | 0.99× | 1.02× |
+| List prefix | 1.863 | 1.901 | 0.98× | 1.00× |
+| Observe statements | 3.257 | 3.116 | 1.05× | 1.04× |
+
+The largest gain is specific to shared type graphs. At depth 20 the checker now spends about as much time as compiling a trivial program. Scalar length rose from 4.672 to 4.980 ms by separate medians, while the paired median was 1.01×. The rounds disagree on the direction of that change. Other small differences should also be treated cautiously.
+
+All 143 workspace tests passed, including 31 generated properties. All 319 conformance projects passed in native execution and Node-hosted Wasm. The corpus runner also passed 812 transformed observations. This run did not exercise the browser UI.
+
+Production Rust under `engine/src` fell from 10,908 to 10,879 lines, counting each file up to its trailing test module. Including those unit tests the same directory grew from 11,261 to 11,276 lines. This pass leaves the bundled standard library unchanged. Lexical identity, scope ownership and compile-time capability checks still belong in the engine.
+
 ## Resolving calls once
 
 This pass starts at `acf98fd`. The checker gives each extension a slot and records how each member is selected in its module. A direct extension, a lexically derived operation, a structural witness and a writable place have distinct representations. The runtime no longer searches a chain of method maps, inspects function bodies for mutation wrappers or rebuilds record identities through alias maps.
@@ -10,7 +56,7 @@ Three invariants connect checking to evaluation.
 
 - **Extension identity.** The implementation table starts empty. Each new declaration takes the current table size as its slot. Within a module, normalization gives overloads distinct names and the checker rejects duplicate declarations. Across modules the path is part of the key. Completing a deferred declaration replaces the binding under the same key. By induction the assigned slots are exactly 0 through N−1 in a successful check. Each run allocates N cells and hoists extensions by their recorded slot before executing module statements. Re-exports keep the defining key. Both direct calls and witnesses refer to that slot.
 - **Defaults and argument movement.** Caller-visible slots exclude the extension receiver throughout checking, default storage, effect analysis and invocation. Explicit arguments evaluate in source order. A positional or named argument contributes one source value, tuple unpacking enumerates distinct indices, and record unpacking uses distinct declaration labels. Duplicate labels are rejected. The runtime can therefore move these values from the temporary argument vector. Ignored fields still evaluate. The receiver is inserted after argument placement.
-- **Run isolation.** Top-level functions point into the current module's immutable statement list. The evaluator assigns these indices after compile-time declarations have been removed. Each run creates fresh captured environments and default storage. Local functions and anonymous closures still own their code. Only value bindings cross a runtime import, with the implicit prelude filtered to its exports.
+- **Run isolation.** Top-level functions point into the current module's immutable statement list. The evaluator assigns these indices after compile-time declarations have been removed. Each run creates fresh captured environments and default storage. At this revision local functions and anonymous closures still owned their code. Only value bindings cross a runtime import, with the implicit prelude filtered to its exports.
 
 The private serialized program layout changed. Rebuild cached intermediate images with the matching compiler and runtime. The executable Wasm ABI is unchanged. Serialized JSON for the startup example fell from 288,378 to 271,800 bytes. The structural-call example fell from 291,642 to 275,062 bytes. These are sizes of the checked program before Wasm packaging.
 
@@ -70,7 +116,7 @@ Reading a mutable place now checks the same cell state as a lexical read. The pr
 
 ## Machine-checked models
 
-Run `z3 engine/proofs/invariants.smt2` from the repository root. All six counterexample queries returned `unsat`. The formulas check mathematical models. There is no automated refinement proof linking them to Rust, the standard library or the generated Wasm.
+Run `z3 engine/proofs/invariants.smt2` from the repository root. All eight counterexample queries returned `unsat`. The formulas check mathematical models. There is no automated refinement proof linking them to Rust, the standard library or the generated Wasm.
 
 | Query | Proved in the model | Connection to the implementation |
 | --- | --- | --- |
@@ -80,10 +126,12 @@ Run `z3 engine/proofs/invariants.smt2` from the repository root. All six counter
 | Mismatch merging | The furthest-failure operation is associative, commutative and idempotent. | Equal starts retain the greatest end and union the expected tokens. The model considers membership of an arbitrary token, so equality holds for the entire set. Fatal signals bypass merging. |
 | Integer division | For every nonzero divisor, floor quotient and signed remainder reconstruct the dividend. The remainder is zero or has the divisor's sign and smaller magnitude. | The model reduces negative divisors to positive ones. The engine uses arbitrary-precision floor division. The Rust property independently checks 190 signed pairs. |
 | Argument movement | Moving one component maintains agreement with immutable projection on all finished results and all future source keys. | The initial temporary equals the original argument vector. The model assumes distinct consumed components, with defaults read separately. Induction over the plan gives the same final arguments as cloning. |
+| Shared declaration graph | Completing one node preserves discoveries, reachability and coverage of outgoing edges from completed nodes. | Start with the root on the frontier. When the finite traversal finishes, the discovered set contains the root and is closed under member edges. This model covers erased bodies. Represented arguments are checked separately. |
+| Lexical snapshots | With no local installation and the same parent identity, reusing a cached name map agrees with recapture. A write affects exactly the aliases of its cell. | Parent lookups read the same live frame. All local binding installs must invalidate the cache. Tests cover independent parent and child rebinding, shared mutation and weak retention. |
 
 ## Other evidence and outstanding obligations
 
-The 27 generated properties in `tests/properties.rs` use independent expected values, exhaustive finite domains, declaration-order changes and equivalent source forms.
+The 31 generated properties in `tests/properties.rs` use independent expected values, exhaustive finite domains, declaration-order changes and equivalent source forms.
 
 | Area | Evidence | Limits |
 | --- | --- | --- |

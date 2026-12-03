@@ -252,3 +252,35 @@ fn grouped_infix_errors_cover_the_entire_expression() {
     let error = ravel_engine::eval::run(&program, &Files::new()).unwrap_err();
     assert_eq!((error.source.start, error.source.end), ([1, 10], [1, 22]));
 }
+
+#[test]
+fn observed_functions_cannot_alias_a_later_runs_code_slot() {
+    let lib = files(&[(PRELUDE_PATH, "")]);
+    let program = |body: &str| {
+        let src = format!("let f = {{ x => {body} }}\npart 1 = f(7)");
+        compile_bundle("main.rl", &files(&[("main.rl", &src)]), &lib).unwrap()
+    };
+    let saved = RefCell::new(None);
+    eval::run_observed(
+        &program("x + 1"),
+        &|_| None,
+        Some(&|span, env| {
+            if span.path == "main.rl" && span.start[0] == 2 {
+                *saved.borrow_mut() = env.get("f");
+            }
+        }),
+    )
+    .unwrap();
+    let err = eval::run_observed(
+        &program("x + 2"),
+        &|_| None,
+        Some(&|span, env| {
+            if span.path == "main.rl" && span.start[0] == 2 {
+                env.bind("f", saved.borrow_mut().take().unwrap(), false);
+            }
+        }),
+    )
+    .unwrap_err();
+    assert_eq!((err.phase, err.code), ("run", "requirement"));
+    assert!(err.message.contains("another run"));
+}

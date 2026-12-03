@@ -86,7 +86,7 @@ impl<'a> Context<'a> {
     // supplies an intermediate map value only if the eventual write needs it.
     fn prepare(
         &mut self,
-        target: &Expr,
+        target: &'a Expr,
         env: &Env,
         read: bool,
     ) -> EvalResult<(Place, Option<Value>)> {
@@ -188,9 +188,9 @@ impl<'a> Context<'a> {
     }
     pub(super) fn assign(
         &mut self,
-        target: &Expr,
+        target: &'a Expr,
         op: &str,
-        rhs: &Expr,
+        rhs: &'a Expr,
         env: &Env,
     ) -> EvalResult<()> {
         let (p, old) = self.prepare(target, env, op != "=" && op != APPEND)?;
@@ -337,7 +337,7 @@ impl<'a> Context<'a> {
     }
     pub(super) fn field(
         &mut self,
-        target: &Expr,
+        target: &'a Expr,
         method: &str,
         immediate: bool,
         env: &Env,
