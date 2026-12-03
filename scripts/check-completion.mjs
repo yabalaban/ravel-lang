@@ -339,4 +339,43 @@ assert.doesNotMatch(color(String.raw`"hello \\(f(42)) world"`), /tok-function/);
 const interpolation = grammar.patterns.find(rule => rule.name === 'string.quoted.double.ravel').patterns[0];
 assert.ok(new RegExp(interpolation.begin).test('\\('));
 assert.ok(!new RegExp(interpolation.begin).test('('));
+const moduleScope = {sources: {
+    'distance.rl': `local let unit = "m"
+type Distance = { meters: Int }
+extension fn display(self:Distance) { "walk" }
+local extension fn hidden(self:Distance) { 0 }
+syntax walk { x=expr => x; }
+local fn helper() { 0 }
+fn meters(_ n:Int) { n }`,
+    'api.rl':'export import { Distance, walk } from "./distance.rl"',
+    'dep.rl':'import { Distance } from "./distance.rl"\nlet id = 1',
+}};
+assert.deepEqual(names('import { | } from "./distance.rl"', moduleScope).sort(), ['Distance', 'display', 'meters', 'walk']);
+assert.deepEqual(names('export import { | } from "./api.rl"', moduleScope).sort(), ['Distance', 'display', 'walk']);
+assert.deepEqual(names('import { | } from "./dep.rl"', moduleScope), ['id']);
+assert.deepEqual(names('import { meters, |, Distance } from "./distance.rl"', moduleScope).sort(), ['display', 'walk']);
+assert.equal(insert('import { wa|lk } from "./distance.rl"', 'walk', moduleScope), 'import { walk| } from "./distance.rl"');
+assert.equal(insert('import { dis| } from "./distance.rl"', 'display', moduleScope), 'import { display| } from "./distance.rl"');
+assert.deepEqual(names('import { | } from "std/core/intrinsics.rl"', imports), []);
+assert.deepEqual(names('import { | } from "std/core/output.rl"', imports).sort(), ['Debug','Display','Encode','debug','display','encode']);
+assert.ok(!names('import { helper } from "./distance.rl"\nhel|', moduleScope).includes('helper'));
+assert.deepEqual(names('local |'), ['let', 'var', 'fn', 'extension', 'type', 'concept', 'syntax']);
+assert.deepEqual(names('local extension |'), ['fn']);
+assert.ok(!names('fn f() { loc|').includes('local'));
+assert.ok(names('extension fn bump(var self: T) { se|').includes('self'));
+assert.ok(!names('extension fn bump(var self: T) { 0 }\nse|').includes('self'));
+assert.equal(insert('part 1 = "walk \\|"', '\\(value)'), 'part 1 = "walk \\(|)"');
+assert.equal(insert('part 1 = "walk \\|"', '\\(debug: value)'), 'part 1 = "walk \\(debug: |)"');
+assert.deepEqual(names('part 1 = "walk \\\\|"'), []);
+assert.deepEqual(names('part 1 = "walk \\|(3)"'), []);
+assert.deepEqual(names('part 1 = #resource("input\\|")'), []);
+assert.equal(insert('part 1 = "\\(deb|)"', 'debug'), 'part 1 = "\\(debug: |)"');
+assert.equal(insert('part 1 = "\\(debug: x.dis|)"', 'display'), 'part 1 = "\\(debug: x.display()|)"');
+assert.equal(insert('part 1 = "\\(f(deb|))"', 'debug'), 'part 1 = "\\(f(debug|))"');
+assert.equal(color(String.raw`"\(f(1)) \("inner \(debug: 2)")"`).match(/tok-interpolation/g).length, 6);
+assert.match(color(String.raw`"\(debug: 3)"`), /tok-keyword">debug</);
+assert.doesNotMatch(color('let debug = 3\nfn f(debug: Int) { debug }'), /tok-keyword">debug</);
+assert.doesNotMatch(highlight(String.raw`interpolation = "\(" expr ")" ;`, 'ebnf'), /tok-interpolation/);
+assert.equal(new RegExp(interpolation.begin).exec('\\(debug: x)')[2], 'debug');
+assert.equal(new RegExp(interpolation.begin).exec('\\(debug(x))')[2], undefined);
 console.log('Completion, insertion, scope, resource path and highlighting checks passed.');

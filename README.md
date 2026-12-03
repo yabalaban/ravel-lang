@@ -12,6 +12,22 @@ part 1 = rises(depths)
 part 2 = rises(depths.windows(3).map(sum))
 ```
 
+## Modules and output
+
+Module declarations are public by default. Use `local` for helpers. A plain import brings names into one file, and `export import` forwards selected names to other modules. Imported variables reflect updates made by the owner and are read-only in the importing module.
+
+```rl
+local let unit = "m"
+let distances = set([750, 500, 750])
+
+part 1 = distances
+part 2 = distances.map { "\($0) \(unit)" }
+```
+
+The first answer is a list of integers in insertion order. The second contains the labels `750 m` and `500 m`. Define `encode()`, `display()` and `debug()` on your own type to control structured results, interpolation and explicit diagnostic text. [Run the two-file example](https://yabalaban.github.io/ravel-lang/index.html?example=tour-output#playground) · [Read the source](site/tour/output)
+
+When migrating existing code, mark formerly private declarations `local` and rename any identifier called `local`. The host now receives sets as lists, grids as lists of rows and ranges as records. [JSON migration examples](docs/embedding.md#migrating-part-results)
+
 ## Run the examples
 
 For syntax highlighting and completions in desktop VS Code, download [Ravel for VS Code](https://yabalaban.github.io/ravel-lang/ravel-language.vsix) and choose **Extensions: Install from VSIX…** in the Command Palette. Open a folder with `.rl` files, then type `import { bfs } from "std/graph/` to complete the module path. [Extension guide](editors/vscode/README.md) · [Library source guide](std/README.md)
@@ -31,7 +47,7 @@ target/release/ravel run examples/maze/main.rl
 target/release/ravel build examples/maze/main.rl -o maze.wasm
 ```
 
-Each fixture directory contains source, sample data where needed, and expected answers. [Metered billing](examples/metered-billing) exports and imports its own syntax. [Run-length packets](examples/packet-stream) implements an iterator for a generic stream. The assembly example imports its text pattern from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Read either traversal in Ravel. [Breadth-first search](std/graph/bfs.rl) · [Dijkstra’s algorithm](std/graph/dijkstra.rl)
+Each fixture directory contains source, sample data where needed, and expected answers. [Metered billing](examples/metered-billing) defines public syntax in a separate module. [Run-length packets](examples/packet-stream) implements an iterator for a generic stream. The assembly example imports its text pattern from a second module. The maze searches over position **and** direction, then counts tiles on any cheapest route. Read either traversal in Ravel. [Breadth-first search](std/graph/bfs.rl) · [Dijkstra’s algorithm](std/graph/dijkstra.rl)
 
 `run` prints ordered, tagged JSON answers. A language failure exits with status 1 and writes a diagnostic to stderr. `build` only reads source files. A host supplies puzzle input when running the resulting module.
 

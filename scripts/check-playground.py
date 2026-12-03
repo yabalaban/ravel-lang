@@ -138,6 +138,7 @@ with site() as base, sync_playwright() as playwright:
         ("tour-recognition", "Part 1: 3\nPart 2: 10", "pulse(?)", "pulse(5)", "Part 2: 15"),
         ("tour-syntax", "Part 1: true", "7 from", "12 from", "Part 1: false"),
         ("tour-grid", "Part 1: (2, 1)\nPart 2: .", "..E", ".#E", "Part 2: #"),
+        ("tour-output", "Part 1: 750\nPart 2: Walk 750 m\nPart 3: Distance(750)", "750", "900", "Part 2: Walk 900 m"),
         ("tour-relays", "Part 1: 2", '"oak" -> "elm";', '"oak" -> "ash";', "Part 1: 1"),
     ]
     for key, answer, old, new, changed in lessons:
@@ -150,6 +151,11 @@ with site() as base, sync_playwright() as playwright:
         editor.fill(source.replace(old, new))
         run.click()
         expect(output).to_contain_text(changed)
+        if key == "tour-output":
+            page.get_by_role("button", name="distance.rl", exact=True).click()
+            editor.fill(editor.input_value().replace('"m"', '"meters"'))
+            run.click()
+            expect(output).to_have_text("Part 1: 900\nPart 2: Walk 900 meters\nPart 3: Distance(900)")
         page.go_back()
     nav = page.get_by_role("navigation", name="Main")
     nav.get_by_role("link", name="Features", exact=True).click()
@@ -157,13 +163,16 @@ with site() as base, sync_playwright() as playwright:
         expect(page.get_by_role("heading", name=heading, exact=True)).to_be_attached()
     expect(page.get_by_role("link", name="Wasm emitter", exact=True)).to_be_attached()
     programs = page.locator("article pre.rl code").all_text_contents()
-    answers = ["12", "(3, 9)", "(3, 18)", "[3, 1]", "[4, 0, 0]", "2"]
-    assert len(programs) == len(answers)
+    answers = [
+        ["12"], ["(3, 9)"], ["4", "3", "3", "3"], ["(5, 8)"], ["(3, 18)"],
+        ["[3, 1]"], ["[4, 0, 0]"], ["2"], ["{id: 7}", "Admit #7", "Ticket(7)"], ["42"],
+    ]
+    assert len(programs) == len(answers), "Update the expected results for the runnable Features examples"
     page.goto(base)
     for program, answer in zip(programs, answers):
         editor.fill(program)
         run.click()
-        expect(output).to_have_text("Part 1: " + answer)
+        expect(output).to_have_text("\n".join(f"Part {i}: {value}" for i, value in enumerate(answer, 1)))
     nav.get_by_role("link", name="Examples", exact=True).click()
     page.set_viewport_size({"width": 320, "height": 740})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -179,7 +188,7 @@ with site() as base, sync_playwright() as playwright:
     assert github_link["x"] + github_link["width"] <= 704
     # Documentation colors are present even when page scripts are disabled.
     docs = browser.new_context(java_script_enabled=False, viewport={"width": 1920, "height": 1080}).new_page()
-    for path, selector in [("examples.html", ".tok-directive"), ("tour.html", ".tok-builtin"), ("features.html", ".tok-function"), ("spec.html", "pre.ebnf .tok-function")]:
+    for path, selector in [("examples.html", ".tok-directive"), ("tour.html", ".tok-builtin"), ("features.html", ".tok-function"), ("features.html", ".tok-interpolation"), ("spec.html", "pre.ebnf .tok-function")]:
         docs.goto(urljoin(base, path))
         expect(docs.locator(selector).first).to_be_attached()
         footer = docs.locator("footer").bounding_box()

@@ -13,7 +13,16 @@
       "patterns": [
         {
           "name": "meta.interpolation.ravel",
-          "begin": "\\\\\\(",
+          "contentName": "meta.embedded.inline.ravel",
+          "begin": "(\\\\\\()(?:[ \\t]*(debug)([ \\t]*:))?",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.interpolation.begin.ravel" },
+            "2": { "name": "keyword.control.ravel" },
+            "3": { "name": "punctuation.separator.ravel" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.section.interpolation.end.ravel" }
+          },
           "end": "\\)",
           "patterns": [
             {

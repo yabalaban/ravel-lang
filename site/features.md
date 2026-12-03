@@ -67,6 +67,22 @@ part 4 = subtract(..(5, 2))
 
 Defaults evaluate when their declaration executes. A function value such as `subtract` takes its full positional argument list. Pattern recognition restricts effects inside grammar projections. Project callbacks can update captured variables in ordinary calls.
 
+A method that updates its receiver declares `var self`. The caller must supply a writable place. Here the copy keeps its original value while the method updates the score in the list.
+
+```rl
+type Score = { points: Int }
+extension fn add(var self: Score, by amount: Int) {
+    self.points += amount
+}
+
+var scores = [Score { points: 5 }]
+let original = scores
+scores[0].add(by: 3)
+part 1 = (original[0].points, scores[0].points)
+```
+
+The answer is **(5, 8)**. The method belongs to `Score` and travels with the type. An extension on a type from another module is available where it is declared or explicitly imported by name.
+
 [Writable places](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/places.rs) · [Effect checking](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/check/effects.rs)
 
 ## Concepts and traversal
@@ -173,6 +189,14 @@ part 3 = "\(debug: ticket)"
 
 The first answer is a record with an integer field `id`. The next two are the strings **Admit #7** and **Ticket(7)**. Interpolation evaluates expressions once, left to right. Write `\\(` to print a literal `\(`.
 
+| Intent | Request | Result for this ticket |
+|---|---|---|
+| Project once | `encode(ticket)` or `ticket.encode()` | A record containing `id` |
+| Format for a reader | `display(ticket)` or `"\(ticket)"` | `#7` |
+| Request diagnostic text | `debug(ticket)` or `"\(debug: ticket)"` | `Ticket(7)` |
+
+A part recursively encodes the projected value, including elements inside lists and maps. Automatic output uses public, read-only methods declared alongside the type. The checker rejects an encoder that returns itself, a function or an opaque value with no encoder. A formatter must return `Text`. The [Tour example](tour.html#modules-and-output) lets you edit the three methods in a separate file.
+
 Lists and public records already support structural output when their contents do. A set encodes as its members in insertion order, a grid as rows, and a range as a record with `start` and `end`. Each type defines these choices in Ravel. The [output concepts](library-core-output.html) let generic functions request the same capabilities. The debugger samples stored values directly, so pausing never runs a formatter.
 
 ## Modules, resources, and diagnostics
@@ -182,7 +206,11 @@ Declarations are public by default. In a module containing the following code, c
 ```rl
 local let step = 2
 fn next(_ n: Int) { n + step }
+
+part 1 = next(40)
 ```
+
+The answer is **42**. Keep the declarations in `steps.rl` and the part in `main.rl` to try this across files. Add `import { next } from "./steps.rl"` above the part. Importing `step` would be a compile error.
 
 The same rule applies to types, methods, syntax, concepts and variables. Imported variables reflect updates by the defining module, and callers can only read them. An ordinary import stays in the module. Write `export import { next } from "./steps.rl"` to pass the name on to callers.
 
@@ -196,7 +224,7 @@ Failures discard partial answers. Static diagnostics point at the source constru
 
 ## How the standard library fits together
 
-The [prelude](library-prelude.html) selects which names are available automatically. [Core](library.html) wraps Rust storage and recognition operations and defines the common types and concepts. All higher layers use the same extension, import and syntax rules as project files. For example, [repetition](library-patterns-repetition.html) decides when a separator commits to another item, and [sorting](library-ordering-sort.html) and [Dijkstra](library-graph-dijkstra.html) share a [binary heap](library-ordering-heap.html) written in Ravel.
+The [prelude](library-prelude.html) uses `export import` to select which names are available automatically. [Core](library.html) wraps Rust storage and recognition operations and defines the common types and concepts. All higher layers use the same extension, import and syntax rules as project files. For example, [repetition](library-patterns-repetition.html) decides when a separator commits to another item, and [sorting](library-ordering-sort.html) and [Dijkstra](library-graph-dijkstra.html) share a [binary heap](library-ordering-heap.html) written in Ravel.
 
 ## Native execution, WebAssembly, and debugging
 

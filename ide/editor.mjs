@@ -291,7 +291,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
             option.tabIndex = -1;
             option.id = suggestions.id + '-' + i;
             option.setAttribute('role', 'option');
-            option.setAttribute('aria-label', item.subject ? item.label : item.name);
+            option.setAttribute('aria-label', item.subject || item.kind === 'label' ? item.label : item.name);
             option.setAttribute('aria-description', item.label + ', ' + item.kind);
             const label = document.createElement('span'), kind = document.createElement('span');
             label.className = 'completion-label';
@@ -328,7 +328,7 @@ export function createEditor(root, {onChange = () => {}, onStatus = () => {}} = 
         pause = undefined;
         drawText();
         changed(true);
-        if (!event.isComposing && event.inputType === 'insertText' && event.data?.match(/^[a-zA-Z0-9_#./"-]$/)) complete(false);
+        if (!event.isComposing && event.inputType === 'insertText' && event.data?.match(/^[a-zA-Z0-9_#./"\\-]$/)) complete(false);
         else closeSuggestions();
     });
     editor.addEventListener('click', closeSuggestions);

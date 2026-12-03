@@ -2,6 +2,7 @@ import {tokens as scan} from './tokens.mjs';
 // Lightweight completion for half-written source. The compiler remains authoritative for types.
 const keywords = '#resource import from export local type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default true false'.split(' ');
 export const coreTypes = ['Unit', 'Bool', 'Int', 'Char', 'Array', 'OrderedMap'];
+const declarationNames = 'let var fn extension type concept syntax'.split(' ');
 const patternNames = 'int ident hspace rest chars'.split(' ');
 const word = /^[A-Za-z_]\w*$/;
 const entry = (name, kind, params) => ({name, kind, params});
@@ -402,7 +403,7 @@ function scopeAt(tokens, source, caret, path, sources, library) {
                             current.names.set(item.kind + '/' + item.name, item);
                             register(item);
                         }
-                    } else if (!library.some(item => item.kind === 'fragment' && item.name === name)) {
+                    } else if (!sources[module] && !library.some(item => item.kind === 'fragment' && item.name === name)) {
                         add(name, 'import');
                     }
                 }
@@ -450,6 +451,8 @@ function scopeAt(tokens, source, caret, path, sources, library) {
             let body = fn.end + 1;
             while (body < tokens.length && tokens[body].text !== '{') body++;
             bodyNames.set(body, fn.bindings.map(name => entry(name, 'binding')));
+            // Parameters (including var self) belong to the body, never the outer scope.
+            i = fn.end;
         } else if (text === 'for' || (['if', 'while'].includes(text) && next === 'case')) {
             const bindings = [];
             let j = i + 1;
@@ -519,7 +522,7 @@ function scopeAt(tokens, source, caret, path, sources, library) {
     const inner = stack.at(-1);
     const last = tokens.at(-1);
     if (last && last.text !== '=>' && source.slice(last.at + last.text.length, caret).includes('\n')) inner.expression = null;
-    return {names: stack.reverse().flatMap(s => [...(s.expression?.names ?? []), ...s.names.values()]),
+    return {moduleLevel: stack.length === 1 && inner.depth === 0, names: stack.reverse().flatMap(s => [...(s.expression?.names ?? []), ...s.names.values()]),
             pattern: inner.pattern && !inner.projection, clause: inner.clause && !inner.projection};
 }
 
@@ -556,6 +559,37 @@ function pathOptions(source, caret, token, path, files, kind) {
         items.push({...entry(name, kind), insert, cursor: insert.length, label: name});
     }
     return {from, to, items};
+}
+
+// The path comes after the name list, so include text to the right of the caret.
+// A selective import inserts just the symbol, even for methods and syntax forms.
+function importOptions(before, source, path, sources, prefix, from, to) {
+    const open = before.findLastIndex(t => t.text === '{' || t.text === '}');
+    if (open < 1 || before[open].text !== '{' || before[open - 1].text !== 'import') return null;
+    const right = lex(source.slice(to)).filter(t => !t.text.startsWith('//'));
+    const close = right.findIndex(t => t.text === '}');
+    if (close < 0 || right[close + 1]?.text !== 'from') return null;
+    const target = importPath(right[close + 2]?.text);
+    const file = target && resolveImport(path, target);
+    const items = [];
+    if (file && Object.hasOwn(sources, file) &&
+        (file !== 'std/core/intrinsics.rl' || path.startsWith('std/core/'))) {
+        const used = new Set([...before.slice(open + 1), ...right.slice(0, close)].map(t => t.text));
+        for (const {name, kind} of libraryCompletions(sources, file)) {
+            if (!name.startsWith(prefix) || used.has(name)) continue;
+            used.add(name);
+            items.push({name, kind, label:name, insert:name, cursor:name.length});
+        }
+    }
+    return {from, to, items};
+}
+
+function interpolationOptions(caret) {
+    const items = ['\\()', '\\(debug: )'].map(insert => {
+        const label = insert.slice(0, -1) + 'value)';
+        return {name:label, label, kind:'snippet', insert, cursor:insert.length - 1};
+    });
+    return {from:caret - 1, to:caret, items};
 }
 
 // Only offer an argument label at the start of an argument in a known call.
@@ -638,6 +672,10 @@ export function completions({source, caret, path, resources, sources = {}, modul
                     (file !== 'std/core/intrinsics.rl' || path.startsWith('std/core/')));
                 return pathOptions(source, caret, last, path, files, 'module');
             }
+            if (!closed && last.quoted && source[caret] !== '(' &&
+                (last.text.match(/\\+$/)?.[0].length ?? 0) % 2 === 1) {
+                return interpolationOptions(caret);
+            }
             if (!closed) return null;
         }
     }
@@ -647,6 +685,8 @@ export function completions({source, caret, path, resources, sources = {}, modul
     const before = tokens.filter(t => t.at < from && !t.text.startsWith('//'));
     const member = before.at(-1)?.text === '.';
     if (!explicit && !member && prefix.length < 2 && prefix !== '#') return null;
+    const imports = importOptions(before, source, path, sources, prefix, from, to);
+    if (imports) return imports;
     const context = scopeAt(before, source, from, path, sources, library);
     const declaration = inFragmentAlias(before);
     const capture = context.clause && before.at(-1)?.text === '=';
@@ -655,7 +695,11 @@ export function completions({source, caret, path, resources, sources = {}, modul
     const typeStart = ['=', '>=', 'alias'].includes(tail) ? before.findLastIndex(t => t.text === 'type') : -1;
     const header = typeStart >= 0 && typeHeader(before, typeStart);
     let candidates;
-    if (header && header.equals === before.length - 1) {
+    if (context.moduleLevel && ['local', 'export', 'extension'].includes(tail)) {
+        const allowed = tail === 'extension' ? ['fn'] :
+            tail === 'local' ? declarationNames : ['import', ...declarationNames];
+        candidates = allowed.map(name => entry(name, 'keyword'));
+    } else if (header && header.equals === before.length - 1) {
         candidates = ['alias', 'opaque'].map(name => entry(name, 'keyword'));
     } else if (header && tail === 'alias' && header.equals === before.length - 2) {
         const self = before[typeStart + 1].text;
@@ -682,7 +726,8 @@ export function completions({source, caret, path, resources, sources = {}, modul
         const pattern = patternNames.map(n => entry(n, 'pattern'));
         candidates = context.pattern ?
             [...context.names.filter(n => ['pattern', 'import', 'binding', 'syntax', 'receiverSyntax'].includes(n.kind)), ...library.filter(n => ['syntax', 'receiverSyntax'].includes(n.kind)), ...pattern] :
-            [...argumentLabels(before, context.names, library), ...context.names.filter(n => !['method', 'receiverSyntax', 'fragment'].includes(n.kind)), ...library.filter(n => !['method', 'receiverSyntax', 'fragment'].includes(n.kind)), ...keywords.map(n => entry(n, 'keyword')),
+            [...argumentLabels(before, context.names, library), ...context.names.filter(n => !['method', 'receiverSyntax', 'fragment'].includes(n.kind)), ...library.filter(n => !['method', 'receiverSyntax', 'fragment'].includes(n.kind)), ...keywords.filter(n => context.moduleLevel || !['import', 'export', 'local', 'extension', 'part'].includes(n))
+                 .map(n => entry(n, 'keyword')),
              ...coreTypes.map(n => entry(n, 'type'))];
     }
     if (!member && !capture && !declaration) {
@@ -710,6 +755,7 @@ export function completions({source, caret, path, resources, sources = {}, modul
             break;
         }
     }
+    if (tail === '(' && before.at(-1).interpolation) candidates.unshift(entry('debug', 'label'));
     const seen = new Set(), items = [];
     for (const candidate of candidates) {
         const key = ['syntax', 'label'].includes(candidate.kind) ? candidate.kind + ' ' + candidate.name : candidate.name;

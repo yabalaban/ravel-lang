@@ -24,4 +24,4 @@ The [conformance table](SPEC.md#11-conformance) defines the current development 
 
 ## Following releases
 
-Performance measurements from full-size puzzle inputs, debugger integration in the standalone browser IDE, and the split-pane puzzle workspace follow the v0.1 language milestone. The compiler repo owns the host API, language documentation, and runnable examples.
+For module and output changes, keep the [Tour](site/tour.md), [editor tests](scripts/check-completion.mjs) and [host migration guide](docs/embedding.md#migrating-part-results) in sync. Rebuild the VS Code extension with `sh scripts/package-vscode.sh target/ravel-language.vsix` so that the grammar and completion provider ship with the same library sources.

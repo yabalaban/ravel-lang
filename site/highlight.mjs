@@ -26,13 +26,14 @@ const empty = highlightVocabulary();
 export function highlight(source, language = 'rl', vocabulary = empty) {
     let cursor = 0, result = '', prev, last, expectingBody;
     const scopes = [];
-    let typeDeclaration = false;
-    for (const match of tokens(source)) {
+    let typeDeclaration = false, interpolationStart = false;
+    for (const match of tokens(source, language === 'rl')) {
         const token = match.text, end = match.at + token.length;
         beforeSubject.lastIndex = beforeDefinition.lastIndex = beforeCall.lastIndex = beforeBrace.lastIndex = beforeColon.lastIndex = end;
         const scope = scopes.at(-1);
         let kind = '';
-        if (match.quoted) kind = 'string';
+        if (match.interpolation) kind = 'interpolation';
+        else if (match.quoted) kind = 'string';
         else if (token.startsWith('//')) kind = 'comment';
         else if (/^["']/.test(token)) kind = 'string';
         else if (/^\d/.test(token)) kind = 'number';
@@ -41,6 +42,7 @@ export function highlight(source, language = 'rl', vocabulary = empty) {
         else if (/^[A-Za-z_]/.test(token)) {
             if (language === 'ebnf') kind = beforeDefinition.test(source) ? 'function' : '';
             else if (token === 'true' || token === 'false') kind = 'literal';
+            else if (interpolationStart && token === 'debug' && beforeColon.test(source)) kind = 'keyword';
             else if (keywords.has(token) || (token === 'fragment' && last === 'syntax' && /^\s+[a-z_]\w*\s*=/.test(source.slice(end)))) kind = 'keyword';
             else if (last === 'syntax') kind = 'function';
             else if (expectingBody && last === '[') kind = 'builtin';
@@ -59,6 +61,7 @@ export function highlight(source, language = 'rl', vocabulary = empty) {
         result += escape(source.slice(cursor, match.at)) + (kind ? `<span class="tok-${kind}">${escape(token)}</span>` : escape(token));
         cursor = end;
         if (kind === 'comment') continue;
+        interpolationStart = match.interpolation && token === '(';
         if (last === '=' || last === '>=' || !/^(?:[A-Z]\w*|[<>,=]|>=)$/.test(token)) typeDeclaration = false;
         if (token === 'type') typeDeclaration = true;
         if (token === 'syntax') expectingBody = true;

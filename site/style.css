@@ -98,7 +98,7 @@ article td:first-child{min-width:6rem}
 .open-example{display:inline-block;border-bottom:1px solid currentColor}
 .tok-keyword,.sourceCode .kw,.sourceCode .cf{color:#d9f58b}
 .tok-function,.sourceCode .fu,.sourceCode .ex{color:#85d9ef}
-.tok-directive,.sourceCode .pp{color:#f7abd9}
+.tok-interpolation,.tok-directive,.sourceCode .pp{color:#f7abd9}
 .tok-builtin,.sourceCode .bu{color:#c7b7ff}
 .tok-type,.tok-parameter,.sourceCode .dt{color:#a8cafe}
 .tok-number,.tok-literal,.sourceCode .dv,.sourceCode .fl,.sourceCode .bn,.sourceCode .cn{color:#ffc58b}

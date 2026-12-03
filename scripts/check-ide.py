@@ -40,6 +40,25 @@ def check_completion(page, editor):
     editor.press("Control+Space")
     expect(options).to_be_hidden()
 
+    editor.fill('import { tw } from "./math.rl"')
+    editor.press("Home")
+    for _ in "import { tw":
+        editor.press("ArrowRight")
+    editor.press("Control+Space")
+    options.get_by_role("option", name="twice", exact=True).click()
+    expect(editor).to_have_value('import { twice } from "./math.rl"')
+
+    editor.fill('let n = 3\npart 1 = "')
+    editor.press("Control+End")
+    editor.press_sequentially("\\")
+    options.get_by_role("option", name=r"\(debug: value)", exact=True).click()
+    editor.press_sequentially("n")
+    editor.press("End")
+    editor.press_sequentially('"')
+    expect(editor).to_have_value('let n = 3\npart 1 = "\\(debug: n)"')
+    expect(page.locator(".editor-highlight .tok-interpolation")).to_have_count(2)
+    expect(page.locator(".editor-highlight .tok-keyword", has_text="debug")).to_be_attached()
+
     editor.fill("part 1 = matc")
     editor.press("End")
     editor.press("Control+Space")
@@ -70,7 +89,7 @@ def check_ide(page, base):
     files.get_by_role("button", name="New file", exact=True).click()
     files.get_by_role("textbox", name="File path").fill("math.rl")
     files.get_by_role("button", name="Add file", exact=True).click()
-    helper = "export fn twice(_ value: Int) -> Int {\n    let doubled = value * 2\n    return doubled\n}"
+    helper = "fn twice(_ value: Int) -> Int {\n    let doubled = value * 2\n    return doubled\n}"
     editor.fill(helper)
     expect(files.locator(".editor-highlight .tok-keyword").first).to_be_attached()
     breakpoint = files.locator('.editor-line[data-line="2"]')

@@ -66,6 +66,7 @@ TOUR_LESSONS = {
     "syntax": "Syntax",
     "grid": "Grids",
     "relays": "Graphs",
+    "output": "Modules and output",
 }
 OLD_IDS = {
     "tour": {"tour": "a-tour-of-ravel"},
@@ -172,8 +173,12 @@ def collect_bundle():
     examples = {key: project(ROOT / "examples" / key, title, description)
                 for key, (title, description) in EXAMPLES.items()}
     for name, title in TOUR_LESSONS.items():
-        source = (SITE / "tour" / f"{name}.rl").read_text()
-        examples[f"tour-{name}"] = dict(title=f"Tour · {title}", sources={"main.rl": source}, resources={})
+        base = SITE / "tour" / name
+        if base.is_dir():
+            lesson = project(base, f"Tour · {title}", "Edit the distance in main.rl or change how distance.rl displays it.")
+        else:
+            lesson = dict(title=f"Tour · {title}", sources={"main.rl": base.with_suffix(".rl").read_text()}, resources={})
+        examples[f"tour-{name}"] = lesson
     library = {p.relative_to(ROOT).as_posix(): p.read_text() for p in sorted((ROOT / "std").rglob("*.rl"))}
     (OUT / "stdlib.json").write_text(json.dumps(library, ensure_ascii=False))
     (OUT / "bundle.json").write_text(json.dumps(dict(examples=examples, library=library), ensure_ascii=False))
@@ -206,10 +211,13 @@ def lesson_page(filename, examples):
     # Share the exact source between each lesson and its editable playground.
     def program(match):
         key = match[1]
-        project = examples[key]
-        source = project["sources"]["main.rl"].rstrip("\n")
-        action = link_example(key)
-        return f"```rl\n{source}\n```\n\n{action}"
+        sources = examples[key]["sources"]
+        blocks = []
+        for name in sorted(sources, key=lambda name: name == "main.rl"):
+            if len(sources) > 1:
+                blocks.append(f"**`{name}`**")
+            blocks.append(f"```rl\n{sources[name].rstrip()}\n```")
+        return "\n\n".join([*blocks, link_example(key)])
 
     text = (SITE / filename).read_text()
     return markdown(re.sub(r"^\{\{program:([a-z-]+)\}\}$", program, text, flags=re.MULTILINE))
