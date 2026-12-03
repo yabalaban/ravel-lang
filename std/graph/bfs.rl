@@ -7,7 +7,7 @@ import { reversed } from "../collections/traversal.rl"
 
 local type BfsTree<S> = { start: S, distances: Map<S, Int>, parents: Map<S, S> }
 
-fn bfs(_ start, _ neighbors) {
+fn bfs(start, neighbors) {
     var frontier = [start]
     var depth = 0
     var distances = map()
@@ -29,11 +29,11 @@ fn bfs(_ start, _ neighbors) {
     BfsTree { start: start, distances: distances, parents: parents }
 }
 
-extension fn distance_to(self: BfsTree<_>, _ vertex) {
+extension fn distance_to(self: BfsTree<_>, vertex) {
     self.distances.lookup(vertex)
 }
 
-extension fn path_to(self: BfsTree<_>, _ vertex) {
+extension fn path_to(self: BfsTree<_>, vertex) {
     if not (vertex in self.distances) { return None }
     var here = vertex
     var backward = [here]

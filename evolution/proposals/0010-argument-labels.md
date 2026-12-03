@@ -5,6 +5,7 @@
 | Status | Accepted |
 | Revises | [RE-0004](0004-counters-and-stable-ranking.md) |
 | First tagged release | Pending |
+| Parameter syntax | Revised by [RE-0042](0042-simple-parameters.md) |
 
 ## Decision
 

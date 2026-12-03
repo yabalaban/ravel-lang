@@ -61,7 +61,7 @@ ty          = "_" | name ["<" csv(ty) ">"] | "{" csv(fieldType) "}"
             | "(" ty "," csv(ty) ")" | "fn" "(" [csv(ty)] ")" "->" ty ;
 fnDecl      = "fn" name "(" [csv(declParam)] ")" ["->" ty] block ;
 extDecl     = "extension" "fn" name "(" ["var"] param { "," declParam } [","] ")" ["->" ty] block ;
-declParam   = [(name | "_")] pat [":" ["readonly"] ty] ["=" expr] ;
+declParam   = pat [":" ["readonly"] ty] ["=" expr] ;
 param       = pat [":" ty] ;
 letDecl     = "let" param "=" expr ;
 varDecl     = "var" name [":" ty] "=" expr ;
@@ -142,7 +142,7 @@ A parameter annotation can name an exported or local concept. Each method signat
 ```rl
 concept Read<Item> { read(at: Int) -> Item }
 concept SizedRead<Item> { Countable; Read<Item> }
-fn first(_ xs: SizedRead<_>) { xs.read(at: 0) }
+fn first(xs: SizedRead<_>) { xs.read(at: 0) }
 ```
 
 Both named functions and lambdas can use these annotations. A direct value-method call on an unconstrained, inferred receiver collects a requirement from the method name and call labels. The function body can use the declared operations on its abstract receiver. Every concrete use must satisfy all requirements, including ones unused in the body. A caller's argument determines inferred item types. Fields containing functions take precedence and take positional arguments. Otherwise select the defining type's method, observing visibility, or the extension visible at the concept declaration. The compiler checks the signature and stores the selected function in the compiled program for each receiver type. Read-only contexts check the possible method effects. Writable receivers have separate place semantics.
@@ -201,7 +201,7 @@ The fields in `type Box<T> = opaque { value: T }` are private to the declaring m
 | Inference | Generate type and operation constraints from the body. Unify types including occurs-check. Generalize free type variables of immutable syntactic values that are absent from the enclosing type environment. Each use instantiates independently. |
 | Value restriction | Immutable literals, constructors of syntactic values, lambda, named match and grammar values are syntactic values. Captured cells, mutable bindings, and call results remain monomorphic. In a `let` or `expect` pattern, names bound inside a named match or grammar application bind computed results and remain monomorphic. Other names in the same pattern follow the ordinary rule. Recursive references have one type inside their definition. |
 | Overloads | Use receiver, arguments and expected result to select one applicable declaration. A shared spelling does not imply a common interface. Reject remaining ambiguity and unconstrained empty collections; the author may annotate. |
-| Function calls | A plain named parameter accepts either a positional argument or its name as a label. `_ local` accepts only a positional argument and `label local` requires the external label. Destructured parameters and wildcards are positional. Bind positional arguments in declaration order and named arguments in any order. The receiver is supplied by the dot and evaluates once. A function value, including an aliased declaration, closure or bound method, takes positional arguments and requires its full arity. Standard-library extensions with reduced call forms follow §8. |
+| Function calls | A plain parameter name is both the local binding and the optional call label. For example, `fn foo(a) { a }` accepts `foo(1)` and `foo(a: 1)`. Separate label prefixes are syntax errors. Destructured parameters and wildcards are positional. Bind positional arguments in declaration order and named arguments in any order. The receiver is supplied by the dot and evaluates once. A function value, including an aliased declaration, closure or bound method, takes positional arguments and requires its full arity. Standard-library extensions with reduced call forms follow §8. |
 
 Evaluate each argument expression once in source order. A tuple unpacked with `..` supplies positional arguments. A record unpacked with `..` supplies named arguments to a direct declaration call. It may include extra fields when it supplies every required parameter still unbound at that point. If all required parameters are already bound, a record supplying only extra fields still evaluates once and adds no arguments. Unknown explicit labels, duplicate bindings, missing required parameters, and positional arguments after named arguments are compile-time errors. Imports and re-exports preserve declaration call information.
 
@@ -294,7 +294,7 @@ The primitive calling convention inside a particular compiler/library pair is pr
 
 A writable extension declares a named first parameter with `var`, for example `extension fn bump(var self: Box) { self.n += 1 }`. This is available to project and library modules. Selection requires a writable place, including for a saved method. Evaluate the receiver path before the arguments and retain its evaluated keys. A saved method acts on the current receiver. Native storage is projected directly. A computed subscript supplies a local value for each call and receives one `updated` on normal or early return. Capturing this local value does not extend the writeback beyond the call. A writable extension cannot satisfy a value-receiver concept requirement. See [RE-0038](evolution/proposals/0038-writable-receivers.md).
 
-Named functions and extensions can require a read-only callback, as in `fn apply(_ f: readonly fn(Int) -> Int) { f(1) }`. Each actual callback must be provably free of resource reads and writes to captured state. The callback may mutate fresh local state. Nested closures can rely on a declared contract.
+Named functions and extensions can require a read-only callback, as in `fn apply(f: readonly fn(Int) -> Int) { f(1) }`. Each actual callback must be provably free of resource reads and writes to captured state. The callback may mutate fresh local state. Nested closures can rely on a declared contract.
 
 | Family | Operations | Contract |
 |---|---|---|
@@ -348,7 +348,7 @@ Named functions and extensions can require a read-only callback, as in `fn apply
 
 The limit for either operation must be a nonnegative `Int`; a negative limit fails at runtime and zero returns an empty list. For a positive sort limit or an unlimited sort, compute the key once per source item in iteration order. For a zero limit, make no key calls. Sort keys must have the same ordered type (§4). To rank pairs by decreasing frequency, pass the unary key `match { (_, freq) => -freq; }`.
 
-Every extension family declares the full signature first. Its declarations must agree on export visibility and on the receiver name, annotation and mutability. A reduced signature retains an ordered subset of its parameters after the receiver. A reduced call selects its declaration by the supplied positional slots and labels, including slots from a statically typed unpack at a known receiver. For example, `xs.sort(key: f)` supplies the key and `xs.sort(first: n)` supplies the limit. The full form also accepts positional and mixed calls under the ordinary argument rules. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name. Structural requirements distinguish method call shapes and preserve field visibility at the original use. The checked witness selects the callable field or extension, arranges named arguments, and supplies omitted defaults. An inferred structural call with no known signature requires explicit argument slots.
+Every extension family declares the full signature first. Its declarations must agree on export visibility and on the receiver name, annotation and mutability. A reduced signature retains an ordered subset of its parameters after the receiver. For a reduced call, bind positional arguments to the leading slots of the full signature and match named arguments by name. Select the overload containing those slots in declaration order, including slots from a statically typed unpack at a known receiver. For example, `xs.sort(f)` and `xs.sort(key: f)` supply the key. Use `xs.sort(first: n)` to supply only the limit. The full form also accepts positional and mixed calls under the ordinary argument rules. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name. Structural requirements distinguish method call shapes and preserve field visibility at the original use. The checked witness selects the callable field or extension, arranges named arguments, and supplies omitted defaults. An inferred structural call with no known signature requires explicit argument slots.
 
 ### Output and formatting
 

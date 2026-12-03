@@ -11,12 +11,12 @@ import { set, add } from "../collections/set.rl"
 type Edge<S> = { to: S, cost: Int }
 local type Routes<S> = { start: S, cost: Int, goals: List<S>, parents: Map<S, List<S>> }
 
-fn edge(_ to, cost: Int) { Edge { to: to, cost: cost } }
+fn edge(to, cost: Int) { Edge { to: to, cost: cost } }
 
 // Compare monotonically assigned tickets to preserve discovery order on ties.
-local fn earlier(_ a, _ b) { a.cost < b.cost or (a.cost == b.cost and a.ticket < b.ticket) }
+local fn earlier(a, b) { a.cost < b.cost or (a.cost == b.cost and a.ticket < b.ticket) }
 
-fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
+fn try_dijkstra(start, moves: fn(_) -> _, goal: fn(_) -> Bool) {
     var heap = [{ state: start, cost: 0, ticket: 0 }]
     var ticket = 0
     var distances = map()
@@ -65,7 +65,7 @@ fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     }
 }
 
-fn dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
+fn dijkstra(start, moves: fn(_) -> _, goal: fn(_) -> Bool) {
     match try_dijkstra(start, moves, goal: goal) {
         Some(routes) => routes;
         None => fail("no goal is reachable");

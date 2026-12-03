@@ -5,7 +5,7 @@ syntax tariff {
     => rows;
 }
 
-fn charge(_ usage: Int, _ bands: List<Band>, overflow price: Int) {
+fn charge(usage: Int, bands: List<Band>, overflow: Int) {
     if usage < 0 { fail("usage must be nonnegative") }
     var left = usage
     var total = 0
@@ -14,5 +14,5 @@ fn charge(_ usage: Int, _ bands: List<Band>, overflow price: Int) {
         total += used * band.price
         left -= used
     }
-    total + left * price
+    total + left * overflow
 }

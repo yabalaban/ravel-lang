@@ -799,7 +799,7 @@ mod counter_tests {
     use crate::{compile_bundle, eval, Diagnostic, Files, PRELUDE_PATH};
     use serde_json::{json, Value};
 
-    const COUNTER: &str = "export type Counter<K> = { counts: OrderedMap<K, Int> }\nexport extension fn at(self: Counter<_>, _ key) { self.counts[key, default: 0] }";
+    const COUNTER: &str = "export type Counter<K> = { counts: OrderedMap<K, Int> }\nexport extension fn at(self: Counter<_>, key) { self.counts[key, default: 0] }";
 
     fn execute(source: &str, prelude: &str) -> Result<Value, Diagnostic> {
         let project = Files::from([("main.rl".into(), source.into())]);
@@ -824,7 +824,7 @@ mod counter_tests {
 var m: OrderedMap<Text,Int> = {}
 m["present"] = 4
 let c = Counter { counts: m }
-fn get(_ xs, _ k) { xs[k] }
+fn get(xs, k) { xs[k] }
 part 1 = (get(c,"present"), get(c,"missing"), c.counts == m)
 "#,
             COUNTER,

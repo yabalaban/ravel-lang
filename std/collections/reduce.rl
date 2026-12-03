@@ -5,15 +5,15 @@ import { match } from "std/core/match.rl"
 import { fail } from "std/core/failure.rl"
 import { Set, set, add } from "./set.rl"
 
-extension fn fold(self: Iterable<_>, _ seed, _ step) {
+extension fn fold(self: Iterable<_>, seed, step) {
     var state = seed
     for item in self { state = step(state, item) }
     state
 }
 
-fn sum(_ xs: Iterable<Int>) { sum item for item in xs }
+fn sum(xs: Iterable<Int>) { sum item for item in xs }
 
-local fn extreme(_ xs: Iterable<Comparable>, _ prefer, _ empty: Text) {
+local fn extreme(xs: Iterable<Comparable>, prefer, empty: Text) {
     let pull = xs.iter()
     var best = match pull() {
         Some(first) => first;
@@ -33,7 +33,7 @@ extension fn max(self: Iterable<Comparable>) {
     extreme(self, { (a, b) => b < a }, "max requires a nonempty collection")
 }
 
-extension fn count_distinct_by(self: Iterable<_>, _ key) {
+extension fn count_distinct_by(self: Iterable<_>, key) {
     var seen = set([])
     for item in self { seen.add(key(item)) }
     seen.len()

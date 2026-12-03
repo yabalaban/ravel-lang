@@ -25,7 +25,7 @@ fn range_sugar_uses_the_library_type_and_methods() {
 #[test]
 fn range_operations_are_lazy_for_arbitrarily_large_endpoints() {
     let source = r#"
-fn sum_first_two(_ xs: Iterable<Int>) { sum(xs.take(2)) }
+fn sum_first_two(xs: Iterable<Int>) { sum(xs.take(2)) }
 let high = 1000000000000000000000000000000
 let interval: Range = (high - 3)..high
 part 1 = (interval.start, interval.end, interval.len(), high - 1 in interval, high in interval)

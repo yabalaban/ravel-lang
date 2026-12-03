@@ -437,8 +437,7 @@ impl Cx<'_> {
                 params[usize::from(*extension)..]
                     .iter()
                     .map(|p| Parameter {
-                        label: p.label.clone(),
-                        keyword_only: p.keyword_only,
+                        label: p.name().map(str::to_owned),
                         default: p.default.as_ref().map(|e| (e.span, None)),
                     })
                     .collect(),

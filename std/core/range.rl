@@ -15,7 +15,7 @@ extension fn iter(self: Range) {
 extension fn len(self: Range) {
     if self.start < self.end { self.end - self.start } else { 0 }
 }
-extension fn contains(self: Range, _ value: Int) {
+extension fn contains(self: Range, value: Int) {
     self.start <= value and value < self.end
 }
 

@@ -46,7 +46,7 @@ The answer is `2`. This example also works with an empty prelude. Use absolute `
 A method declared on a nominal type in its defining module travels with that type. An extension on an imported type, native storage, an alias or a concept is visible where declared or imported by name. Neither form opens another module's opaque fields. Put the full signature first when supplying shorter call forms.
 
 ```rl
-extension fn total(self: Iterable<Int>, _ initial: Int) {
+extension fn total(self: Iterable<Int>, initial: Int) {
     self.fold(initial, { (n, x) => n + x })
 }
 extension fn total(self: Iterable<Int>) { self.total(0) }

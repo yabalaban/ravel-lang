@@ -9,7 +9,7 @@ fn files(path: &str, text: &str) -> Files {
 fn aliases_are_std_source_and_reduce_to_native_storage() {
     let empty = files(PRELUDE_PATH, "");
     for annotation in ["List<Int>", "Map<Int,Int>", "Set<Int>"] {
-        let source = format!("fn f(_ x: {annotation}) {{ x }}");
+        let source = format!("fn f(x: {annotation}) {{ x }}");
         let error = compile_bundle("main.rl", &files("main.rl", &source), &empty).unwrap_err();
         assert_eq!(error.code, "type");
         assert!(error.message.contains("unknown type"));
@@ -68,7 +68,7 @@ fn malformed_aliases_are_rejected_before_execution() {
         "type A<T> = alias Array<T,T>",
         "type A<T> = alias Unknown<T>",
         "type Bad<T> = alias OrderedMap<Array<T>, Int>",
-        "type D<K> = alias OrderedMap<K,Int>\nfn f(_ x: D<Array<Int>>) { x }",
+        "type D<K> = alias OrderedMap<K,Int>\nfn f(x: D<Array<Int>>) { x }",
     ] {
         let error = compile_bundle(
             "main.rl",

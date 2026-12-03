@@ -61,7 +61,7 @@ fn nested_encoders_can_hide_non_data_and_recur_over_smaller_types() {
     let values = run(r#"
 type Box<T> = opaque { payload:T, callback:fn() -> Int }
 extension fn encode(self: Box<_>) { self.payload }
-fn wrap(_ item) { Box { payload:item, callback:{ () => 9 } } }
+fn wrap(item) { Box { payload:item, callback:{ () => 9 } } }
 type Choice = Here(Box<Box<Int>>) | Absent
 part 1 = [Here(wrap(wrap(42))),Absent]
 part 2 = { inner: wrap("ok") }
@@ -116,9 +116,9 @@ type Token = opaque { n:Int }
 extension fn encode(self:Token){self.n}
 extension fn display(self:Token){ "item \(self.n)" }
 extension fn debug(self:Token){ "Token(\(self.n))" }
-fn as_text(_ x:Display){ "\(x)" }
-fn details(_ x:Debug){ x.debug() }
-fn representation(_ x:Encode){ x.encode() }
+fn as_text(x:Display){ "\(x)" }
+fn details(x:Debug){ x.debug() }
+fn representation(x:Encode){ x.encode() }
 let item = Token { n: 42 }
 part 1 = (as_text(item),details(item),representation(item))
 part 2 = (as_text(8),details("ok"),representation(true))
@@ -199,11 +199,11 @@ part 3="\([1,2].map { x => x + 1 }) \(debug: "x")"
 #[test]
 fn output_bounds_validate_values_even_when_the_parameter_is_unused() {
     invalid(
-        "fn ignore(_ x:Encode){0}\npart 1=ignore({ () => 42 })",
+        "fn ignore(x:Encode){0}\npart 1=ignore({ () => 42 })",
         "type",
     );
     invalid(
-        "type Token=opaque {n:Int}\nfn ignore(_ x:Display){0}\npart 1=ignore(Token{n:2})",
+        "type Token=opaque {n:Int}\nfn ignore(x:Display){0}\npart 1=ignore(Token{n:2})",
         "type",
     );
     invalid(

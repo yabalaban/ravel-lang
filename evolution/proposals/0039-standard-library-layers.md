@@ -4,6 +4,7 @@
 |---|---|
 | Status | Draft with implementation |
 | First release | Pending |
+| Parameter syntax | Revised by [RE-0042](0042-simple-parameters.md) |
 
 ## Motivation
 
@@ -14,7 +15,7 @@ A project could import `sort` but could not define the same extension on `Iterab
 A module can define an extension on a native type, an imported type, a concept or an inferred receiver. A client imports the extension by name. The following project module publishes both call forms.
 
 ```rl
-export extension fn total(self: Iterable<Int>, _ initial: Int) {
+export extension fn total(self: Iterable<Int>, initial: Int) {
     self.fold(initial, { (n, x) => n + x })
 }
 export extension fn total(self: Iterable<Int>) { self.total(0) }

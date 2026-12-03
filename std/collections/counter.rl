@@ -7,13 +7,13 @@ import { rank } from "../ordering/sort.rl"
 
 type Counter<K> = { counts: Map<K, Int> }
 
-fn counter(_ xs: Iterable<Hashable>) {
+fn counter(xs: Iterable<Hashable>) {
     var counts = map()
     for item in xs { counts[item, default: 0] += 1 }
     Counter { counts: counts }
 }
 
-extension fn at(self: Counter<_>, _ key) {
+extension fn at(self: Counter<_>, key) {
     self.counts[key, default: 0]
 }
 
@@ -23,13 +23,13 @@ extension fn items(self: Counter<_>) {
 
 local let frequency = match { (_, count) => count; }
 
-extension fn most_common(self: Counter<_>, _ n: Int) {
+extension fn most_common(self: Counter<_>, n: Int) {
     self.counts.rank(order { descending frequency }, first: n)
 }
 
 extension fn most_common(self: Counter<_>) { self.most_common(self.counts.len()) }
 
-extension fn least_common(self: Counter<_>, _ n: Int) {
+extension fn least_common(self: Counter<_>, n: Int) {
     self.counts.rank(order { ascending frequency }, first: n)
 }
 

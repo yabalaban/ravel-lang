@@ -82,7 +82,7 @@ fn a_text_literal_requires_its_reachable_opaque_declaration() {
 
 #[test]
 fn a_standard_library_concept_can_be_used_with_a_text_literal() {
-    let source = r#"fn tag(_ value: Tagged) { value.tag() }
+    let source = r#"fn tag(value: Tagged) { value.tag() }
 part 1 = tag("💥é")"#;
     let mut lib = types_library("export type Text = opaque { scalars:Array<Char> }");
     lib.get_mut(PRELUDE_PATH).unwrap().push_str(
@@ -98,8 +98,8 @@ fn text_really_contains_a_regular_value_semantic_scalar_array() {
     let mut library = types_library(
         r#"
 export type Text = opaque { scalars:Array<Char> }
-export fn pack(_ input:Array<Char>) { Text {scalars:input} }
-export fn unpack(_ value:Text) { value.scalars }
+export fn pack(input:Array<Char>) { Text {scalars:input} }
+export fn unpack(value:Text) { value.scalars }
 "#,
     );
     library.insert(

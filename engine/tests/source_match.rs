@@ -59,7 +59,7 @@ part 4 = choose { true => 1; false => 2; }(false)
 #[test]
 fn statement_arms_keep_the_enclosing_loop_collect_and_return_targets() {
     let source = r#"
-fn selected(_ input) {
+fn selected(input) {
     choose input { n where n > 0 => { return n }; _ => (); }
     -1
 }

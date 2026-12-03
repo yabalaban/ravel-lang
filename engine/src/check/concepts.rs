@@ -643,15 +643,14 @@ impl Cx<'_> {
                 format!("{receiver} does not supply {}()", op.name),
             )
         })?;
-        if let Some(arity) = self
+        if let Some(parameters) = self
             .implementations
             .get(&target)
-            .and_then(|b| b.params.as_ref())
-            .map(|params| params.len())
+            .and_then(|b| b.params.as_deref())
         {
             if let Some(name) = crate::overloads::reduced_selector(
                 &target.1,
-                arity,
+                parameters.iter().map(|p| p.label.as_deref()),
                 op.labels.iter().map(Option::as_deref),
             ) {
                 let reduced = (target.0.clone(), name);

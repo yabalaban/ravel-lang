@@ -2,7 +2,7 @@
 // carry source locations on their scalar storage.
 type Text = opaque { scalars: Array<Char> }
 
-fn from_scalars(_ scalars: Array<Char>) -> Text { Text { scalars: scalars } }
+fn from_scalars(scalars: Array<Char>) -> Text { Text { scalars: scalars } }
 
 // Sharing the scalar storage keeps the source span until a copy is edited.
-fn scalars(_ value: Text) -> Array<Char> { value.scalars }
+fn scalars(value: Text) -> Array<Char> { value.scalars }

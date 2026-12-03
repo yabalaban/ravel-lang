@@ -322,12 +322,12 @@ part 1 = "05:→".parse { sum }
 part 2 = match "→" { arrow(v) => v; _ => -1; }
 part 3 = "x→→".scan { arrow }"#;
     let additions = r#"
-fn read_arrow(_ input:PatternInput, _ start:Int, _ end:Int) {
+fn read_arrow(input:PatternInput, start:Int, end:Int) {
     let next = after_literal(input, start, end, "→")
     if next == start { reject_region(input, start, "an arrow") }
     (next, 7)
 }
-fn forward(_ callback: readonly fn(PatternInput, Int, Int) -> (Int, _)) {
+fn forward(callback: readonly fn(PatternInput, Int, Int) -> (Int, _)) {
     let alias = callback
     make_pattern(alias)
 }
@@ -383,7 +383,7 @@ fn a_source_driver_cannot_mutate_preexisting_state() {
 part 1 = match "x" { dirty(v) => v; }"#;
     let additions = r#"
 var calls = 0
-fn dirty_read(_ cursor:PatternInput, _ start:Int, _ end:Int) {
+fn dirty_read(cursor:PatternInput, start:Int, end:Int) {
     calls += 1
     (end, calls)
 }
@@ -402,15 +402,15 @@ export let dirty = Pattern { run: dirty_read }
 fn source_drivers_remain_readonly_after_forwarding_and_field_access() {
     let setup = r#"
 var calls = 0
-fn dirty_read(_ cursor:PatternInput, _ start:Int, _ end:Int) {
+fn dirty_read(cursor:PatternInput, start:Int, end:Int) {
     calls += 1
     (end, calls)
 }
 "#;
     for expression in [
         "export let bad = make_pattern(dirty_read)",
-        "export fn replace(_ original: Pattern<Int>) { var p = original\np.run = dirty_read\np }",
-        "export fn bypass(_ text) { let (_, value) = recognize(text, dirty_read, 0, true, Some, None)\nvalue! }",
+        "export fn replace(original: Pattern<Int>) { var p = original\np.run = dirty_read\np }",
+        "export fn bypass(text) { let (_, value) = recognize(text, dirty_read, 0, true, Some, None)\nvalue! }",
     ] {
         let (sources, library) = parser_fixture("part 1 = 1", &format!("{setup}\n{expression}"));
         let error = compile_bundle("main.rl", &sources, &library).unwrap_err();

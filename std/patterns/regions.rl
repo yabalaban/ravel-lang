@@ -5,11 +5,11 @@ import { text_pattern } from "std/core/fragments.rl"
 local let empty = ""
 local let lf = "\n"
 local let cr = "\r"
-fn line_bounds(_ input: PatternInput, _ start, _ end) {
+fn line_bounds(input: PatternInput, start, end) {
     input.split(start, end, empty, lf, cr)
 }
 
-local fn skip_blank_lines(_ input, _ start, _ end) {
+local fn skip_blank_lines(input, start, end) {
     var pos = start
     while pos < end {
         let (_, body, next) = line_bounds(input, pos, end)
@@ -19,7 +19,7 @@ local fn skip_blank_lines(_ input, _ start, _ end) {
     pos
 }
 
-local fn section_bounds(_ input, _ start, _ end) {
+local fn section_bounds(input, start, end) {
     let first = skip_blank_lines(input, start, end)
     var pos = first
     var last = first
@@ -32,7 +32,7 @@ local fn section_bounds(_ input, _ start, _ end) {
     (first, last, skip_blank_lines(input, pos, end))
 }
 
-local fn single_region(_ rule: Pattern<_>, _ bounds: readonly fn(PatternInput, Int, Int) -> (Int, Int, Int), _ expected) {
+local fn single_region(rule: Pattern<_>, bounds: readonly fn(PatternInput, Int, Int) -> (Int, Int, Int), expected) {
     make_pattern({ (input, start, end) =>
         let (first, last, next) = bounds(input, start, end)
         if first == end {
@@ -42,7 +42,7 @@ local fn single_region(_ rule: Pattern<_>, _ bounds: readonly fn(PatternInput, I
     })
 }
 
-local fn all_regions(_ rule: Pattern<_>, _ bounds: readonly fn(PatternInput, Int, Int) -> (Int, Int, Int)) {
+local fn all_regions(rule: Pattern<_>, bounds: readonly fn(PatternInput, Int, Int) -> (Int, Int, Int)) {
     make_pattern({ (input, start, end) =>
         var pos = start
         let values = collect {

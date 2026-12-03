@@ -65,7 +65,7 @@ part 3 = xs[1]
 fn closure_keeps_escaped_local_frame_alive() {
     let out = evaluate(
         r#"
-fn counter(_ seed: Int) {
+fn counter(seed: Int) {
     var n = seed
     let bump = { () => n += 1; n }
     bump

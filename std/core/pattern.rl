@@ -9,7 +9,7 @@ import { Option, unwrap } from "./option.rl"
 type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }
 syntax pattern { rules=pattern_rules => rules; }
 
-fn make_pattern(_ run: readonly fn(PatternInput, Int, Int) -> (Int, _)) {
+fn make_pattern(run: readonly fn(PatternInput, Int, Int) -> (Int, _)) {
     Pattern { run: run }
 }
 
@@ -36,22 +36,22 @@ syntax scan(text) {
 
 // Only this module opens a Pattern. Combinators receive bounded inputs
 // and use these operations without access to the private driver field.
-extension fn whole(self: Pattern<_>, _ input, _ start, _ end) {
+extension fn whole(self: Pattern<_>, input, start, end) {
     match_region(input, self.run, start, end)
 }
 
-extension fn step(self: Pattern<_>, _ input, _ start, _ end, _ required) {
+extension fn step(self: Pattern<_>, input, start, end, required) {
     match_step(input, self.run, start, end, required, Some, None)
 }
 
-extension fn after(self: PatternInput, _ start, _ end, _ literal: Text) {
+extension fn after(self: PatternInput, start, end, literal: Text) {
     after_literal(self, start, end, literal)
 }
 
-extension fn split(self: PatternInput, _ start, _ end, _ skip, _ delimiters, _ prefix) {
+extension fn split(self: PatternInput, start, end, skip, delimiters, prefix) {
     split_region(self, start, end, skip, delimiters, prefix)
 }
 
-extension fn reject(self: PatternInput, _ pos, _ expected) {
+extension fn reject(self: PatternInput, pos, expected) {
     reject_region(self, pos, expected)
 }

@@ -3,7 +3,7 @@ import { text_pattern } from "std/core/fragments.rl"
 import { Option } from "std/core/option.rl"
 import { fail } from "std/core/failure.rl"
 
-local fn repeated(_ rule: Pattern<_>, _ separator) {
+local fn repeated(rule: Pattern<_>, separator) {
     make_pattern({ (input, start, end) =>
         var pos = start
         var required = false

@@ -71,14 +71,21 @@ pub struct Param {
     pub mutable: bool,
     pub pattern: Pat,
     pub annotation: Option<Ty>,
-    pub label: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keyword_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Expr>,
     #[serde(default)]
     pub readonly: bool,
 }
+
+impl Param {
+    pub(crate) fn name(&self) -> Option<&str> {
+        match &self.pattern.kind {
+            P::Name(name) => Some(name),
+            _ => None,
+        }
+    }
+}
+
 pub type Arg = (ArgumentKind, Expr);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -7,7 +7,7 @@ syntax matching {
     choose=match_arm => choose(Some, { () => None });
 }
 
-local fn select_view(_ source: Iterable<_>, _ project) {
+local fn select_view(source: Iterable<_>, project) {
     { iter: { () =>
         let pull = source.iter()
         var done = false
@@ -24,12 +24,12 @@ local fn select_view(_ source: Iterable<_>, _ project) {
 
 syntax select(source) { choose=match_arm => select_view(source, choose(Some, { () => None })); }
 
-extension fn find(self: Iterable<_>, _ predicate) {
+extension fn find(self: Iterable<_>, predicate) {
     for item in self { if predicate(item) { return Some(item) } }
     None
 }
 
-extension fn take(self: Iterable<_>, _ n: Int) {
+extension fn take(self: Iterable<_>, n: Int) {
     if n < 0 { fail("take requires a nonnegative count") }
     if n == 0 { return [] }
     var left = n

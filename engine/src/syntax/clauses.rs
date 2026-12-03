@@ -67,8 +67,6 @@ fn positional(pattern: Pat) -> Param {
     Param {
         pattern,
         annotation: None,
-        label: None,
-        keyword_only: false,
         default: None,
         mutable: false,
         readonly: false,

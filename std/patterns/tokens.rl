@@ -8,7 +8,7 @@ local let spaces = " \t"
 local let empty = ""
 
 // A project syntax form can reuse the bounded, origin-preserving tokenizer.
-fn words_by(_ delimiters: Text, _ rule: Pattern<_>) {
+fn words_by(delimiters: Text, rule: Pattern<_>) {
     make_pattern({ (input, start, end) =>
         let (_, body, next) = line_bounds(input, start, end)
         var pos = start

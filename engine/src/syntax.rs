@@ -352,7 +352,7 @@ impl Parser {
                 let name = self.value_name()?;
                 self.need("(")?;
                 let mut receiver = extension;
-                let mut labels = std::collections::BTreeSet::new();
+                let mut names = std::collections::BTreeSet::new();
                 let params = self.many_csv(")", |parser| {
                     if std::mem::take(&mut receiver) {
                         let mutable = parser.eat("var");
@@ -368,12 +368,9 @@ impl Parser {
                     }
                     let span = parser.token().span;
                     let param = parser.decl_param()?;
-                    if let Some(label) = &param.label {
-                        if !labels.insert(label.clone()) {
-                            return Err(Error::new(
-                                span,
-                                format!("duplicate argument label {label}"),
-                            ));
+                    if let Some(name) = param.name() {
+                        if !names.insert(name.to_owned()) {
+                            return Err(Error::new(span, format!("duplicate parameter name {name}")));
                         }
                     }
                     Ok(param)
@@ -534,8 +531,6 @@ impl Parser {
         Ok(Param {
             pattern: self.pattern()?,
             annotation: self.annotation()?,
-            label: None,
-            keyword_only: false,
             default: None,
             mutable: false,
             readonly: false,
@@ -545,18 +540,10 @@ impl Parser {
         if self.word() == "var" {
             return Err(self.error("var is only valid on an extension receiver"));
         }
-        // A leading name followed by another name separates the label from the binding.
-        let explicit = matches!(self.token().kind, Kind::Name(_))
-            && matches!(
-                self.tokens.get(self.at + 1).map(|t| &t.kind),
-                Some(Kind::Name(_))
-            );
-        let label = if explicit && !self.eat("_") {
-            Some(self.ident()?)
-        } else {
-            None
-        };
         let pattern = self.pattern()?;
+        if matches!(self.token().kind, Kind::Name(_)) {
+            return Err(self.error("use a single parameter name for both binding and calls"));
+        }
         let typed = self.eat(":");
         let readonly = typed && self.eat("readonly");
         let annotation = if typed { Some(self.ty()?) } else { None };
@@ -568,29 +555,13 @@ impl Parser {
         } else {
             None
         };
-        let mut param = Param {
+        Ok(Param {
             pattern,
             annotation,
-            label: None,
-            keyword_only: explicit && label.is_some(),
             default,
             mutable: false,
             readonly,
-        };
-        if explicit && !matches!(param.pattern.kind, P::Name(_)) {
-            return Err(Error::new(
-                param.pattern.span,
-                "expected a local parameter name",
-            ));
-        }
-        param.label = if explicit {
-            label
-        } else if let P::Name(name) = &param.pattern.kind {
-            Some(name.clone())
-        } else {
-            None
-        };
-        Ok(param)
+        })
     }
     fn type_field(&mut self) -> Result<(String, Ty)> {
         let name = self.ident()?;

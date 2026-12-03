@@ -214,7 +214,11 @@ impl Cx<'_> {
             (args, method.as_ref().and_then(|b| b.params.as_deref()))
         {
             let selector = match expanded_types {
-                None => crate::overloads::call_selector(&lookup, parameters.len(), arguments),
+                None => crate::overloads::reduced_selector(
+                    &lookup,
+                    parameters.iter().map(|p| p.label.as_deref()),
+                    arguments.iter().map(|(kind, _)| kind.label()),
+                ),
                 Some(types) => self.spread_selector(&lookup, parameters, arguments, types),
             };
             if let Some(selector) = selector {
@@ -318,39 +322,33 @@ impl Cx<'_> {
         args: &[Arg],
         types: &[Y],
     ) -> Option<String> {
-        let mut positional = 0;
-        let mut named = Set::new();
+        let mut shape = Vec::new();
         for ((kind, _), ty) in args.iter().zip(types) {
             match kind {
-                ArgumentKind::Positional => positional += 1,
-                ArgumentKind::Named(label) => {
-                    if !parameters.iter().any(|p| p.label.as_ref() == Some(label)) {
-                        return None;
-                    }
-                    named.insert(label.clone());
-                }
+                ArgumentKind::Positional => shape.push(None),
+                ArgumentKind::Named(label) => shape.push(Some(label.as_str())),
                 ArgumentKind::Unpack => {
                     let ty = self.norm(ty);
                     if let Y::Tuple(items) = ty {
-                        positional += items.len();
+                        shape.resize(shape.len() + items.len(), None);
                     } else {
                         let fields = self.fields(&ty)?;
-                        named.extend(fields.into_keys().filter(|key| {
-                            parameters.iter().any(|p| p.label.as_ref() == Some(key))
-                        }));
+                        shape.extend(
+                            parameters
+                                .iter()
+                                .filter_map(|p| p.label.as_deref())
+                                .filter(|label| fields.contains_key(*label))
+                                .map(Some),
+                        );
                     }
                 }
             }
         }
-        let mut shape = vec![None; positional];
-        shape.extend(
-            parameters
-                .iter()
-                .filter_map(|p| p.label.as_deref())
-                .filter(|label| named.contains(*label))
-                .map(Some),
-        );
-        crate::overloads::reduced_selector(name, parameters.len(), shape.into_iter())
+        crate::overloads::reduced_selector(
+            name,
+            parameters.iter().map(|p| p.label.as_deref()),
+            shape.into_iter(),
+        )
     }
 
     fn call(&mut self, callee: &Expr, args: &[Arg], s: Range) -> Result<Y> {
@@ -487,7 +485,7 @@ impl Cx<'_> {
         actual: &[Y],
         site: Range,
     ) -> Result<Option<(Vec<ArgumentSource>, Vec<Y>)>> {
-        if params.is_none_or(|ps| ps.iter().all(|p| !p.keyword_only && p.default.is_none()))
+        if params.is_none_or(|ps| ps.iter().all(|p| p.default.is_none()))
             && args
                 .clone()
                 .all(|(kind, _)| matches!(kind, ArgumentKind::Positional))
@@ -522,17 +520,6 @@ impl Cx<'_> {
                         span,
                         "type",
                         "positional argument follows a named argument",
-                    ));
-                }
-                if let Some(p) = params
-                    .and_then(|ps| ps.get(positional))
-                    .filter(|p| p.keyword_only)
-                {
-                    let label = p.label.as_ref().unwrap();
-                    return Err(self.error(
-                        span,
-                        "type",
-                        format!("argument {} requires label {label}:", positional + 1),
                     ));
                 }
                 if params.is_none() {

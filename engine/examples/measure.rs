@@ -39,7 +39,7 @@ fn main() {
         let prev = i - 1;
         graph.push_str(&format!("type Row{i} = {{ a:Row{prev}, b:Row{prev} }}\n"));
         if i == 16 || i == 20 {
-            let source = format!("{graph}fn equal(_ x:Row{i}) {{ x == x }}");
+            let source = format!("{graph}fn equal(x:Row{i}) {{ x == x }}");
             measure(&format!("compile shared {i}"), || compile(&source));
         }
     }
@@ -56,7 +56,7 @@ fn main() {
     run("startup", "part 1 = 1", String::new(), 1);
     let method = r#"type Acc = { n:Int }
 extension fn add(self:Acc, x:Int, scale:Int=2) { self.n + x*scale }
-fn via(_ a,_ x) { a.add(scale:2, x:x) }
+fn via(a,x) { a.add(scale:2, x:x) }
 let a = Acc { n:1 }
 let saved = a.add"#;
     for (name, call) in [
@@ -94,7 +94,7 @@ part 1 = sum f(1) for f in many()"#
         .map(|i| format!("if x == {i} {{ return base + {i} }}\n"))
         .collect::<String>();
     let factory = format!(
-        r#"fn make(_ base:Int) {{ {{ x => {cases} base + x }} }}
+        r#"fn make(base:Int) {{ {{ x => {cases} base + x }} }}
 part 1 = sum make(i)(1) for i in 0..1500"#
     );
     run("closure factory", &factory, String::new(), 1_125_750);

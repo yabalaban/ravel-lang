@@ -11,7 +11,7 @@ fn run(code: &str) -> Result<Value, Diagnostic> {
 #[test]
 fn readonly_calls_follow_known_higher_order_arguments() {
     let base = r#"
-fn apply(_ f, _ x) { f(x) }
+fn apply(f, x) { f(x) }
 let g = pattern { n=int => apply(transform,n); }
 part 1 = "2".parse { g }
 "#;
@@ -21,7 +21,7 @@ part 1 = "2".parse { g }
     );
     assert_eq!(
         run(&format!(
-            "var external = 1\nfn transform(_ x) {{ external += x\nexternal }}\n{base}"
+            "var external = 1\nfn transform(x) {{ external += x\nexternal }}\n{base}"
         ))
         .unwrap_err()
         .code,
@@ -29,7 +29,7 @@ part 1 = "2".parse { g }
     );
     assert_eq!(
         run(&format!(
-            "fn transform(_ x) {{ #resource(\"extra.txt\").len() }}\n{base}"
+            "fn transform(x) {{ #resource(\"extra.txt\").len() }}\n{base}"
         ))
         .unwrap_err()
         .code,
@@ -40,7 +40,7 @@ part 1 = "2".parse { g }
 #[test]
 fn locals_inside_readonly_calls_can_be_mutated() {
     let source = r#"
-fn total(_ n) {
+fn total(n) {
     var xs = [n]
     let append = xs.push
     append(n)
@@ -70,12 +70,12 @@ let moves = { n => touched += 1
 }
 let goal = { n => n == 1 }
 let search = dijkstra
-fn invoke(_ search,_ m,_ g) { search(0,m,g) }
+fn invoke(search,m,g) { search(0,m,g) }
 part 1 = invoke(search,moves,goal).cost
 "#;
     assert_eq!(run(source).unwrap(), json!({"Int":"1"}));
     assert_eq!(
-        run("fn bfs(_ a,_ b) { a+b }\npart 1=bfs(2,3)").unwrap(),
+        run("fn bfs(a,b) { a+b }\npart 1=bfs(2,3)").unwrap(),
         json!({"Int":"5"})
     );
 }
@@ -93,7 +93,7 @@ fn immutable_receiver_is_rejected_when_binding_mutator() {
 #[test]
 fn a_callable_record_field_can_shadow_an_extension_in_a_generic_helper() {
     let code = r#"
-fn read(_ r) { r.len() }
+fn read(r) { r.len() }
 var calls = 0
 let descriptor = { len: { () => calls += 1
     calls } }

@@ -10,7 +10,7 @@ The release CLI passes 232 conformance projects and the workspace passes 63 Rust
 
 ```rl
 constraint Sortable { Iterable<Comparable> }
-fn ordered(_ xs: Sortable) { xs.sort() }
+fn ordered(xs: Sortable) { xs.sort() }
 ```
 
 The same definition sorts a list and a user-defined traversal. Project types can also supply a comparison. The prelude uses constraints for size, iteration, ordering, hash keys and lookup. Syntax clauses in the library define ordering, partial matching, graph literals and the parse and scan suffixes.
@@ -36,12 +36,10 @@ Use [RE-0007](proposals/0007-structural-constraints.md) as the operation-by-oper
 ### 1. Establish the baseline and call rules
 
 - [ ] Review the local prelude split, re-export semantics, keyword migration and editor packaging as separate changes. Add an evolution record for re-exports and the observable changes to module-qualified type identities. Verify the same stdlib sources reach the CLI, browser and VS Code.
-- [x] Decide the parameter grammar. Recommended: `fn take(_ xs, first n: Int)` accepts `take(ids, first: 3)`; a bare parameter name requires its label. Specify receivers, destructured parameters, higher-order function values, and order of evaluation. Decide separately how omitted values and existing short forms such as `sort(first: 3)` work.
-- [x] If strict labels are adopted, update declaration parsing, call checking, overload selection, completion signatures, the standard library and existing programs together. Document the source migration.
+- [x] Give each simple parameter one name. A declaration such as `fn take(xs, first: Int)` accepts `take(ids, 3)` and `take(ids, first: 3)`. Destructuring and wildcards remain positional. Function values take the full positional list.
+- [x] Align declaration parsing, call checking, overload selection, completion signatures, the standard library and existing programs. See [RE-0042](proposals/0042-simple-parameters.md) for migration from [RE-0010](proposals/0010-argument-labels.md) and [RE-0030](proposals/0030-function-calls-and-closures.md).
 
-The native CLI exercises the split sources, re-exports and strict labels. Editor signature fixtures pass. Artifact verification for the browser and VS Code is pending. See [RE-0009](proposals/0009-module-reexports.md) and [RE-0010](proposals/0010-argument-labels.md).
-
-**Done when** a fresh checkout passes the existing release checks and executable examples establish the accepted and rejected call forms. Milestones 2–4 can use existing labels while the label decision is pending.
+**Done when** a fresh checkout passes the existing release checks and executable examples establish the accepted and rejected call forms.
 
 ### 2. Allow types to supply their own operations
 
@@ -133,6 +131,6 @@ The native compiler lowers the four queries, short-circuit booleans and collect/
 |---|---|---|
 | Who may define an operation for a type? | Its defining module; use an explicit wrapper for another interpretation. | Predictable structural resolution and project-defined methods. |
 | What does a traversal promise? | Snapshot at traversal creation, ordered pulls, repeatable exhaustion; specify cursor effects explicitly. | `for`, `fold`, early termination, streaming zip and windows. |
-| How are call labels written? | Required bare labels, `_` for positional arguments, separate external/local names. | Public signatures, migration and completion. |
+| How are call labels written? | Use the binding name as an optional call label. | Public signatures, migration and completion. |
 | How much syntax can libraries claim initially? | Start with named brace blocks. Review legacy infix, postfix and unbraced forms individually. | Expansion scope, parser complexity and source compatibility. |
 | What stays in Rust? | Bindings, checked types/effects/places, core control flow, scalar and storage operations, spans, and the host/VM boundary. | The primitive inventory and the criterion for removing an evaluator branch. |

@@ -10,7 +10,7 @@ let instruction = match {
     _ => fail("expected a point or fold instruction");
 }
 
-fn reflect(_ n: Int, _ crease: Int) {
+fn reflect(n: Int, crease: Int) {
     if n > crease { 2 * crease - n } else { n }
 }
 

@@ -113,7 +113,6 @@ struct Req {
 #[derive(Clone, Debug, Default)]
 struct Parameter {
     label: Option<String>,
-    keyword_only: bool,
     default: Option<(Range, Option<Id>)>,
 }
 type Parameters = Rc<[Parameter]>;

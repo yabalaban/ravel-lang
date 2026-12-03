@@ -6,10 +6,10 @@ import { match } from "std/core/match.rl"
 import { Option } from "std/core/option.rl"
 import { fail } from "std/core/failure.rl"
 
-local fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
+local fn ordered(xs: Iterable<_>, ordering, limit: Option<Int>) {
     let key = ordering.key
     let before = ordering.before
-    fn worse(_ a, _ b) {
+    fn worse(a, b) {
         before(b.priority, a.priority) or (not before(a.priority, b.priority) and b.ticket < a.ticket)
     }
     match limit {
@@ -39,10 +39,10 @@ local fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
     collect { for entry in heap { yield entry.item } }
 }
 
-extension fn rank(self: Iterable<_>, _ ordering, first: Int) {
+extension fn rank(self: Iterable<_>, ordering, first: Int) {
     ordered(self, ordering, Some(first))
 }
-extension fn rank(self: Iterable<_>, _ ordering) {
+extension fn rank(self: Iterable<_>, ordering) {
     ordered(self, ordering, None)
 }
 

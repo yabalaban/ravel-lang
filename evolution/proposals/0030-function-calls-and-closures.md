@@ -6,6 +6,7 @@
 | Author | yabalaban |
 | Decision | Direct calls have named arguments and defaults, with positional function values |
 | First release | Pending |
+| Parameter syntax | Revised by [RE-0042](0042-simple-parameters.md) |
 
 ## Motivation
 

@@ -21,7 +21,7 @@ def check_completion(page, editor):
     editor.press("End")
     editor.press_sequentially(".wi")
     windows = options.get_by_role("option", name="windows", exact=True)
-    expect(windows).to_have_text(re.compile(r"windows\(k\)"))
+    expect(windows).to_have_text(re.compile(r"windows\(k:\)"))
     editor.press("Tab")
     expect(editor).to_have_value("let xs = [1, 2]\npart 1 = xs.windows()")
     editor.press_sequentially("2")
@@ -89,7 +89,7 @@ def check_ide(page, base):
     files.get_by_role("button", name="New file", exact=True).click()
     files.get_by_role("textbox", name="File path").fill("math.rl")
     files.get_by_role("button", name="Add file", exact=True).click()
-    helper = "fn twice(_ value: Int) -> Int {\n    let doubled = value * 2\n    return doubled\n}"
+    helper = "fn twice(value: Int) -> Int {\n    let doubled = value * 2\n    return doubled\n}"
     editor.fill(helper)
     expect(files.locator(".editor-highlight .tok-keyword").first).to_be_attached()
     breakpoint = files.locator('.editor-line[data-line="2"]')

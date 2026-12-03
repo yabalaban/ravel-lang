@@ -9,17 +9,17 @@ import { Set, set, add } from "../collections/set.rl"
 local type Adjacency<V> = Outgoing(Map<V, Set<V>>)
 type Graph<V> = opaque { adjacency: Adjacency<V> }
 
-local fn outgoing(_ graph: Graph<_>) {
+local fn outgoing(graph: Graph<_>) {
     let Outgoing(adjacency) = graph.adjacency
     adjacency
 }
 
-local fn build_graph(_ directed, _ populate) {
+local fn build_graph(directed, populate) {
     var adjacency = map()
-    fn vertex(_ v) {
+    fn vertex(v) {
         if not (v in adjacency) { adjacency[v] = set([]) }
     }
-    fn link(_ a, _ b) {
+    fn link(a, b) {
         vertex(a)
         vertex(b)
         adjacency[a].add(b)
@@ -29,7 +29,7 @@ local fn build_graph(_ directed, _ populate) {
     Graph { adjacency: Outgoing(adjacency) }
 }
 
-local fn from_rows(_ rows, _ directed) {
+local fn from_rows(rows, directed) {
     build_graph(directed, { (vertex, link) =>
         for (a, target) in rows {
             match target { Some(b) => link(a, b); None => vertex(a); }
@@ -37,7 +37,7 @@ local fn from_rows(_ rows, _ directed) {
     })
 }
 
-local fn from_edges(_ vertices: Iterable<_>, _ edges: Iterable<_>, _ directed) {
+local fn from_edges(vertices: Iterable<_>, edges: Iterable<_>, directed) {
     build_graph(directed, { (vertex, link) =>
         for v in vertices { vertex(v) }
         for (a, b) in edges { link(a, b) }
@@ -59,7 +59,7 @@ syntax digraph {
         a=expr ";" => (a, None);
     } => from_rows(rows, true);
 }
-extension fn neighbors(self: Graph<_>, _ vertex) {
+extension fn neighbors(self: Graph<_>, vertex) {
     let adjacency = outgoing(self)
     collect { for other in adjacency[vertex] { yield other } }
 }
@@ -76,9 +76,9 @@ extension fn arcs(self: Graph<_>) {
     }
 }
 
-extension fn has_vertex(self: Graph<_>, _ vertex) { vertex in outgoing(self) }
+extension fn has_vertex(self: Graph<_>, vertex) { vertex in outgoing(self) }
 
-extension fn has_edge(self: Graph<_>, _ a, _ b) {
+extension fn has_edge(self: Graph<_>, a, b) {
     let adjacency = outgoing(self)
     a in adjacency and b in adjacency[a]
 }

@@ -32,23 +32,23 @@ assert.ok(names('syntax cap [expr] { "with" x=expr => { n => n + x }; }\ncap 2 {
 assert.ok(names('syntax tariff { rows=many { "band" size=expr "at" price=expr ";" => price; } => rows; }\ntariff { band 2 a|').includes('at'));
 assert.ok(!names('sca|').includes('scan'));
 assert.equal(insert('ord|', 'order'), 'order { | }');
-assert.equal(query('xs.ran|').items[0].label, 'rank(ordering, first?:)');
+assert.equal(query('xs.ran|').items[0].label, 'rank(ordering:, first?:)');
 assert.equal(insert('matc|', 'matching'), 'matching { | }');
 assert.equal(insert('syntax pair { x=expr => x; }\npai|', 'pair'), 'syntax pair { x=expr => x; }\npair { | }');
 assert.ok(names('conc|').includes('concept'));
 assert.ok(!names('constra|').includes('constraint'));
-assert.ok(names('concept Measured { len() -> Int }\nfn size(_ xs: Measu|').includes('Measured'));
+assert.ok(names('concept Measured { len() -> Int }\nfn size(xs: Measu|').includes('Measured'));
 assert.ok(names('Itera|').includes('Iterable'));
 const windowItems = query('xs.wi|', {explicit: false}).items;
 const windows = windowItems.find(item => item.name === 'windows');
 assert.ok(windowItems.some(item => item.name === 'windows_view'));
-assert.equal(windows.label, 'windows(k)');
+assert.equal(windows.label, 'windows(k:)');
 assert.equal(windows.kind, 'method');
-assert.equal(query('turns.fo|', {explicit: false}).items[0].label, 'fold(seed, step)');
+assert.equal(query('turns.fo|', {explicit: false}).items[0].label, 'fold(seed:, step:)');
 assert.equal(query('xs.sor|').items[0].label, 'sort(key?:, first?:)');
-assert.equal(query('c.most_|').items[0].label, 'most_common(n?)');
-assert.equal(query('c.least_|').items[0].label, 'least_common(n?)');
-assert.equal(query('counte|').items[0].label, 'counter(xs)');
+assert.equal(query('c.most_|').items[0].label, 'most_common(n?:)');
+assert.equal(query('c.least_|').items[0].label, 'least_common(n?:)');
+assert.equal(query('counte|').items[0].label, 'counter(xs:)');
 assert.equal(insert('xs.wi| + 1', 'windows'), 'xs.windows(|) + 1');
 assert.equal(insert('xs.wi|nd(3) + 2', 'windows'), 'xs.windows|(3) + 2');
 assert.equal(insert('xs.le|', 'len'), 'xs.len()|');
@@ -61,7 +61,7 @@ assert.ok(!names('hidden_|').includes('hidden_helper'));
 const plainMap = query('ma|').items.find(item => item.name === 'map');
 assert.equal(plainMap.label, 'map()');
 assert.equal(plainMap.kind, 'function');
-assert.equal(query('xs.ma|').items.find(item => item.name === 'map').label, 'map(transform)');
+assert.equal(query('xs.ma|').items.find(item => item.name === 'map').label, 'map(transform:)');
 
 assert.equal(insert('#resource("in|', 'input.txt'), '#resource("input.txt")|');
 assert.equal(insert('#resource("in|").parse { int }', 'input.txt'), '#resource("input.txt|").parse { int }');
@@ -95,9 +95,11 @@ assert.deepEqual(names('let unused = "some // win|'), []);
 assert.deepEqual(names('let c = \'w|\''), []);
 assert.deepEqual(names('let s = "\\"pattern\\" wi|'), []);
 
-assert.equal(query('fn take(_ xs, first n: Int) { n }\nta|').items[0].label, 'take(xs, first:)');
-assert.ok(names('fn take(_ xs, first n: Int) { n|').includes('n'));
-assert.ok(!names('fn take(_ xs, first n: Int) { fi|').includes('first'));
+assert.equal(query('fn take(xs, first: Int) { first }\nta|').items[0].label, 'take(xs:, first:)');
+assert.equal(insert('fn take(xs, first = 1) { first }\ntake([], fi|)', 'first'), 'fn take(xs, first = 1) { first }\ntake([], first: |)');
+assert.equal(query('fn split((a, b), _, size = 1) { a }\nspl|').items[0].label, 'split((a,b), _, size:)');
+assert.equal(insert('xs.map(tra|)', 'transform'), 'xs.map(transform: |)');
+assert.ok(names('fn take(xs, first: Int) { fi|').includes('first'));
 const locals = 'import { score } from "./score.rl"\nlet readings = [1]\nfn count(start: Int) {\nfor item in readings {\nlet tmp = item\n}\n';
 assert.ok(names(locals + 'sc|').includes('score'));
 assert.ok(names(locals + 'st|').includes('start'));
@@ -151,7 +153,7 @@ assert.ok(!names('xs.sort(first: 2, fi|)').includes('first'));
 assert.ok(!names('xs.sort(key: fi|)').includes('first'));
 assert.equal(insert('dijkstra(start, moves, go|)', 'goal'), 'dijkstra(start, moves, goal: |)');
 assert.equal(insert('xs.sort(key: f({x: 1}, 2), fi|)', 'first'), 'xs.sort(key: f({x: 1}, 2), first: |)');
-const method = 'type Bag = { n: Int }\nextension fn scale(self: Bag, by factor: Int) { self.n * factor }\n';
+const method = 'type Bag = { n: Int }\nextension fn scale(self: Bag, by: Int) { self.n * by }\n';
 assert.equal(query(method + 'b.sca|').items[0].label, 'scale(by:)');
 assert.ok(!names(method + 'sca|').includes('scale'));
 assert.equal(insert(method + 'b.scale(by|)', 'by'), method + 'b.scale(by: |)');
@@ -346,7 +348,7 @@ extension fn display(self:Distance) { "walk" }
 local extension fn hidden(self:Distance) { 0 }
 syntax walk { x=expr => x; }
 local fn helper() { 0 }
-fn meters(_ n:Int) { n }`,
+fn meters(n:Int) { n }`,
     'api.rl':'export import { Distance, walk } from "./distance.rl"',
     'dep.rl':'import { Distance } from "./distance.rl"\nlet id = 1',
 }};

@@ -8,7 +8,7 @@ import { fail } from "std/core/failure.rl"
 
 type Grid<T> = opaque { rows: List<List<T>> }
 
-local fn shape(_ rows: List<List<_>>) {
+local fn shape(rows: List<List<_>>) {
     let height = rows.len()
     let width = if height == 0 { 0 } else { rows[0].len() }
     (width, height)
@@ -30,25 +30,25 @@ extension fn width(self: Grid<_>) {
     width
 }
 extension fn height(self: Grid<_>) { self.rows.len() }
-extension fn lookup(self: Grid<_>, _ position: (Int, Int)) {
+extension fn lookup(self: Grid<_>, position: (Int, Int)) {
     if self.contains_pos(position) { Some(self.at(position)) } else { None }
 }
-extension fn at(self: Grid<_>, _ position: (Int, Int)) {
+extension fn at(self: Grid<_>, position: (Int, Int)) {
     let (x,y) = position
     self.rows[y][x]
 }
-extension fn updated(self: Grid<_>, _ position: (Int, Int), _ value) {
+extension fn updated(self: Grid<_>, position: (Int, Int), value) {
     let (x,y) = position
     var result = self
     result.rows[y][x] = value
     result
 }
-extension fn contains_pos(self: Grid<_>, _ position) {
+extension fn contains_pos(self: Grid<_>, position) {
     let (x, y) = position
     let (width, height) = shape(self.rows)
     0 <= x and x < width and 0 <= y and y < height
 }
-extension fn enumerate(self: Grid<_>, _ keep) {
+extension fn enumerate(self: Grid<_>, keep) {
     let (width, height) = shape(self.rows)
     collect {
         for y in 0..height {
@@ -62,7 +62,7 @@ extension fn enumerate(self: Grid<_>, _ keep) {
 }
 extension fn enumerate(self: Grid<_>) { self.enumerate { _ => true } }
 
-extension fn only_position(self: Grid<_>, _ value) {
+extension fn only_position(self: Grid<_>, value) {
     let (width, height) = shape(self.rows)
     var found = None
     for y in 0..height {

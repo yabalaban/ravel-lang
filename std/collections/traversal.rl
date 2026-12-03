@@ -18,7 +18,7 @@ extension fn enumerate(self: Iterable<_>) {
     }
 }
 
-extension fn zip(self: Iterable<_>, _ other: Iterable<_>) {
+extension fn zip(self: Iterable<_>, other: Iterable<_>) {
     let left = self.iter()
     let right = other.iter()
     collect {
@@ -38,7 +38,7 @@ extension fn adjacent_pairs(self: Iterable<_>) {
     }
 }
 
-extension fn pairs(self: Iterable<_>, by key) {
+extension fn pairs(self: Iterable<_>, by) {
     { iter: { () =>
         let pull = self.iter()
         var groups = map()
@@ -49,7 +49,7 @@ extension fn pairs(self: Iterable<_>, by key) {
             if done { return None }
             while left + 1 >= group.len() {
                 if case Some(item) = pull() {
-                    let k = key(item)
+                    let k = by(item)
                     // Release the finished group snapshot before growing its list.
                     group = []
                     groups[k, default: []].push(item)
@@ -68,7 +68,7 @@ extension fn pairs(self: Iterable<_>, by key) {
 }
 extension fn pairs(self: Iterable<_>) { self.pairs(by: { _ => 0 }) }
 
-local fn window_snapshot(_ buffer, _ oldest, _ k) {
+local fn window_snapshot(buffer, oldest, k) {
     if oldest == 0 { return buffer }
     collect {
         for i in oldest..k { yield buffer[i] }
@@ -76,7 +76,7 @@ local fn window_snapshot(_ buffer, _ oldest, _ k) {
     }
 }
 
-extension fn windows(self: Iterable<_>, _ k: Int) {
+extension fn windows(self: Iterable<_>, k: Int) {
     if k <= 0 { fail("windows requires a positive size") }
     var buffer = []
     var oldest = 0
@@ -94,7 +94,7 @@ extension fn windows(self: Iterable<_>, _ k: Int) {
     }
 }
 
-extension fn windows_view(self: Iterable<_>, _ k: Int) {
+extension fn windows_view(self: Iterable<_>, k: Int) {
     if k <= 0 { fail("windows requires a positive size") }
     { iter: { () =>
         let pull = self.iter()
