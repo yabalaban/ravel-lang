@@ -120,12 +120,12 @@ fn all_three_module_import_graphs_agree_with_transitive_closure() {
 #[test]
 fn all_bool_pair_pattern_subsets_agree_with_the_truth_table() {
     let mut lib = core();
-    for file in ["std/syntax/fragments.rl", "std/syntax/match.rl"] {
+    for file in ["std/core/fragments.rl", "std/core/match.rl"] {
         lib.insert(file.into(), standard_library().remove(file).unwrap());
     }
     lib.insert(
         PRELUDE_PATH.into(),
-        r#"export import { match } from "std/syntax/match.rl""#.into(),
+        r#"export import { match } from "std/core/match.rl""#.into(),
     );
     let choices = ["false", "true", "_"];
     for mask in 1..512 {
@@ -470,7 +470,7 @@ fn constructor_arity_is_checked_even_for_a_constructor_valued_subject() {
     let mut lib = standard_library();
     lib.insert(
         PRELUDE_PATH.into(),
-        r#"export import {match} from "std/syntax/match.rl""#.into(),
+        r#"export import {match} from "std/core/match.rl""#.into(),
     );
     for arity in 1..=5 {
         let declaration = vec!["Int"; arity].join(",");
@@ -745,7 +745,7 @@ fn signed_floor_division_reconstructs_dividend_and_matches_divisor_sign() {
 #[test]
 fn ravel_can_express_chars_and_detach_its_storage_without_losing_the_snapshot() {
     let lib = standard_library();
-    let src = r#"import { scalars, from_scalars } from "std/text/text.rl"
+    let src = r#"import { scalars, from_scalars } from "std/core/text.rl"
 let t = #resource("s")
 let snapshot = t.parse { chars }
 var copy = snapshot
@@ -817,17 +817,18 @@ fn only_known_runtime_aliases_can_introduce_a_primitive() {
     for prefix in ["__", "___", "__len_", "__match_", "__cursor_", "__push_"] {
         let mut lib = core();
         lib.insert(
-            "std/runtime/intrinsics.rl".into(),
+            "std/core/intrinsics.rl".into(),
             format!("export let raw={prefix}unknown"),
         );
         lib.insert(
-            PRELUDE_PATH.into(),
-            r#"import {raw} from "std/runtime/intrinsics.rl""#.into(),
+            "std/core/ops.rl".into(),
+            r#"import {raw} from "std/core/intrinsics.rl"
+export let verified = 1"#.into(),
         );
-        let err = compile("part 1=1", &lib).unwrap_err();
+        let err = compile(r#"import {verified} from "std/core/ops.rl""#, &lib).unwrap_err();
         assert_eq!(
             (err.code, err.source.path.as_str()),
-            ("type", "std/runtime/intrinsics.rl")
+            ("type", "std/core/intrinsics.rl")
         );
     }
 }
@@ -953,13 +954,17 @@ fn renamed_storage_wrappers_keep_the_original_place_and_snapshot() {
     for alias in ["append", "renamed"] {
         let lib = Files::from([
             (
-                "std/runtime/intrinsics.rl".into(),
+                "std/core/intrinsics.rl".into(),
                 format!("export let {alias} = __push"),
             ),
             (
                 PRELUDE_PATH.into(),
+                r#"export import { push } from "./core/ops.rl""#.into(),
+            ),
+            (
+                "std/core/ops.rl".into(),
                 format!(
-                    r#"import {{ {alias} }} from "std/runtime/intrinsics.rl"
+                    r#"import {{ {alias} }} from "std/core/intrinsics.rl"
 export extension fn push(var self:Array<Int>, _ v:Int) {{ {alias}(self,v) }}"#
                 ),
             ),
@@ -1140,13 +1145,17 @@ fn writable_extensions_execute_the_declared_body_and_its_effects() {
         for name in ["push", "store"] {
             let mut lib = core();
             lib.insert(
-                "std/runtime/intrinsics.rl".into(),
+                "std/core/intrinsics.rl".into(),
                 "export let append = __push".into(),
             );
             lib.insert(
                 PRELUDE_PATH.into(),
+                format!(r#"export import {{ {name} }} from "./core/ops.rl""#),
+            );
+            lib.insert(
+                "std/core/ops.rl".into(),
                 format!(
-                    r#"import {{ append }} from "std/runtime/intrinsics.rl"
+                    r#"import {{ append }} from "std/core/intrinsics.rl"
 export extension fn {name}(var self: Array<Int>, _ v:Int) {{ {body} }}"#
                 ),
             );
@@ -1263,7 +1272,7 @@ fn scalar_round_trips_retain_provenance_only_while_unedited() {
         ("xs.push('y')", None),
     ] {
         let src = format!(
-            r#"import {{ from_scalars }} from "std/text/text.rl"
+            r#"import {{ from_scalars }} from "std/core/text.rl"
 var xs = #resource("s").slice(1..4).parse {{ chars }}
 {edit}
 part 1 = from_scalars(xs).parse {{ int }}"#
@@ -1367,11 +1376,11 @@ let saved=a.add"#;
 fn opaque_wrappers_follow_checked_field_names_including_after_serialization() {
     for name in ["payload", "bytes_or_driver"] {
         let mut lib = standard_library();
-        let text = lib.get_mut("std/text/text.rl").unwrap();
+        let text = lib.get_mut("std/core/text.rl").unwrap();
         *text = text
             .replace("{ scalars:", &format!("{{ {name}:"))
             .replace("value.scalars", &format!("value.{name}"));
-        let pattern = lib.get_mut("std/syntax/pattern.rl").unwrap();
+        let pattern = lib.get_mut("std/core/pattern.rl").unwrap();
         *pattern = pattern
             .replace("{ run:", &format!("{{ {name}:"))
             .replace(".run", &format!(".{name}"));

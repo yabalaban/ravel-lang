@@ -135,6 +135,7 @@ impl<'program> Machine<'_, 'program> {
             module: self.ctx.path.clone(),
             site,
         });
+        let parent = self.ctx.pattern_input.replace(cursor.clone());
         let result = self.ctx.call(
             driver.clone(),
             vec![
@@ -144,6 +145,7 @@ impl<'program> Machine<'_, 'program> {
             ],
             site,
         );
+        self.ctx.pattern_input = parent;
         self.input.active.borrow_mut().remove(&key);
         let value = result?;
         let Value::Tuple(pair) = value else {
@@ -411,6 +413,19 @@ pub(crate) fn cursor_operation(
 ) -> EvalResult<Value> {
     use crate::Intrinsic as I;
     use Value as V;
+    // Mismatch offsets belong to the current driver. A captured input from
+    // a different invocation must never supply offsets for this region.
+    if let Some(V::PatternInput(cursor)) = args.first() {
+        if !ctx
+            .pattern_input
+            .as_ref()
+            .is_some_and(|active| Rc::ptr_eq(active, cursor))
+        {
+            return Err(ctx
+                .error(site, "grammar", "pattern input outside its recognition callback")
+                .into());
+        }
+    }
     match (name, args) {
         (
             I::MatchRegion | I::MatchStep,

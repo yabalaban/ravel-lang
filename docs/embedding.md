@@ -2,13 +2,13 @@
 
 Ravel separates compilation from a run. Compilation takes an entry path and two source maps. The host supplies a fresh resource map for each execution. All three maps use case-sensitive UTF-8 paths with slash separators. Put user modules in the project map and the trusted, versioned standard library under `std/` in the library map.
 
-Use the complete bundled standard library for the normal language surface. The prelude re-exports syntax as well as functions and types. A custom library declares raw runtime bindings in `std/runtime/intrinsics.rl` and parser fragment bindings in `std/syntax/fragments.rl`. The native CLI and browser bundle include the same source files. Hosts providing a custom library choose which forms to expose, including pattern and match, graph literals, the parse and scan suffixes, and pattern terms such as `lines` and `sep`.
+Use the complete bundled standard library for the normal language surface. The prelude re-exports syntax as well as functions and types. A custom library declares raw runtime bindings in `std/core/intrinsics.rl` and parser fragment bindings in `std/core/fragments.rl`. Only core modules may import the intrinsic module. A core wrapper may publish its own function or an opaque type, but re-exporting a raw operation is a compile-time module error. The native CLI and browser bundle include the same source files. Hosts providing a custom library choose which forms to expose, including pattern and match, graph literals, the parse and scan suffixes, and pattern terms such as `lines` and `sep`.
 
 ## Supply the standard library
 
-Preserve each module’s full path when loading the library map. For example, the graph declaration is `std/graph/graph.rl`, and BFS lives in `std/graph/bfs.rl`. A replacement library that supports text literals supplies the opaque `Text` type in `std/text/text.rl`. Ship the compiler and `stdlib.json` from the same build.
+Preserve each module’s full path when loading the library map. For example, the graph declaration is `std/graph/graph.rl`, and BFS lives in `std/graph/bfs.rl`. A replacement library that supports text literals supplies the opaque `Text` type in `std/core/text.rl`. Ship the compiler and `stdlib.json` from the same build.
 
-The ABI encodes a text result as `{"Text":"oak"}`. For nominal variants the declaring path is part of the result. For example, `North` carries the type name `std/grid/direction.rl::Direction`. [Standard library source guide](../std/README.md)
+The ABI encodes a text result as `{"Text":"oak"}`. For nominal variants the declaring path is part of the result. Hosts matching qualified names should use `std/core/option.rl::Option` and `std/core/result.rl::Result`. The ABI v1 tags for Set and Grid apply to the bundled declarations. Copies in project files have their own nominal identities and encode as records. For example, `North` carries the type name `std/grid/direction.rl::Direction`. [Standard library source guide](../std/README.md)
 
 ## JavaScript
 

@@ -1,9 +1,8 @@
-import { Iterable } from "./concepts.rl"
-import { Comparable } from "../ordering/concepts.rl"
-import { Text } from "../text/text.rl"
-import { Option } from "../option.rl"
-import { match } from "../syntax/match.rl"
-import { fail } from "../failure.rl"
+import { Iterable, Comparable } from "std/core/concepts.rl"
+import { Text } from "std/core/text.rl"
+import { Option } from "std/core/option.rl"
+import { match } from "std/core/match.rl"
+import { fail } from "std/core/failure.rl"
 import { Set, set, add } from "./set.rl"
 
 export extension fn fold(self: Iterable<_>, _ seed, _ step) {

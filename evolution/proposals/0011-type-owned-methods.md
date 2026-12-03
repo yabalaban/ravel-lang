@@ -5,6 +5,8 @@
 | Status | Accepted |
 | First tagged release | Pending |
 
+[RE-0039](0039-standard-library-layers.md) extends these rules to lexical extensions and shorter call forms.
+
 ## Decision
 
 ```rl

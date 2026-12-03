@@ -1,7 +1,7 @@
-import { match } from "../syntax/match.rl"
-import { Map, map } from "./map.rl"
-import { Iterable, Hashable } from "./concepts.rl"
-import { len } from "./access.rl"
+import { match } from "std/core/match.rl"
+import { Map, map } from "std/core/map.rl"
+import { Iterable, Hashable } from "std/core/concepts.rl"
+import { len } from "std/core/access.rl"
 import { order } from "../ordering/order.rl"
 import { rank } from "../ordering/sort.rl"
 

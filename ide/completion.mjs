@@ -371,7 +371,7 @@ function scopeAt(tokens, source, caret, path, sources, library) {
                 const target = tokens[names.end + 2]?.text;
                 const file = importPath(target);
                 const module = file && resolveImport(path, file);
-                if (module === 'std/runtime/intrinsics.rl' && !path.startsWith('std/')) {
+                if (module === 'std/core/intrinsics.rl' && !path.startsWith('std/core/')) {
                     i = names.end;
                     continue;
                 }
@@ -617,7 +617,7 @@ export function completions({source, caret, path, resources, sources = {}, modul
             if (!closed && last.text[0] === '"' && tokens.at(-2)?.text === 'from' && tokens.at(-3)?.text === '}') {
                 const paths = modulePaths ?? Object.keys(sources);
                 const files = paths.filter(file => file.endsWith('.rl') && file !== path &&
-                    (file !== 'std/runtime/intrinsics.rl' || path.startsWith('std/')));
+                    (file !== 'std/core/intrinsics.rl' || path.startsWith('std/core/')));
                 return pathOptions(source, caret, last, path, files, 'module');
             }
             if (!closed) return null;

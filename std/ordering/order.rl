@@ -1,4 +1,4 @@
-import { expr } from "../syntax/fragments.rl"
+import { expr } from "std/core/fragments.rl"
 
 fn ascending(_ a, _ b) { a < b }
 fn descending(_ a, _ b) { b < a }

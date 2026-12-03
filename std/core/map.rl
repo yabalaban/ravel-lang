@@ -1,5 +1,5 @@
-import { keyed_remove } from "../runtime/intrinsics.rl"
-import { Option } from "../option.rl"
+import { keyed_remove } from "./intrinsics.rl"
+import { Option } from "./option.rl"
 
 // OrderedMap is the engine's insertion-ordered key/value storage.
 export type Map<K, V> = alias OrderedMap<K, V>

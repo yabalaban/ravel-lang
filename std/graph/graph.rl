@@ -1,8 +1,8 @@
-import { expr, many } from "../syntax/fragments.rl"
-import { match } from "../syntax/match.rl"
-import { Option } from "../option.rl"
-import { Iterable } from "../collections/concepts.rl"
-import { Map, map, keys } from "../collections/map.rl"
+import { expr, many } from "std/core/fragments.rl"
+import { match } from "std/core/match.rl"
+import { Option } from "std/core/option.rl"
+import { Iterable } from "std/core/concepts.rl"
+import { Map, map, keys } from "std/core/map.rl"
 import { Set, set, add } from "../collections/set.rl"
 
 // Keep the adjacency representation private at the host boundary.

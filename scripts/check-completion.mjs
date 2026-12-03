@@ -80,7 +80,13 @@ assert.equal(insert('export import { Grid } from "std/grid/g|rid.rl"', 'std/grid
 assert.equal(insert('import { x } from "./lo|', 'local.rl', imports), 'import { x } from "./local.rl"|');
 assert.equal(insert('import { x } from "../ma|', '../main.rl', imports), 'import { x } from "../main.rl"|');
 assert.deepEqual(names('import { x } from "./|', imports), ['local.rl']);
-assert.deepEqual(names('import { x } from "std/runtime/|', imports), []);
+assert.deepEqual(names('import { x } from "std/core/intr|', imports), []);
+assert.deepEqual(names('import { x } from "std/core/intr|', {...imports, path:'std/collections/set.rl'}), []);
+assert.ok(names('import { x } from "std/core/intr|', {...imports, path:'std/core/access.rl'}).includes('std/core/intrinsics.rl'));
+assert.ok(names('import { words_by } from "std/patterns/to|', imports).includes('std/patterns/tokens.rl'));
+assert.ok(names('import { PatternInput } from "std/core/pattern.rl"\nlet cursor: PatternI|',
+    {sources:standard}).includes('PatternInput'));
+assert.ok(names('import { Text } from "std/core/te|', imports).includes('std/core/text.rl'));
 assert.deepEqual(names('let text = "std/graph/|', imports), []);
 assert.deepEqual(names('// import { bfs } from "std/graph/|', imports), []);
 
@@ -192,7 +198,7 @@ assert.equal(query('type Single = Only\npart 1 = On|').items[0].kind, 'construct
 assert.deepEqual(names('type Point = alias { x: Int, y: Int }\ntype Coords = alias Point\nlet p: Coords = { x: 1, y: 2 }\np.|', {explicit:false}), ['x','y']);
 assert.ok(!names('let rule: Gra|').includes('Grammar'));
 assert.ok(!names('let cursor: PatternI|').includes('PatternInput'));
-assert.ok(!names('import { PatternInput } from "std/runtime/intrinsics.rl"\nlet cursor: PatternI|',
+assert.ok(!names('import { PatternInput } from "std/core/intrinsics.rl"\nlet cursor: PatternI|',
     {sources:standard}).includes('PatternInput'));
 const captureKinds = ['expr', 'ident', 'block', 'place', 'match_arm', 'text_pattern', 'match_arms', 'pattern_rules', 'many', 'statements'].sort();
 assert.deepEqual(names('syntax choose { capture=|').sort(), captureKinds);

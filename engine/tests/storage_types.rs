@@ -176,8 +176,13 @@ fn transparent_storage_alias_does_not_capture_an_extensions_identity() {
         json!({"Tuple":[{"Int":"7"},{"Int":"9"}]})
     );
 
-    // Project aliases cannot establish ownership of a foreign receiver.
-    let forged = "type Local<T> = alias Array<T>\nextension fn first(self: Local<_>) { self[0] }";
-    let error = compile_bundle("main.rl", &files("main.rl", forged), &library).unwrap_err();
-    assert_eq!(error.phase, "compile");
+    // The alias and its lexical extension can be imported independently.
+    let project = |names: &str| Files::from([
+        ("local.rl".into(), "export type Local<T> = alias Array<T>\nexport extension fn last(self: Local<_>) { self[1] }".into()),
+        ("main.rl".into(), format!("import {{ {names} }} from \"./local.rl\"\nlet xs: Local<Int> = [4, 5]\npart 1 = xs.last()")),
+    ]);
+    assert!(compile_bundle("main.rl", &project("Local"), &library).is_err());
+    let program = compile_bundle("main.rl", &project("Local, last"), &library).unwrap();
+    let result = eval::run(&program, &Files::new()).unwrap();
+    assert_eq!(result["parts"][0]["value"], json!({"Int":"5"}));
 }

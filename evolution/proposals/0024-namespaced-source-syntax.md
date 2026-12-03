@@ -6,6 +6,8 @@
 
 [RE-0025](0025-structural-concepts.md) revises the collection, ordering, and graph module layout.
 
+[RE-0039](0039-standard-library-layers.md) moves the parser and runtime entry points into core.
+
 ## Decision
 
 The prelude imports two ordinary syntax declarations. A host can omit either form or supply its own spelling. Programs using the shipped prelude still write:

@@ -343,6 +343,7 @@ impl<'a> Context<'a> {
     ) -> EvalResult<Value> {
         let owner = match &value {
             Value::Record(Some(id), _) | Value::Variant(id, ..) => id.as_str(),
+            Value::PatternInput(_) => crate::PATTERN_INPUT,
             Value::Record(None, fields) if fields.contains_key(method) => crate::ANONYMOUS_FIELD_WITNESS,
             _ => "",
         };

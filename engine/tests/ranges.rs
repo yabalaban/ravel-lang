@@ -15,8 +15,8 @@ fn range_sugar_uses_the_library_type_and_methods() {
     // The altered length body demonstrates that a caller-supplied source
     // method actually executes and that its owning type crosses reexports.
     let library = Files::from([
-        ("std/range.rl".into(), "export type Range = { start:Int, end:Int }\nexport extension fn len(self:Range) { 99 }".into()),
-        (PRELUDE_PATH.into(), "export import { Range } from \"./range.rl\"".into()),
+        ("std/core/range.rl".into(), "export type Range = { start:Int, end:Int }\nexport extension fn len(self:Range) { 99 }".into()),
+        (PRELUDE_PATH.into(), "export import { Range } from \"./core/range.rl\"".into()),
     ]);
     assert_eq!(run("type Range = { unrelated: Bool }\npart 1 = (2..4, (2..4).len(), Range {unrelated:true})",&library),
         json!([{"label":"1","value":{"Tuple":[{"Range":["2","4"]},{"Int":"99"},{"Record":{"type":"main.rl::Range","fields":{"unrelated":{"Bool":true}}}}]}}]));

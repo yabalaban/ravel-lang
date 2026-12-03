@@ -1,10 +1,10 @@
-import { Iterable, IndexedSequence } from "./concepts.rl"
-import { Option } from "../option.rl"
-import { Range } from "../range.rl"
-import { fail } from "../failure.rl"
-import { len } from "./access.rl"
-import { push } from "./array.rl"
-import { map } from "./map.rl"
+import { Iterable, IndexedSequence } from "std/core/concepts.rl"
+import { Option } from "std/core/option.rl"
+import { Range } from "std/core/range.rl"
+import { fail } from "std/core/failure.rl"
+import { len } from "std/core/access.rl"
+import { push } from "std/core/array.rl"
+import { map } from "std/core/map.rl"
 
 export extension fn indices(self: IndexedSequence<_>) { 0..self.len() }
 
@@ -124,4 +124,14 @@ export extension fn windows_view(self: Iterable<_>, _ k: Int) {
             Some(window_snapshot(buffer, oldest, k))
         }
     } }
+}
+
+export extension fn reversed(self: Array<_>) {
+    var i = self.len()
+    collect {
+        while i > 0 {
+            i -= 1
+            yield self[i]
+        }
+    }
 }

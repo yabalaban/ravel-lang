@@ -1,5 +1,5 @@
-import { storage_cursor, storage_len } from "../runtime/intrinsics.rl"
-import { Option } from "../option.rl"
+import { storage_cursor, storage_len } from "./intrinsics.rl"
+import { Option } from "./option.rl"
 
 export extension fn iter(self) { storage_cursor(self, Some, None) }
 

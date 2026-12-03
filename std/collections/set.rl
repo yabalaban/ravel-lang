@@ -1,10 +1,10 @@
-import { remove } from "./map.rl"
-import { storage_cursor, storage_len } from "../runtime/intrinsics.rl"
-import { Option } from "../option.rl"
-import { match } from "../syntax/match.rl"
-import { Iterable, Hashable } from "./concepts.rl"
+import { Map, remove } from "std/core/map.rl"
+import { iter, len } from "std/core/access.rl"
+import { Option } from "std/core/option.rl"
+import { match } from "std/core/match.rl"
+import { Iterable, Hashable } from "std/core/concepts.rl"
 
-export type Set<T> = opaque { entries: OrderedMap<T, Unit> }
+export type Set<T> = opaque { entries: Map<T, Unit> }
 
 export fn set(_ xs: Iterable<Hashable>) {
     var result = Set { entries: {} }
@@ -13,10 +13,10 @@ export fn set(_ xs: Iterable<Hashable>) {
 }
 
 export extension fn iter(self: Set<_>) {
-    let pull = storage_cursor(self.entries, Some, None)
+    let pull = self.entries.iter()
     { () => match pull() { Some((key, _)) => Some(key); None => None; } }
 }
-export extension fn len(self: Set<_>) { storage_len(self.entries) }
+export extension fn len(self: Set<_>) { self.entries.len() }
 export extension fn contains(self: Set<_>, _ value) { value in self.entries }
 
 export extension fn to_set(self: Iterable<Hashable>) { set(self) }

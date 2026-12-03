@@ -122,6 +122,13 @@ impl Cx<'_> {
                     }
                 }
                 if let Some(v) = exports.values.get(n).filter(|_| !same_tag) {
+                    if v.intrinsic.is_some() && imp.kind.exported {
+                        return Err(self.error(
+                            imp.span,
+                            "module",
+                            "raw intrinsics cannot be re-exported",
+                        ));
+                    }
                     found = true;
                     names.insert(n.clone());
                     if imp.kind.exported {
@@ -203,11 +210,11 @@ impl Cx<'_> {
                     return Err(self.error(st.span, "type", format!("{n} is a primitive type")));
                 }
                 let id = format!("{}::{n}", self.path);
-                if matches!(def, TypeDef::Opaque) && !self.path.starts_with("std/") {
+                if matches!(def, TypeDef::Opaque) && !crate::core_module(&self.path) {
                     return Err(self.error(
                         st.span,
                         "type",
-                        "opaque representation declarations require a standard-library module",
+                        "opaque representation declarations require a core module",
                     ));
                 }
                 if id == crate::PATTERN_INPUT {

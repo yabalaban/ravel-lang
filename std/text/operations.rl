@@ -1,10 +1,10 @@
-import { Text, from_scalars } from "./text.rl"
-import { Option } from "../option.rl"
-import { iter, len } from "../collections/access.rl"
-import { List, push } from "../collections/array.rl"
-import { Iterable } from "../collections/concepts.rl"
-import { Range } from "../range.rl"
-import { slice_text } from "../runtime/intrinsics.rl"
+import { Text, from_scalars } from "std/core/text.rl"
+import { Option } from "std/core/option.rl"
+import { iter, len } from "std/core/access.rl"
+import { List, push } from "std/core/array.rl"
+import { Iterable } from "std/core/concepts.rl"
+import { Range } from "std/core/range.rl"
+import { slice } from "std/core/slice.rl"
 
 export fn text(_ chars: Iterable<Char>) {
     from_scalars(collect { for ch in chars { yield ch } })
@@ -20,9 +20,6 @@ export extension fn join(self: Iterable<Text>, _ separator: Text) {
         }
     })
 }
-
-export extension fn slice(self: Text, _ range: Range) { slice_text(self, range.start, range.end) }
-
 
 export extension fn starts_with(self: Text, _ prefix: Text) {
     let pull = self.iter()

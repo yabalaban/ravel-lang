@@ -5,6 +5,8 @@ pub use builtins::Intrinsic;
 mod check;
 pub mod eval;
 mod grammar;
+#[cfg(test)]
+mod layers;
 mod overloads;
 pub mod syntax;
 
@@ -12,14 +14,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Files = BTreeMap<String, String>;
-pub(crate) fn runtime_module(path: &str) -> bool {
-    path == "std/runtime/intrinsics.rl"
+pub(crate) fn core_module(path: &str) -> bool {
+    path.starts_with("std/core/")
 }
-pub(crate) const RANGE_TYPE: &str = "std/range.rl::Range";
+pub(crate) fn runtime_module(path: &str) -> bool {
+    path == "std/core/intrinsics.rl"
+}
+pub(crate) const RANGE_TYPE: &str = "std/core/range.rl::Range";
 pub const PRELUDE_PATH: &str = "std/prelude.rl";
-pub(crate) const TEXT_TYPE: &str = "std/text/text.rl::Text";
-pub(crate) const PATTERN_INPUT: &str = "std/runtime/intrinsics.rl::PatternInput";
-pub(crate) const PATTERN_TYPE: &str = "std/syntax/pattern.rl::Pattern";
+pub(crate) const TEXT_TYPE: &str = "std/core/text.rl::Text";
+pub(crate) const PATTERN_INPUT: &str = "std/core/intrinsics.rl::PatternInput";
+pub(crate) const PATTERN_TYPE: &str = "std/core/pattern.rl::Pattern";
 
 pub fn standard_library() -> Files {
     include!(concat!(env!("OUT_DIR"), "/stdlib.rs"))
@@ -319,7 +324,7 @@ fn parse_module(
     p.sources.insert(path.into(), source);
     let mut parser = syntax::Parser::new(&p.sources[path])
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
-    parser.syntax_kernel = path == "std/syntax/fragments.rl";
+    parser.syntax_kernel = path == "std/core/fragments.rl";
     let mut imports = parser
         .imports()
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
@@ -337,13 +342,13 @@ fn parse_module(
     for import in &mut imports {
         let next = resolve(path, &import.kind.path)
             .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
-        if runtime_module(&next) && !path.starts_with("std/") {
+        if runtime_module(&next) && !core_module(path) {
             return Err(p.error(
                 path,
                 import.span,
                 "compile",
                 "module",
-                "intrinsic bindings are private to the standard library",
+                "intrinsic bindings are private to std/core",
             ));
         }
         if path.starts_with("std/") && !next.starts_with("std/") {
@@ -405,12 +410,9 @@ fn parse_module(
         .module(imports, forms, published)
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
     syntax_exports.insert(path.into(), published);
-    overloads::qualify_methods(&mut module, path)
+    overloads::qualify_methods(&mut module, path);
+    overloads::normalize(&mut module)
         .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
-    if path.starts_with("std/") {
-        overloads::normalize(&mut module)
-            .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
-    }
     active.remove(path);
     p.modules.insert(path.into(), module);
     p.order.push(path.into());

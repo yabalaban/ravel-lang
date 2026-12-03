@@ -363,7 +363,7 @@ impl Cx<'_> {
         Err(self.error(
             site,
             "type",
-            "expected std/text/text.rl to export opaque Text with a single Array<Char> field",
+            "expected std/core/text.rl to export opaque Text with a single Array<Char> field",
         ))
     }
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {

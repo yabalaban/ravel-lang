@@ -126,8 +126,8 @@ fn stepping_stops_before_failure_and_limits_long_runs_and_previews() {
             "main.rl",
             &files(&[("main.rl", source)]),
             &files(&[
-                (PRELUDE_PATH, "export import {Text} from \"std/text/text.rl\""),
-                ("std/text/text.rl", include_str!("../../std/text/text.rl")),
+                (PRELUDE_PATH, "export import {Text} from \"std/core/text.rl\""),
+                ("std/core/text.rl", include_str!("../../std/core/text.rl")),
             ]),
         )
         .unwrap()
@@ -199,28 +199,28 @@ part 3 = collect { while case Some(n) = next() { yield n } }
 fn raw_storage_intrinsics_require_the_exact_runtime_module() {
     let library = files(&[
         (PRELUDE_PATH, ""),
-        ("std/runtime/intrinsics.rl", "export let size = __len"),
-        ("std/runtime/neighbor.rl", "export let forged = __len"),
+        ("std/core/intrinsics.rl", "export let size = __len"),
+        ("std/core/neighbor.rl", "export let forged = __len"),
         (
             "std/reexport.rl",
-            "export import { size } from \"runtime/intrinsics.rl\"",
+            "export import { size } from \"core/intrinsics.rl\"",
         ),
     ]);
     for (path, source, code) in [
         (
             "main.rl",
-            "import { size } from \"std/runtime/intrinsics.rl\"",
+            "import { size } from \"std/core/intrinsics.rl\"",
             "module",
         ),
         (
-            "std/runtime/neighbor.rl",
-            "import { forged } from \"std/runtime/neighbor.rl\"",
+            "std/core/neighbor.rl",
+            "import { forged } from \"std/core/neighbor.rl\"",
             "type",
         ),
         (
-            "main.rl",
+            "std/reexport.rl",
             "import { size } from \"std/reexport.rl\"\npart 1 = size([1])",
-            "type",
+            "module",
         ),
     ] {
         let program = files(&[("main.rl", source)]);

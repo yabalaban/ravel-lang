@@ -1,7 +1,7 @@
-import { Iterable } from "./concepts.rl"
-import { match_arm } from "../syntax/fragments.rl"
-import { Option } from "../option.rl"
-import { fail } from "../failure.rl"
+import { Iterable } from "std/core/concepts.rl"
+import { match_arm } from "std/core/fragments.rl"
+import { Option } from "std/core/option.rl"
+import { fail } from "std/core/failure.rl"
 
 export syntax matching {
     choose=match_arm => choose(Some, { () => None });

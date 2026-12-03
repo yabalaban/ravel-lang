@@ -1,22 +1,22 @@
-import { List } from "../collections/array.rl"
-import { storage_len } from "../runtime/intrinsics.rl"
-import { match } from "../syntax/match.rl"
-import { Range } from "../range.rl"
-import { Option } from "../option.rl"
-import { fail } from "../failure.rl"
+import { List } from "std/core/array.rl"
+import { len } from "std/core/access.rl"
+import { match } from "std/core/match.rl"
+import { Range } from "std/core/range.rl"
+import { Option } from "std/core/option.rl"
+import { fail } from "std/core/failure.rl"
 
 export type Grid<T> = opaque { rows: List<List<T>> }
 
 fn shape(_ rows: List<List<_>>) {
-    let height = storage_len(rows)
-    let width = if height == 0 { 0 } else { storage_len(rows[0]) }
+    let height = rows.len()
+    let width = if height == 0 { 0 } else { rows[0].len() }
     (width, height)
 }
 
 export extension fn grid(self: List<List<_>>) {
     let (width, _) = shape(self)
     for row in self {
-        if storage_len(row) != width { fail("grid rows must have equal widths") }
+        if row.len() != width { fail("grid rows must have equal widths") }
     }
     Grid { rows: self }
 }
@@ -28,7 +28,7 @@ export extension fn width(self: Grid<_>) {
     let (width, _) = shape(self.rows)
     width
 }
-export extension fn height(self: Grid<_>) { storage_len(self.rows) }
+export extension fn height(self: Grid<_>) { self.rows.len() }
 export extension fn lookup(self: Grid<_>, _ position: (Int, Int)) {
     if self.contains_pos(position) { Some(self.at(position)) } else { None }
 }

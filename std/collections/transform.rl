@@ -1,5 +1,5 @@
-import { Iterable } from "./concepts.rl"
-import { Option } from "../option.rl"
+import { Iterable } from "std/core/concepts.rl"
+import { Option } from "std/core/option.rl"
 
 export extension fn map(self: Iterable<_>, _ transform) {
     collect { for item in self { yield transform(item) } }

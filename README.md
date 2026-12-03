@@ -37,6 +37,7 @@ Each fixture directory contains source, sample data where needed, and expected a
 
 ## Embed or contribute
 
+- [Standard library layers and extension examples](std/README.md)
 - [Embedding Ravel](docs/embedding.md)
 - [Specification and conformance requirements](SPEC.md)
 - [Release verification](ROADMAP.md)

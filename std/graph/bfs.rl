@@ -1,8 +1,9 @@
-import { Option } from "../option.rl"
-import { fail } from "../failure.rl"
-import { len } from "../collections/access.rl"
-import { Map, map, lookup } from "../collections/map.rl"
-import { push, reversed } from "../collections/array.rl"
+import { Option } from "std/core/option.rl"
+import { fail } from "std/core/failure.rl"
+import { len } from "std/core/access.rl"
+import { Map, map, lookup } from "std/core/map.rl"
+import { push } from "std/core/array.rl"
+import { reversed } from "../collections/traversal.rl"
 
 type BfsTree<S> = { start: S, distances: Map<S, Int>, parents: Map<S, S> }
 

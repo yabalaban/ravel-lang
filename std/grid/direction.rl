@@ -1,4 +1,4 @@
-import { match } from "../syntax/match.rl"
+import { match } from "std/core/match.rl"
 
 export type Direction = North | East | South | West
 

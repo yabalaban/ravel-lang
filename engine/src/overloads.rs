@@ -1,4 +1,4 @@
-//! Standard-library extensions may omit canonical parameters by defining
+//! Extensions may omit canonical parameters by defining
 //! additional source bodies. Selectors are internal method names; '/' cannot
 //! appear in a Ravel identifier.
 use crate::ast::{Arg, ArgumentKind, Module, Param, Range, Ty, TypeDef, P, S, T};
@@ -36,15 +36,8 @@ pub(crate) fn reduced_selector<'a>(
 }
 
 pub(crate) fn member_of(method: &str, name: &str) -> bool {
-    if method == name {
-        return true;
-    }
-    // Standard modules may re-export extension families by their source
-    // spelling. Project-owned methods still travel only with their type.
-    let method = match method.split_once('#') {
-        Some((base, owner)) if owner.starts_with("std/") => base,
-        _ => method,
-    };
+    // A named import selects all exported receivers of the family.
+    let method = method.split_once('#').map_or(method, |(base, _)| base);
     method == name
         || method
             .strip_prefix(name)
@@ -61,7 +54,7 @@ pub(crate) fn belongs_to(method: &str, owner: &str) -> bool {
     method.split_once('#').is_some_and(|(_, id)| id == owner)
 }
 
-pub(crate) fn qualify_methods(module: &mut Module, path: &str) -> Result<(), (Range, String)> {
+pub(crate) fn qualify_methods(module: &mut Module, path: &str) {
     let mut owners = BTreeSet::new();
     for stmt in &module.body {
         let decl = &stmt.unexported().kind;
@@ -95,19 +88,12 @@ pub(crate) fn qualify_methods(module: &mut Module, path: &str) -> Result<(), (Ra
                         None
                     }
                 });
-            let Some(owner) = owner else {
-                if path.starts_with("std/") {
-                    continue;
-                }
-                return Err((
-                    decl.span,
-                    "a project method requires a receiver type declared in this module".into(),
-                ));
-            };
+            // Other receivers define lexical extensions. They are visible
+            // only in the defining scope and through explicit imports.
+            let Some(owner) = owner else { continue };
             *name = owned_name(name, &format!("{path}::{owner}"));
         }
     }
-    Ok(())
 }
 
 fn label(param: &Param) -> Option<&str> {
@@ -402,15 +388,18 @@ part 1 = (left(),right(),20.left(),bound(2),20.right())"#;
     }
 
     #[test]
-    fn project_method_requires_a_local_nominal_receiver() {
-        let src = "extension fn f(self, a) {a}\nextension fn f(self) {self}";
-        let error = compile_bundle(
+    fn lexical_overloads_work_in_a_project_without_the_prelude() {
+        let src = "extension fn f(self, _ a) {a}\nextension fn f(self) {self}\npart 1 = (3.f(5), 3.f())";
+        let program = compile_bundle(
             "main.rl",
             &Files::from([("main.rl".into(), src.into())]),
             &Files::from([(PRELUDE_PATH.into(), String::new())]),
         )
-        .unwrap_err();
-        assert_eq!(error.code, "type");
-        assert_eq!(error.source.start, [1, 1]);
+        .unwrap();
+        let result = eval::run(&program, &Files::new()).unwrap();
+        assert_eq!(
+            result["parts"][0]["value"],
+            json!({"Tuple":[{"Int":"5"},{"Int":"3"}]})
+        );
     }
 }

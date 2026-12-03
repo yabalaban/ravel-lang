@@ -1,50 +1,69 @@
 # Ravel standard library
 
-Start with [the prelude](prelude.rl) to find the public name you want. Each re-export points to the Ravel module that defines it. Programs using the shipped prelude can call these names directly.
+Start at [the prelude](prelude.rl) to find a public name. It only re-exports declarations. Every library module imports its own dependencies. Projects get the prelude automatically and can choose extra operations with selective imports.
 
-## Browse modules
+## Dependency rules
 
-| Area | Where to read |
-|---|---|
-| Collection types and access | [Array and list](collections/array.rl), [map](collections/map.rl), [set](collections/set.rl), and [counter](collections/counter.rl) own their representations and methods. [Access](collections/access.rl) supplies the default storage operations used by the [collection concepts](collections/concepts.rl). |
-| Collection algorithms | [Transform](collections/transform.rl) maps or filters items. [Selection](collections/selection.rl) finds items and defines lazy pattern selection. [Traversal](collections/traversal.rl) supplies `indices()` for `IndexedSequence`, zips, enumerates, and builds eager windows or lazy window views. [Reduction](collections/reduce.rl) folds or summarizes a traversal. |
-| Ordering | [Comparable](ordering/concepts.rl) names the requirements. [Order](ordering/order.rl) defines the syntax for choosing a key and comparator. [Sort and rank](ordering/sort.rl) implement stable ordering and bounded top-N selection. |
-| Graphs | [Graph](graph/graph.rl) owns adjacency, graph literals, and queries. [BFS](graph/bfs.rl) takes a neighbor function. [Dijkstra](graph/dijkstra.rl) takes a function returning weighted moves. Both can search an implicit graph. |
-| Grids | [Grid](grid/grid.rl) owns rectangular storage, dimensions, strict indexing and optional lookup. [Direction](grid/direction.rl) supplies turns and steps for four-way movement. |
-| Text | [Text](text/text.rl) owns Unicode scalar storage. [Text operations](text/operations.rl) construct, join, slice, split, trim and check prefixes and suffixes. |
-| Syntax and parsing | [Fragments](syntax/fragments.rl) defines the token captures. [Match](syntax/match.rl) dispatches on a value. [Pattern](syntax/pattern.rl) owns the recognizer and composes repetition, separators, lines, sections, and words. |
-| Shared modules | [Option](option.rl) represents absence, [Result](result.rl) represents a recoverable failure, [Range](range.rl) defines half-open integer traversal, and [fail](failure.rl) raises a requirement error. |
-| Runtime boundary | [Intrinsics](runtime/intrinsics.rl) binds the host operations used for storage, writable places, text slices, bounded recognition, and diagnostics. |
+Each directory may import its own modules. The last column lists all other directories it may import. Imports must be acyclic.
+
+| Directory | Responsibility | Other dependencies |
+|---|---|---|
+| `core/` | Language types, storage operations, concepts, parser fragments and bounded recognition | None |
+| `patterns/` | [Repetition and separators](patterns/repetition.rl), [lines and sections](patterns/regions.rl), [characters and words](patterns/tokens.rl) | Core |
+| `text/` | [Join, trim, split, prefix and suffix checks](text/operations.rl) | Core |
+| `ordering/` | [Order expressions](ordering/order.rl), [binary heaps](ordering/heap.rl), [stable sorting and ranking](ordering/sort.rl) | Core |
+| `collections/` | [Set](collections/set.rl), [Counter](collections/counter.rl), [transformations](collections/transform.rl), [selection](collections/selection.rl), [traversal](collections/traversal.rl) and [reductions](collections/reduce.rl) | Core, ordering |
+| `grid/` | [Rectangular grids](grid/grid.rl) and [four-way movement](grid/direction.rl) | Core |
+| `graph/` | [Graph literals and queries](graph/graph.rl), [BFS](graph/bfs.rl) and [Dijkstra](graph/dijkstra.rl) | Core, collections, ordering |
+
+For example, Counter uses ranking, ranking uses a heap, and Dijkstra uses the same heap with a different comparator. Keeping the heap in ordering lets ranking work without importing collections. Equal keys retain input order in a sort. Equal costs retain discovery order in a search.
+
+## What belongs in core
+
+Only [intrinsics](core/intrinsics.rl) binds raw runtime operations. Its 13 bindings cover storage traversal, length and mutation, bounded recognition, text slicing and failure reporting. Only core modules may import them. [Fragments](core/fragments.rl) binds raw parser handlers. Everything above core uses public Ravel declarations.
+
+- [Array](core/array.rl) and [map](core/map.rl) name the storage types and expose their operations. [Access](core/access.rl) supplies the defaults imported by [structural concepts](core/concepts.rl).
+- [Option](core/option.rl), [Result](core/result.rl), [Range](core/range.rl) and [fail](core/failure.rl) define the common vocabulary for absence, recoverable errors, traversal and fatal errors.
+- [Text](core/text.rl) owns Unicode scalar storage. [Slice](core/slice.rl) preserves resource coordinates. The higher text layer builds operations on these primitives.
+- [Match](core/match.rl) dispatches on values. [Pattern](core/pattern.rl) owns the recognizer representation, `parse`, `scan` and checked operations for composing recognizers. The patterns layer decides how to interpret separators, whitespace and line endings.
 
 ## Import a module
 
 ```rl
 import { digraph, neighbors } from "std/graph/graph.rl"
 import { bfs, distance_to } from "std/graph/bfs.rl"
-import { unwrap } from "std/option.rl"
+import { unwrap } from "std/core/option.rl"
 
 let routes = digraph { "oak" -> "elm"; "elm" -> "ash"; }
 part 1 = bfs("oak", routes.neighbors).distance_to("ash")!
 ```
 
-The answer is `2`. Paths beginning with `std/` resolve from the library root, including imports written in a nested project file. Paths beginning with `./` or `../` resolve from the importing module.
+The answer is `2`. This example also works with an empty prelude. Use absolute `std/core/` paths for core and relative paths for other dependencies within the library. This allows an application to copy the higher layers unchanged into its own project.
 
-## Write a library algorithm
+## Write an extension
 
-When adding an algorithm, import the smallest concept that supplies its operations. For example, `fold` accepts `Iterable<_>` and uses a single traversal. It also works with a user-defined cursor that has no length or subscript. Keep code that reads an opaque representation in the module that owns the type.
+A method declared on a nominal type in its defining module travels with that type. An extension on an imported type, native storage, an alias or a concept is visible where declared or imported by name. Neither form opens another module's opaque fields. Put the full signature first when supplying shorter call forms.
 
-## Define a writable method
+```rl
+export extension fn total(self: Iterable<Int>, _ initial: Int) {
+    self.fold(initial, { (n, x) => n + x })
+}
+export extension fn total(self: Iterable<Int>) { self.total(0) }
+part 1 = ([2, 3].total(), [2, 3].total(10))
+```
 
-Use `extension fn award(var self: Score, amount: Int)` on a type your module owns. Bind the receiver with `var` at the call site. The [Set implementation](collections/set.rl) uses the same facility to update an ordered map. Saved methods keep their evaluated index keys. See [RE-0038](../evolution/proposals/0038-writable-receivers.md) for writeback through a computed subscript.
+This project returns `(5, 15)`. A client can import `total` to get both forms. For writable operations use `var self` and call the method on a writable place. See [Set](collections/set.rl) for an example.
 
 ## Define a text term
 
-A project can choose delimiters and reuse the library's line boundaries and diagnostics. This example produces `[1, 2, 3]`.
-
 ```rl
-import { words_by } from "std/syntax/pattern.rl"
+import { words_by } from "std/patterns/tokens.rl"
 syntax cells { rule=text_pattern => words_by(",🦀", rule); }
 part 1 = "1,🦀2,,3".parse { cells { int } }
 ```
 
-`words_by` skips empty tokens. Use `sep(",") { int }` when a comma commits to another integer. Import `scalars` and `from_scalars` from [text/text.rl](text/text.rl) to share text storage with a scalar array.
+The result is `[1, 2, 3]`. The tokenizer skips empty fields. Use `sep(",") { int }` when a comma commits to another integer. For a custom recognizer, import `make_pattern` from [core/pattern.rl](core/pattern.rl). Its read-only callback receives a bounded input and two UTF-8 byte offsets. Return the next offset and captured value. Every offset must lie on a scalar boundary inside the supplied region.
+
+## Check a change
+
+Run `cargo test -p ravel-engine --lib layers::`. The tests inspect resolved imports, bootstrap core, and compile and run every higher module and the prelude as unchanged project files with an empty implicit prelude. Keep a new algorithm in the highest layer that owns its behavior. Import the smallest concept it needs. For example, a single-pass fold only needs `Iterable`.

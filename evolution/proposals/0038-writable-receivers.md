@@ -5,6 +5,8 @@
 | Status | Draft with implementation |
 | First release | Pending |
 
+[RE-0039](0039-standard-library-layers.md) extends writable methods to lexical receivers and moves the raw bindings into core.
+
 ## Motivation
 
 The previous engine inferred storage mutation from the shape of a library method. A body such as `append(self, 12 div v)` could append the original argument and even suppress division by zero. A project implementing its own container also needed a separate assignment to install a replacement value.

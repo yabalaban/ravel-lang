@@ -4,6 +4,8 @@
 |---|---|
 | Accepted | Pending a tag |
 
+[RE-0039](0039-standard-library-layers.md) consolidates the structural concepts in `std/core/concepts.rl`.
+
 ## Decision
 
 Declare a named set of static requirements with `concept`. A type satisfies a concept whenever it supplies the required operations or meets its type-formation requirements. Each concrete call is checked, including requirements unused in the function body.

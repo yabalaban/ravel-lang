@@ -1,4 +1,4 @@
-import { match } from "./syntax/match.rl"
+import { match } from "./match.rl"
 
 export type Result<T, E> = Ok(T) | Err(E)
 

@@ -26,7 +26,7 @@ impl Cx<'_> {
             return Err(self.error(
                 s,
                 "type",
-                "an intrinsic requires a direct standard-library call",
+                "an intrinsic requires a direct core call",
             ));
         }
         self.ready(b.effect)?;
@@ -356,11 +356,11 @@ impl Cx<'_> {
     fn call(&mut self, callee: &Expr, args: &[Arg], s: Range) -> Result<Y> {
         if let E::Name(n) = &callee.kind {
             if let Some(binding) = self.find(n).filter(|b| b.intrinsic.is_some()).cloned() {
-                if !self.path.starts_with("std/") {
+                if !crate::core_module(&self.path) {
                     return Err(self.error(
                         s,
                         "type",
-                        "intrinsic bindings are private to the standard library",
+                        "intrinsic bindings are private to std/core",
                     ));
                 }
                 let n = binding.intrinsic.unwrap();

@@ -237,6 +237,7 @@ pub struct Context<'a> {
     pub program: &'a Program,
     pub path: String,
     resource: &'a dyn Fn(&str) -> Option<String>,
+    pub(crate) pattern_input: Option<Rc<crate::grammar::Cursor>>,
     observer: Option<Observer<'a>>,
     heap: Rc<lifetime::ScopeHeap>,
     code: IndexMap<*const (), FunctionBody<'a>>,
@@ -275,6 +276,7 @@ fn run_inner<'a>(
         program,
         path: program.entry.clone(),
         resource,
+        pattern_input: None,
         heap: heap.clone(),
         code: IndexMap::new(),
         extensions: vec![

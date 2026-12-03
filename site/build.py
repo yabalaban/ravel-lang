@@ -252,6 +252,12 @@ seed_json = json.dumps(seed).replace("<", r"\u003c")
 workspace = (IDE / "workspace.html").read_text()
 page("ide", workspace + f'<script id="workspace-seed" type="application/json">{seed_json}</script>')
 
+# Check against this build's routes so stale pages cannot hide moved modules.
+for page_path in published_pages:
+    for target in re.findall(r'href="(library-[^"#?]+\.html)', page_path.read_text()):
+        if OUT / target not in published_pages:
+            raise ValueError(f"{page_path.name} links to missing module {target}")
+
 # Incremental builds publish the same route set as a clean checkout.
 for obsolete in set(OUT.glob("*.html")) - published_pages:
     obsolete.unlink()

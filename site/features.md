@@ -17,7 +17,7 @@ The compiler recognizes six native type names. Four describe scalar values. Two 
 
 `Text` is a library-defined opaque record containing an array of scalars. The evaluator can retain a packed UTF-8 representation and materialize scalar values when needed. Indexing and slicing count scalars, so seeking a position in packed text can require walking the preceding scalars. A slice of a resource retains its origin for later parse diagnostics. The source-defined `Set<T>` stores its members as ordered-map keys with Unit values.
 
-[Text declaration](library-text-text.html) · [Array storage in Rust](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/array.rs) · [Exact arithmetic example](examples.html#integers)
+[Text declaration](library-core-text.html) · [Array storage in Rust](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/array.rs) · [Exact arithmetic example](examples.html#integers)
 
 ## Records, variants, and generics
 
@@ -79,13 +79,13 @@ fn summary(_ xs: Readings) { (xs.len(), sum(xs)) }
 part 1 = summary(5..8)
 ```
 
-The answer is **(3, 18)**. The checker verifies both requirements at the call site and records which methods supply them. A type can supply its own methods with `extension fn`. For native storage, the collection concepts import their fallback methods from the access module. Operator and type-formation requirements also work. For example, `Hashable` requires that `OrderedMap<Self, Unit>` can be formed.
+The answer is **(3, 18)**. The checker verifies both requirements at the call site and records which methods supply them. A type can supply its own methods with `extension fn`. For native storage, the concepts in `std/core/concepts.rl` import their fallback methods from the access module. You can also extend an array, an imported type, or a concept in a project. Import that extension by name to use it in a different module. Operator and type-formation requirements also work. For example, `Hashable` requires that `OrderedMap<Self, Unit>` can be formed.
 
 A `for` loop consumes a traversal. `collect` builds a list, and each `yield` appends to it. `map`, `filter`, and `windows` produce lists. `select` uses match arms to produce a lazy view, so `take(4)` can stop after four accepted items. `fold` carries state through the sequence. `any` and `all` stop as soon as the answer is known. Stable `sort(first: n)` computes a key once per visited item and bounds its heap by the requested prefix size. A zero limit skips traversal entirely.
 
 For frequencies, `counter(xs).most_common(3)` counts hashable items in one pass, then ranks the distinct keys by frequency. Equal counts keep first-seen order. The counter uses the same bounded ranking algorithm as `rank(order { descending key }, first: 3)`.
 
-[Counter](library-collections-counter.html) · [Collection concepts](library-collections-concepts.html) · [Stable ordering](library-ordering-sort.html) · [Run-length packet stream](examples.html#packet-stream)
+[Counter](library-collections-counter.html) · [Collection concepts](library-core-concepts.html) · [Stable ordering](library-ordering-sort.html) · [Run-length packet stream](examples.html#packet-stream)
 
 ## Text patterns
 
@@ -101,7 +101,7 @@ The result is **[3, 1]**. A whole-text parse requires complete consumption. `sca
 
 The parser compiles recognition clauses into read-only drivers. The library defines the combinators in Ravel and calls Rust for bounded input operations. On failure the engine tracks the furthest mismatch and combines expectations there. Running the point pattern on `01,2oops` as a whole input reports the suffix, even though both integer captures succeeded.
 
-[Pattern implementation](library-syntax-pattern.html) · [Recognition engine](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/grammar.rs) · [Beacon tape](examples.html#beacon-tape)
+[Pattern implementation](library-core-pattern.html) · [Recognition engine](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/grammar.rs) · [Beacon tape](examples.html#beacon-tape)
 
 ## Match and control flow
 
@@ -118,7 +118,7 @@ part 1 = ["1,4", "noise", "2,-3"].map(height)
 
 Only the first string passes the guard, giving **[4, 0, 0]**. Removing the wildcard makes an unmatched input fail at runtime. A constructor, tuple, record, or text recognizer can supply a subpattern. Use `if case` for one conditional binding, `while case` for a succession of matches, and `for case` to skip nonmatching elements. Use a `count` or `sum` query when you only need a total, as in `count n in 0..10 where n % 2 == 0`. The assembly example uses nested patterns to read operands and dispatch instructions in one arm.
 
-[Match declaration](library-syntax-match.html) · [Pattern selection rules](spec.html#6-pattern-selection) · [Assembly interpreter](examples.html#assembly)
+[Match declaration](library-core-match.html) · [Pattern selection rules](spec.html#6-pattern-selection) · [Assembly interpreter](examples.html#assembly)
 
 ## Extending syntax
 
@@ -137,7 +137,7 @@ The result is **2**. Quoted tokens give the form its spelling. Each `expr` captu
 
 The Rust parser reads visible declarations while loading modules, recognizes their clauses, and lowers an invocation into a spanned expression for checking. The prelude uses the same machinery to expose `graph`, `digraph`, `match`, and `pattern`. A project can export its own forms through ordinary module imports.
 
-[Syntax fragments](library-syntax-fragments.html) · [Syntax lowering](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/syntax/clauses.rs) · [Metered billing](examples.html#metered-billing)
+[Syntax fragments](library-core-fragments.html) · [Syntax lowering](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/syntax/clauses.rs) · [Metered billing](examples.html#metered-billing)
 
 ## Grids and graph search
 
@@ -164,6 +164,10 @@ The compiler loads the entry file, the prelude, and their reachable imports. Eac
 Failures discard partial answers. Static diagnostics point at the source construct. A runtime bounds or key failure points at the invoking operation. For resource-backed recognition failures the engine can show both the Ravel source location and a separate data span with the filename, line, column, and expected input. For an optional map read, `lookup(key)` returns an `Option`. A default subscript such as `counts[k, default: 0]` evaluates the fallback only for an absent key.
 
 [Module loader](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/lib.rs) · [Diagnostic contract](spec.html#9-failure-and-diagnostics)
+
+## How the standard library fits together
+
+The [prelude](library-prelude.html) selects which names are available automatically. [Core](library.html) wraps Rust storage and recognition operations and defines the common types and concepts. All higher layers use the same extension, import and syntax rules as project files. For example, [repetition](library-patterns-repetition.html) decides when a separator commits to another item, and [sorting](library-ordering-sort.html) and [Dijkstra](library-graph-dijkstra.html) share a [binary heap](library-ordering-heap.html) written in Ravel.
 
 ## Native execution, WebAssembly, and debugging
 

@@ -1,9 +1,11 @@
-import { Option } from "../option.rl"
-import { fail } from "../failure.rl"
-import { len } from "../collections/access.rl"
-import { Map, map } from "../collections/map.rl"
-import { match } from "../syntax/match.rl"
-import { List, push, pop_last, reversed } from "../collections/array.rl"
+import { Option } from "std/core/option.rl"
+import { fail } from "std/core/failure.rl"
+import { len } from "std/core/access.rl"
+import { Map, map } from "std/core/map.rl"
+import { match } from "std/core/match.rl"
+import { List, push, pop_last } from "std/core/array.rl"
+import { heap_push, heap_pop } from "../ordering/heap.rl"
+import { reversed } from "../collections/traversal.rl"
 import { set, add } from "../collections/set.rl"
 
 export type Edge<S> = { to: S, cost: Int }
@@ -24,23 +26,10 @@ export fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     distances[start] = 0
 
     while heap.len() > 0 {
-        let current = heap[0]
         if case Some(cost) = best {
-            if current.cost > cost { break }
+            if heap[0].cost > cost { break }
         }
-        let last = heap.pop_last()
-        let end = heap.len()
-        if end > 0 {
-            var i = 0
-            while i * 2 + 1 < end {
-                var child = i * 2 + 1
-                if child + 1 < end and earlier(heap[child + 1], heap[child]) { child += 1 }
-                if not earlier(heap[child], last) { break }
-                heap[i] = heap[child]
-                i = child
-            }
-            heap[i] = last
-        }
+        let current = heap.heap_pop(earlier)
         let here = current.state
         if current.cost != distances[here] { continue }
         if goal(here) {
@@ -65,15 +54,7 @@ export fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
                 parents[next] = [here]
                 ticket += 1
                 let entry = { state: next, cost: distance, ticket: ticket }
-                var i = heap.len()
-                heap.push(entry)
-                while i > 0 {
-                    let parent = (i - 1) div 2
-                    if not earlier(entry, heap[parent]) { break }
-                    heap[i] = heap[parent]
-                    i = parent
-                }
-                heap[i] = entry
+                heap.heap_push(entry, earlier)
             }
         }
     }

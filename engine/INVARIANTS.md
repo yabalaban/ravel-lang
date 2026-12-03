@@ -202,3 +202,17 @@ Against `76c3301`, the same native Linux release harness ran five times per revi
 The two write loops now run complete library methods. They took 60% and 38% longer respectively. A future general call optimization needs to preserve observer events, frozen keys, expression evaluation and error locations. Method spellings and partial body matches cannot establish those guarantees.
 
 All 153 workspace tests passed, including 41 properties. The corpus passed 329 projects and 832 shifted-source observations on two successive runs. Native CLI and Node-hosted WebAssembly agreed on all 329 conformance projects. The installed Chromium launcher lacked its executable, so browser integration was not exercised.
+
+## Standard library layers
+
+[RE-0039](../evolution/proposals/0039-standard-library-layers.md) separates core from algorithms. The [layer tests](src/layers.rs) examine imports after resolution and before checked images discard them. Every shipped source must be reachable. Every dependency must stay in its layer or point to a listed lower layer. Module loading rejects cycles within a layer. The shipped prelude contains only re-exports. A second compilation supplies core alone, with an empty implicit prelude, and loads every other source unchanged under a project path. The test executes representative calls and checks values independent of nominal module paths. It does not claim identical debug frames or host tags for relocated records.
+
+### Pattern input lifetime
+
+A recognizer may retain an input in its return value or a closure. Bounds alone cannot prove that a later mismatch belongs to the current input. For example, a callback on `"abc"` could call another recognizer on `"x"` and report a mismatch at byte 3 using the outer input. Each driver invocation therefore installs a fresh cursor identity before calling source code. It restores the previous identity before inspecting the result, including a mismatch or fault. Induction on nested driver calls gives exactly the current cursor at each operation. The cursor then checks the supplied byte offsets against its own bounds and scalar boundaries. The checked method table and evaluator both use the nominal identity of `PatternInput` for inferred receiver calls. See [Layer04–10](../scripts/conformance/projects.mjs).
+
+### Shared heap
+
+For a strict weak priority order, no child precedes its parent. Insertion appends one hole and moves ancestors down only when the new item outranks them. Each move halves the path to the root. Removing or replacing the root moves the earlier child into the hole until the replacement fits. The subtrees off that path are unchanged. Each move descends a level in the finite prefix, so both repairs terminate in logarithmic height. Reverse priority sorting places one root at the end of the active prefix and repairs the smaller heap. A one-element prefix is already sorted.
+
+Ranking defines the worst retained item as earliest in heap order. Once the limit is reached, a new item enters exactly when it beats that root. By induction the heap retains the best prefix of the requested size after every input. A monotonically increasing ticket prefers earlier input on equal keys. Dijkstra uses increasing cost and then discovery ticket. The conformance corpus checks bounded stable ranking against a reference sort and weighted search against Bellman–Ford.

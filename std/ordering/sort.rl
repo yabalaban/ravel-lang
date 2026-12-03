@@ -1,16 +1,16 @@
 import { order } from "./order.rl"
-import { Iterable } from "../collections/concepts.rl"
-import { len } from "../collections/access.rl"
-import { push } from "../collections/array.rl"
-import { match } from "../syntax/match.rl"
-import { Option } from "../option.rl"
-import { fail } from "../failure.rl"
+import { Iterable } from "std/core/concepts.rl"
+import { len } from "std/core/access.rl"
+import { heap_push, heap_replace, heap_sort } from "./heap.rl"
+import { match } from "std/core/match.rl"
+import { Option } from "std/core/option.rl"
+import { fail } from "std/core/failure.rl"
 
 fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
     let key = ordering.key
     let before = ordering.before
-    fn precedes(_ a, _ b) {
-        before(a.priority, b.priority) or (not before(b.priority, a.priority) and a.ticket < b.ticket)
+    fn worse(_ a, _ b) {
+        before(b.priority, a.priority) or (not before(a.priority, b.priority) and b.ticket < a.ticket)
     }
     match limit {
         Some(n) => {
@@ -24,44 +24,18 @@ fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
     // at most first items, caching each key before any heap comparisons.
     var heap = []
     var ticket = 0
-    fn sift_down(_ entry, _ end: Int) {
-        var i = 0
-        while i * 2 + 1 < end {
-            var child = i * 2 + 1
-            if child + 1 < end and precedes(heap[child], heap[child + 1]) { child += 1 }
-            if not precedes(entry, heap[child]) { break }
-            heap[i] = heap[child]
-            i = child
-        }
-        heap[i] = entry
-    }
 
     for item in xs {
         let entry = { item: item, priority: key(item), ticket: ticket }
         ticket += 1
         if match limit { Some(n) => heap.len() < n; None => true; } {
-            var i = heap.len()
-            heap.push(entry)
-            while i > 0 {
-                let parent = (i - 1) div 2
-                if not precedes(heap[parent], entry) { break }
-                heap[i] = heap[parent]
-                i = parent
-            }
-            heap[i] = entry
+            heap.heap_push(entry, worse)
         } else {
-            if precedes(entry, heap[0]) { sift_down(entry, heap.len()) }
+            if worse(heap[0], entry) { heap.heap_replace(entry, worse) }
         }
     }
 
-    // Move each maximum to its final position, shrinking the unsorted prefix.
-    var end = heap.len()
-    while end > 1 {
-        end -= 1
-        let last = heap[end]
-        heap[end] = heap[0]
-        sift_down(last, end)
-    }
+    heap.heap_sort(worse)
     collect { for entry in heap { yield entry.item } }
 }
 

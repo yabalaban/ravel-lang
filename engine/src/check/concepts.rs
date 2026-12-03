@@ -603,14 +603,7 @@ impl Cx<'_> {
         }
         let owned = owner.rsplit_once("::").and_then(|(path, _)| {
             let qualified = (path.to_owned(), crate::overloads::owned_name(&op.name, owner));
-            if self.implementations.contains_key(&qualified) { return Some(qualified); }
-            // Trusted extension families retain their source names. A receiver
-            // annotated with a nominal type in the same module also owns it.
-            let local = (path.to_owned(), op.name.clone());
-            let binding = self.implementations.get(&local)?;
-            if path.starts_with("std/") && matches!(&binding.ty, Y::Fn(args, _, _) if matches!(args.first(), Some(Y::Named(id, _)) if id == owner)) {
-                Some(local)
-            } else { None }
+            self.implementations.contains_key(&qualified).then_some(qualified)
         });
         if let Some((path, name)) = &owned {
             if *path != self.path
