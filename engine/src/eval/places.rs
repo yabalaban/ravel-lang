@@ -326,12 +326,10 @@ impl<'a> Context<'a> {
                 .and_then(|fields| fields.get(method))
                 .cloned()
                 .ok_or_else(|| missing().into()),
-            crate::MethodWitness::Extension { path, method, arguments } => {
-                let function = self.modules.get(path).and_then(|env| env.method(method))
-                    .ok_or_else(missing)?;
+            crate::MethodWitness::Extension { slot, arguments } => {
                 Ok(Value::Method(Rc::new(BoundMethod {
                     receiver: value,
-                    function,
+                    function: self.extensions[*slot].clone(),
                     plan: arguments.clone(),
                 })))
             }
@@ -345,69 +343,41 @@ impl<'a> Context<'a> {
         env: &Env,
         site: Range,
     ) -> EvalResult<Value> {
-        let selected = self
-            .program
-            .method_sites
-            .get(&self.path)
-            .and_then(|sites| sites.get(&site[1]))
-            .map(String::as_str)
-            .unwrap_or(method);
-        if let Some(name) = selected.strip_prefix("@derived/") {
-            let function = env
-                .method(name)
-                .ok_or_else(|| self.error(site, "type", format!("missing extension {name}")))?;
-            let value = self.eval(target, env)?;
-            return Ok(Value::Method(Rc::new(BoundMethod {
-                receiver: value,
-                function,
-                plan: None,
-            })));
-        }
-        if selected.starts_with("@require/") {
-            let selected = selected.to_owned();
-            let value = self.eval(target, env)?;
-            return self.checked_method(value, &selected, method, site);
-        }
-        let fun = env.method(selected);
-        let mutator = crate::builtins::writable_method(selected)
-            && fun.as_ref().is_some_and(|v| is_mutator(v, method));
-        let writable = || {
-            let mut root = target;
-            while let E::Field(next, _) | E::Index(next, ..) = &root.kind {
-                root = next;
-            }
-            matches!(&root.kind,E::Name(n) if env.lookup(n).is_some_and(|b|b.mutable))
-        };
-        let (place, value) = if mutator && writable() {
-            let (place, v) = self.prepare(target, env, true)?;
-            (Some(place), v.expect("read receiver"))
+        use crate::MethodSite;
+        let selection = self.program.layouts[&self.path].methods.get(&site[1]);
+        let (place, value) = if matches!(selection, Some(MethodSite::Mutator)) {
+            let (place, value) = self.prepare(target, env, true)?;
+            (Some(place), value.expect("read receiver"))
         } else {
             (None, self.eval(target, env)?)
         };
-        if let Some(fields) = self.visible_fields(&value) {
-            if let Some(v) = fields.get(method) {
-                return Ok(v.clone());
+        // A witness and a derived call each carry their own field-selection
+        // policy. Only ordinary member access can fall back to an extension.
+        let slot = match selection {
+            Some(MethodSite::Witness(key)) => return self.checked_method(value, key, method, site),
+            Some(MethodSite::Derived(slot)) => *slot,
+            _ => {
+                if let Some(field) = self.visible_fields(&value).and_then(|fs| fs.get(method)) {
+                    return Ok(field.clone());
+                }
+                if let Some(place) = place {
+                    return Ok(Value::Mutator(Rc::new(BoundMutation {
+                        place,
+                        method: method.to_owned(),
+                        immediate,
+                    })));
+                }
+                let Some(MethodSite::Extension(slot)) = selection else {
+                    return Err(self
+                        .error(site, "type", format!("missing field or method {method}"))
+                        .into());
+                };
+                *slot
             }
-        }
-        if mutator {
-            let place = place.ok_or_else(|| {
-                self.error(
-                    site,
-                    "type",
-                    format!("{method} requires a mutable receiver"),
-                )
-            })?;
-            return Ok(Value::Mutator(Rc::new(BoundMutation {
-                place,
-                method: method.to_owned(),
-                immediate,
-            })));
-        }
-        let f = fun
-            .ok_or_else(|| self.error(site, "type", format!("missing field or method {method}")))?;
+        };
         Ok(Value::Method(Rc::new(BoundMethod {
             receiver: value,
-            function: f,
+            function: self.extensions[slot].clone(),
             plan: None,
         })))
     }
@@ -421,25 +391,4 @@ impl<'a> Context<'a> {
             crate::builtins::mutate(ctx, &bound.method, receiver, args, site)
         })
     }
-}
-
-// Only the trusted library's receiver-first storage wrappers can write a place.
-fn is_mutator(fun: &Value, method: &str) -> bool {
-    let Value::Fn(f) = fun else { return false };
-    if !f.path.starts_with("std/") {
-        return false;
-    }
-    let FunctionBody::Lambda(_, body) = &f.body else {
-        return false;
-    };
-    let [statement] = body.as_slice() else {
-        return false;
-    };
-    let S::Expr(expr) = &statement.kind else {
-        return false;
-    };
-    let E::Call(target, _) = &expr.kind else {
-        return false;
-    };
-    matches!(&target.kind,E::Name(n) if matches!(f.env.get(n), Some(Value::Primitive(op)) if op.strip_prefix("__") == Some(method)))
 }

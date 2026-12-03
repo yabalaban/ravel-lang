@@ -47,7 +47,7 @@ impl Cx<'_> {
         let mut layout = crate::ModuleLayout::default();
         for imp in &m.imports {
             let path = &imp.kind.path;
-            let mut names = crate::RuntimeNames::default();
+            let mut names = Set::new();
             let exports =
                 self.exports.get(path).cloned().ok_or_else(|| {
                     self.error(imp.span, "module", format!("missing import {path}"))
@@ -83,7 +83,7 @@ impl Cx<'_> {
                 for (key, binding) in &exports.values {
                     if crate::syntax::syntax_helper(key, n) {
                         found = true;
-                        names.values.insert(key.clone());
+                        names.insert(key.clone());
                         self.define(key, binding.clone(), imp.span)?;
                         if imp.kind.exported {
                             published.values.insert(key.clone(), binding.clone());
@@ -92,7 +92,6 @@ impl Cx<'_> {
                 }
                 if let Some(id) = exports.types.get(n) {
                     found = true;
-                    names.types.insert(n.clone(), id.clone());
                     if imp.kind.exported {
                         published.types.insert(n.clone(), id.clone());
                     }
@@ -101,7 +100,6 @@ impl Cx<'_> {
                     })?;
                     for (method, binding) in &exports.methods {
                         if crate::overloads::belongs_to(method, id) {
-                            names.methods.insert(method.clone());
                             self.scope().methods.insert(method.clone(), binding.clone());
                             if imp.kind.exported {
                                 published.methods.insert(method.clone(), binding.clone());
@@ -110,7 +108,7 @@ impl Cx<'_> {
                     }
                     let ctors = self.decls[id].variants.keys().cloned().collect::<Vec<_>>();
                     for ctor in ctors {
-                        names.values.insert(ctor.clone());
+                        names.insert(ctor.clone());
                         same_tag |= ctor == *n;
                         if imp.kind.exported {
                             published
@@ -125,7 +123,7 @@ impl Cx<'_> {
                 }
                 if let Some(v) = exports.values.get(n).filter(|_| !same_tag) {
                     found = true;
-                    names.values.insert(n.clone());
+                    names.insert(n.clone());
                     if imp.kind.exported {
                         published.values.insert(n.clone(), v.clone());
                     }
@@ -139,7 +137,6 @@ impl Cx<'_> {
                     .filter(|(method, _)| crate::overloads::member_of(method, n))
                 {
                     found = true;
-                    names.methods.insert(method.clone());
                     if imp.kind.exported {
                         published.methods.insert(method.clone(), v.clone());
                     }
@@ -173,8 +170,11 @@ impl Cx<'_> {
                     ));
                 }
             }
-            layout.imports.push((path.clone(), names));
+            if !names.is_empty() {
+                layout.imports.push((path.clone(), names));
+            }
         }
+        self.layouts.insert(self.path.clone(), layout);
         // Register every nominal identity before inspecting any field or payload.
         for st in &m.body {
             let host_visible = self.path == self.p.entry || matches!(st.kind, S::Export(_));
@@ -367,19 +367,37 @@ impl Cx<'_> {
                     )),
                 }
                 for n in ns {
-                    published.values.insert(n.clone(), self.find(&n).unwrap());
+                    published
+                        .values
+                        .insert(n.clone(), self.find(&n).unwrap().clone());
                 }
             }
         }
         self.solve()?;
-        layout.exports = crate::RuntimeNames {
-            values: published.values.keys().cloned().collect(),
-            methods: published.methods.keys().cloned().collect(),
-            types: published.types.clone(),
-        };
-        self.layouts.insert(self.path.clone(), layout);
         self.exports.insert(self.path.clone(), published);
         Ok(())
+    }
+    // A same-spelled user method has ordinary value semantics. Only a trusted
+    // wrapper around the corresponding raw intrinsic can capture a place.
+    fn storage_wrapper(&self, name: &str, body: &Block) -> bool {
+        if !self.path.starts_with("std/") {
+            return false;
+        }
+        let name = name.split('#').next().unwrap();
+        if !matches!(name, "push" | "pop_last" | "add" | "remove") {
+            return false;
+        }
+        let [stmt] = body.as_slice() else {
+            return false;
+        };
+        let S::Expr(expr) = &stmt.kind else {
+            return false;
+        };
+        let E::Call(target, _) = &expr.kind else {
+            return false;
+        };
+        matches!(&target.kind, E::Name(n) if self.find(n).and_then(|b| b.intrinsic.as_deref())
+            .is_some_and(|raw| raw.strip_prefix("__") == Some(name)))
     }
     fn pre_fn(&mut self, st: &Stmt, awaiting_declaration: bool) -> Result<()> {
         if let S::Fn {
@@ -387,7 +405,7 @@ impl Cx<'_> {
             params,
             result,
             extension,
-            ..
+            body,
         } = &st.kind
         {
             if upper(name) {
@@ -423,12 +441,16 @@ impl Cx<'_> {
             };
             let mut b = Binding::new(fun(ts, out));
             b.constraints = obligations;
-            b.labels = Some(Self::labels(params));
-            b.keyword_only = params.iter().map(|param| param.keyword_only).collect();
-            b.defaults = params
-                .iter()
-                .map(|param| param.default.as_ref().map(|e| (e.span, None)))
-                .collect();
+            b.params = Some(
+                params[usize::from(*extension)..]
+                    .iter()
+                    .map(|p| Parameter {
+                        label: p.label.clone(),
+                        keyword_only: p.keyword_only,
+                        default: p.default.as_ref().map(|e| (e.span, None)),
+                    })
+                    .collect(),
+            );
             b.effect = Some(self.effect());
             self.deferred.insert(
                 b.effect.unwrap(),
@@ -452,6 +474,9 @@ impl Cx<'_> {
             contract.add(&slots);
             self.effects[b.effect.unwrap()].readonly_params = slots;
             if *extension {
+                let slot = self.implementations.len();
+                self.layout().extensions.insert(name.clone(), slot);
+                b.mutator = self.storage_wrapper(name, body);
                 let target = (self.path.clone(), name.clone());
                 b.method_target = Some(target.clone());
                 self.implementations.insert(target, b.clone());
@@ -488,7 +513,7 @@ impl Cx<'_> {
         let mut b = (if *extension {
             self.method(name)
         } else {
-            self.find(name)
+            self.find(name).cloned()
         })
         .unwrap();
         let Y::Fn(ts, out, _) = self.norm(&b.ty) else {
@@ -503,7 +528,8 @@ impl Cx<'_> {
                 let value = self.expr(default)?;
                 self.unify(default.span, ty, &value)?;
                 let origin = self.origin(default);
-                b.defaults[slot] = Some((default.span, origin));
+                let slots = Rc::make_mut(b.params.as_mut().unwrap());
+                slots[slot - usize::from(*extension)].default = Some((default.span, origin));
                 if !syntactic(default)
                     || origin.is_some_and(|id| self.effects[id].capture)
                     || matches!(&default.kind, E::Name(name) if self.find(name).is_some_and(|b| b.mutable))
@@ -628,7 +654,7 @@ impl Cx<'_> {
                 let b = (if *extension {
                     self.method(name)
                 } else {
-                    self.find(name)
+                    self.find(name).cloned()
                 })
                 .unwrap();
                 if let Some(deferred) = b.effect.and_then(|id| self.deferred.get_mut(&id)) {
@@ -690,8 +716,8 @@ impl Cx<'_> {
                     self.check_binding_coverage(p, &ty);
                 }
                 for (n, placeholder) in previous {
-                    let value = self.find(&n).unwrap();
-                    self.unify(s, &placeholder, &value.ty)?;
+                    let ty = self.find(&n).unwrap().ty.clone();
+                    self.unify(s, &placeholder, &ty)?;
                 }
                 let effect = self.origin(e);
                 let safe = effect.is_none_or(|id| !self.effects[id].capture);
@@ -738,6 +764,7 @@ impl Cx<'_> {
             S::Assign(place, op, e) if op == APPEND => {
                 let slot = self
                     .find(COLLECTOR)
+                    .cloned()
                     .filter(|b| b.owner == self.current)
                     .ok_or_else(|| self.error(s, "type", "yield outside collect"))?;
                 let item = self.expr(e)?;

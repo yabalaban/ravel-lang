@@ -237,7 +237,7 @@ impl Cx<'_> {
             let mut args = vec![params[0]];
             args.extend(plan.iter().map(|source| match source {
                 crate::ArgumentSource::Direct(index) => params[index + 1],
-                crate::ArgumentSource::Default(slot) => binding?.defaults[*slot]?.1,
+                crate::ArgumentSource::Default(slot) => binding?.params.as_ref()?[*slot].default?.1,
                 _ => unreachable!("structural calls have no unpacked slots"),
             }));
             args
@@ -261,6 +261,7 @@ impl Cx<'_> {
         recv: &Expr,
         ty: &Y,
         method: &str,
+        selection: MethodSite,
         callee: Option<Id>,
         arity: usize,
         site: Range,
@@ -272,7 +273,7 @@ impl Cx<'_> {
             actuals.push(Some(self.parameter_effect(bound, i)));
         }
         let outer = self.current.replace(bound);
-        if crate::builtins::writable_method(method) {
+        if matches!(selection, MethodSite::Mutator) {
             // Capturing a place evaluates its indices now. Invoking the method
             // later writes to its root; the index expressions do not run again.
             self.write_target(recv)?;
@@ -280,6 +281,7 @@ impl Cx<'_> {
         }
         self.call_effect(callee, actuals, site);
         self.current = outer;
+        self.layout().methods.insert(site[1], selection);
         self.origins.insert((self.path.clone(), site), bound);
         Ok(())
     }

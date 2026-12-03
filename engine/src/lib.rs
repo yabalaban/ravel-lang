@@ -97,38 +97,32 @@ pub struct Program {
     pub modules: BTreeMap<String, ast::Module>,
     pub order: Vec<String>,
     #[serde(default)]
-    pub(crate) method_sites: MethodSites,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) argument_orders: ArgumentOrders,
-    #[serde(default)]
     pub(crate) witnesses: Witnesses,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) type_aliases: TypeAliases,
     pub(crate) layouts: BTreeMap<String, ModuleLayout>,
+    pub(crate) prelude: BTreeSet<String>,
     pub(crate) private_records: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(crate) struct RuntimeNames {
-    values: BTreeSet<String>,
-    methods: BTreeSet<String>,
-    types: BTreeMap<String, String>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct ModuleLayout {
-    imports: Vec<(String, RuntimeNames)>,
-    exports: RuntimeNames,
+    imports: Vec<(String, BTreeSet<String>)>,
+    // Record construction uses the checked nominal identity, including through
+    // transparent aliases. A structural record has no runtime name.
+    records: BTreeMap<String, Option<String>>,
+    // Only the declaring module installs functions. Importers use their slots.
+    extensions: BTreeMap<String, usize>,
+    methods: BTreeMap<usize, MethodSite>,
+    calls: BTreeMap<usize, BTreeMap<usize, Vec<ArgumentSource>>>,
 }
 
-/// The nominal identity underneath a source alias. Structural types have no name.
-pub(crate) type TypeAliases = BTreeMap<String, Option<String>>;
-
-/// Field-ending byte offset in each module maps to the checked receiver operation.
-pub(crate) type MethodSites = BTreeMap<String, BTreeMap<usize, String>>;
-
-/// Module and full call span map declaration slots to evaluated source arguments.
-pub(crate) type ArgumentOrders =
-    BTreeMap<String, BTreeMap<usize, BTreeMap<usize, Vec<ArgumentSource>>>>;
+/// Ordinary methods allow a callable field to shadow the extension. A
+/// derived operation is selected lexically through a declared concept.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum MethodSite {
+    Extension(usize),
+    Derived(usize),
+    Witness(String),
+    Mutator,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum ArgumentSource {
@@ -136,17 +130,6 @@ pub(crate) enum ArgumentSource {
     TupleItem(usize, usize),
     RecordField(usize, String),
     Default(usize),
-}
-
-impl ArgumentSource {
-    pub(crate) fn argument(&self) -> Option<usize> {
-        match self {
-            Self::Direct(index) | Self::TupleItem(index, _) | Self::RecordField(index, _) => {
-                Some(*index)
-            }
-            Self::Default(_) => None,
-        }
-    }
 }
 
 /// Requirement, access module, then receiver identity.
@@ -159,9 +142,8 @@ pub(crate) const ANONYMOUS_FIELD_WITNESS: &str = "@anonymous-field";
 pub(crate) enum MethodWitness {
     Field,
     Extension {
-        path: String,
-        method: String,
-        arguments: Option<Vec<ArgumentSource>>,
+        slot: usize,
+        arguments: Option<std::sync::Arc<[ArgumentSource]>>,
     },
 }
 
@@ -294,14 +276,7 @@ pub fn compile_with(
     let mut forms = BTreeMap::new();
     parse_module(&mut p, PRELUDE_PATH, &mut active, &mut forms, &mut load)?;
     parse_module(&mut p, &entry, &mut active, &mut forms, &mut load)?;
-    (
-        p.method_sites,
-        p.argument_orders,
-        p.witnesses,
-        p.type_aliases,
-        p.layouts,
-        p.private_records,
-    ) = check::check(&p)?;
+    check::check(&mut p)?;
     for module in p.modules.values_mut() {
         module.imports.clear();
         module.body.retain(|stmt| !matches!(stmt.unexported().kind, ast::S::Concept(..)));
@@ -315,11 +290,9 @@ fn empty_program(entry: String) -> Program {
         sources: Files::new(),
         modules: BTreeMap::new(),
         order: Vec::new(),
-        method_sites: BTreeMap::new(),
-        argument_orders: BTreeMap::new(),
         witnesses: BTreeMap::new(),
-        type_aliases: BTreeMap::new(),
         layouts: BTreeMap::new(),
+        prelude: BTreeSet::new(),
         private_records: BTreeMap::new(),
     }
 }

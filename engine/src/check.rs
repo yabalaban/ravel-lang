@@ -1,8 +1,8 @@
 //! Rank-one inference, module interfaces, operation constraints, and effects.
 use crate::ast::*;
-use crate::{Diagnostic, Program};
+use crate::{Diagnostic, MethodSite, Program};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
-use std::fmt;
+use std::{fmt, rc::Rc};
 mod aliases;
 mod concepts;
 mod coverage;
@@ -109,6 +109,16 @@ struct Req {
     path: String,
     span: Range,
 }
+// Declaration metadata is shared by checker copies. A bound receiver is
+// never a caller-supplied slot, and function values have no declaration.
+#[derive(Clone, Debug, Default)]
+struct Parameter {
+    label: Option<String>,
+    keyword_only: bool,
+    default: Option<(Range, Option<Id>)>,
+}
+type Parameters = Rc<[Parameter]>;
+
 #[derive(Clone, Debug)]
 struct Binding {
     ty: Y,
@@ -117,26 +127,13 @@ struct Binding {
     mutable: bool,
     owner: Option<Id>,
     effect: Option<Id>,
-    labels: Option<Vec<Option<String>>>,
-    keyword_only: Vec<bool>,
-    defaults: Vec<Option<(Range, Option<Id>)>>,
+    params: Option<Parameters>,
     matcher: bool,
+    mutator: bool,
     method_target: Option<(String, String)>,
     intrinsic: Option<String>,
 }
 impl Binding {
-    fn bind_receiver(&mut self) {
-        if let Some(labels) = self.labels.as_mut() {
-            labels.remove(0);
-        }
-        if !self.keyword_only.is_empty() {
-            self.keyword_only.remove(0);
-        }
-        if !self.defaults.is_empty() {
-            self.defaults.remove(0);
-        }
-    }
-
     fn new(ty: Y) -> Self {
         Self {
             ty,
@@ -145,10 +142,9 @@ impl Binding {
             mutable: false,
             owner: None,
             effect: None,
-            labels: None,
-            keyword_only: vec![],
-            defaults: vec![],
+            params: None,
             matcher: false,
+            mutator: false,
             method_target: None,
             intrinsic: None,
         }
@@ -187,8 +183,6 @@ struct Cx<'a> {
     witness_effects: Map<String, Id>,
     rigid: Map<Id, Vec<Req>>,
     implementations: Map<(String, String), Binding>,
-    method_sites: crate::MethodSites,
-    argument_orders: crate::ArgumentOrders,
     deferred: Map<Id, DeferredFunction>,
     p: &'a Program,
     path: String,
@@ -211,23 +205,12 @@ struct Cx<'a> {
     loops: usize,
     parts: Set<String>,
 }
-pub(crate) fn check(
-    program: &Program,
-) -> Result<(
-    crate::MethodSites,
-    crate::ArgumentOrders,
-    crate::Witnesses,
-    crate::TypeAliases,
-    Map<String, crate::ModuleLayout>,
-    Map<String, String>,
-)> {
+pub(crate) fn check(program: &mut Program) -> Result<()> {
     let mut cx = Cx {
         witnesses: Map::new(),
         witness_effects: Map::new(),
         rigid: Map::new(),
         implementations: Map::new(),
-        method_sites: Map::new(),
-        argument_orders: Map::new(),
         deferred: Map::new(),
         p: program,
         path: String::new(),
@@ -277,25 +260,28 @@ pub(crate) fn check(
     }
     cx.verify_effects()?;
     cx.verify_coverage()?;
-    let private_records = cx.decls.iter().filter_map(|(id, decl)| {
-        decl.field_owner.as_ref().map(|owner| (id.clone(), owner.clone()))
-    }).collect();
-    let aliases = cx
+    let private_records = cx
         .decls
-        .into_iter()
+        .iter()
         .filter_map(|(id, decl)| {
-            decl.alias.map(|target| {
-                (
-                    id,
-                    match target {
-                        Y::Named(name, _) => Some(name),
-                        _ => None,
-                    },
-                )
-            })
+            decl.field_owner
+                .as_ref()
+                .map(|owner| (id.clone(), owner.clone()))
         })
         .collect();
-    Ok((cx.method_sites, cx.argument_orders, cx.witnesses, aliases, cx.layouts, private_records))
+    let prelude = cx.exports[crate::PRELUDE_PATH]
+        .values
+        .keys()
+        .cloned()
+        .collect();
+    let Cx {
+        layouts, witnesses, ..
+    } = cx;
+    program.prelude = prelude;
+    program.layouts = layouts;
+    program.witnesses = witnesses;
+    program.private_records = private_records;
+    Ok(())
 }
 impl Cx<'_> {
     /// Compiler-produced values need a matching declaration somewhere in the
@@ -368,15 +354,20 @@ impl Cx<'_> {
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {
         self.p.error(&self.path, span, "compile", code, msg)
     }
+    fn layout(&mut self) -> &mut crate::ModuleLayout {
+        self.layouts.get_mut(&self.path).unwrap()
+    }
+    fn extension(&self, (path, name): &(String, String)) -> usize {
+        self.layouts[path].extensions[name]
+    }
     fn scope(&mut self) -> &mut Scope {
         self.scopes.last_mut().unwrap()
     }
-    fn find(&self, n: &str) -> Option<Binding> {
+    fn find(&self, n: &str) -> Option<&Binding> {
         self.scopes
             .iter()
             .rev()
             .find_map(|s| s.values.get(n))
-            .cloned()
     }
     fn method(&self, n: &str) -> Option<Binding> {
         // An explicit import shadows the entire prelude extension family.
@@ -399,8 +390,5 @@ impl Cx<'_> {
             .rev()
             .find_map(|s| s.types.get(n))
             .cloned()
-    }
-    fn labels(ps: &[Param]) -> Vec<Option<String>> {
-        ps.iter().map(|p| p.label.clone()).collect()
     }
 }

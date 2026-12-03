@@ -39,6 +39,26 @@ fn main() {
             out
         });
     };
+    run("startup", "part 1 = 1", String::new(), 1);
+    let method = r#"type Acc = { n:Int }
+extension fn add(self:Acc, x:Int, scale:Int=2) { self.n + x*scale }
+fn via(_ a,_ x) { a.add(scale:2, x:x) }
+let a = Acc { n:1 }
+let saved = a.add"#;
+    for (name, call) in [
+        ("direct method", "a.add(i,2)"),
+        ("named method", "a.add(scale:2,x:i)"),
+        ("default method", "a.add(i)"),
+        ("bound method", "saved(i,2)"),
+        ("witness method", "via(a,i)"),
+    ] {
+        run(
+            name,
+            &format!("{method}\npart 1 = sum {call} for i in 0..3000"),
+            String::new(),
+            9_000_000,
+        );
+    }
     run("range sum", sum, String::new(), 49995000);
     run(
         "parse lines",

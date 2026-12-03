@@ -5,15 +5,6 @@ use crate::eval::{Context, EvalResult, Value};
 use num_bigint::BigInt;
 use std::rc::Rc;
 
-pub(crate) fn writable_method(name: &str) -> bool {
-    let spelling = match name.split_once('#') {
-        Some((spelling, owner)) if owner.starts_with("std/") => spelling,
-        Some(_) => return false,
-        None => name,
-    };
-    matches!(spelling, "push" | "pop_last" | "add" | "remove")
-}
-
 pub fn contains(collection: &Value, needle: &Value) -> Option<bool> {
     Some(match collection {
         Value::Array(items) => items.contains(needle),

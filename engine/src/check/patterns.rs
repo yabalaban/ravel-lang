@@ -36,6 +36,7 @@ impl Cx<'_> {
             P::Apply(n, ps) => {
                 let b = self
                     .find(n)
+                    .cloned()
                     .ok_or_else(|| self.error(p.span, "type", format!("unknown pattern {n}")))?;
                 let t = self.instance(&b, p.span);
                 if n.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {

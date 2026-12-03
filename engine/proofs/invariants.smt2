@@ -82,3 +82,33 @@
                                (or (> r 0) (<= r divisor)))))
 (check-sat)
 (pop)
+
+; eval.rs arrange_arguments. Flatten each direct argument, tuple component
+; or record field to a distinct source key. Defaults are read separately.
+; For any index j, completed results agree with immutable projection and
+; future source keys still hold their original values. A single move
+; preserves both parts, provided no two non-default slots consume one key.
+(declare-const step Int)
+(declare-const j Int)
+(declare-fun source (Int) Int)
+(declare-fun defaulted (Int) Bool)
+(declare-fun fallback (Int) Int)
+(declare-const original (Array Int Int))
+(declare-const temp (Array Int Int))
+(declare-const out (Array Int Int))
+(declare-const vacant Int)
+(define-fun project ((mem (Array Int Int)) (k Int)) Int
+  (ite (defaulted k) (fallback k) (select mem (source k))))
+(define-fun agrees ((mem (Array Int Int)) (dst (Array Int Int)) (n Int) (k Int)) Bool
+  (= (ite (< k n) (select dst k) (project mem k)) (project original k)))
+(define-fun moved () (Array Int Int)
+  (ite (defaulted step) temp (store temp (source step) vacant)))
+(define-fun written () (Array Int Int) (store out step (project temp step)))
+(push)
+(assert (=> (and (< step j) (not (defaulted j)) (not (defaulted step)))
+            (distinct (source step) (source j))))
+(assert (agrees temp out step j))
+(assert (agrees temp out step step))
+(assert (not (agrees moved written (+ step 1) j)))
+(check-sat)
+(pop)

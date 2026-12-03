@@ -901,3 +901,131 @@ fn failed_alternatives_keep_all_and_only_the_furthest_expectations() {
         }
     }
 }
+
+#[test]
+fn extension_slots_follow_the_defining_module_across_reexports_and_fresh_runs() {
+    // The two modules export the same method spellings. Each default captures
+    // privately initialized state, even when the methods have different slots.
+    let mut files = Files::new();
+    for (ty, base) in [("A", 10), ("B", 20)] {
+        let src = format!(
+            r#"export type {ty} = {{ n:Int }}
+var count = {base}
+fn seed() {{ count += 1; count }}
+export extension fn adjust(self:{ty}, x:Int, scale:Int=seed()) {{ self.n+x*scale }}
+export extension fn push(self:{ty}, _ x:Int) {{ self.n+x+count }}
+export fn count{ty}() {{ count }}"#
+        );
+        files.insert(format!("{ty}.rl"), src);
+        files.insert(
+            format!("relay{ty}.rl"),
+            format!(r#"export import {{ {ty}, count{ty} }} from "{ty}.rl""#),
+        );
+    }
+    for (left, right) in [("A", "B"), ("B", "A")] {
+        for relay in ["", "relay"] {
+            let main = format!(
+                r#"import {{ {left}, count{left} }} from "{relay}{left}.rl"
+import {{ {right}, count{right} }} from "{relay}{right}.rl"
+fn apply(_ v) {{ v.adjust(x:2) }}
+let a = A {{ n:1 }}
+let b = B {{ n:2 }}
+let saved = b.adjust
+part 1 = a.adjust(x:2)
+part 2 = apply(b)
+part 3 = apply(a)
+part 4 = saved(2,3)
+part 5 = a.push(3)
+part 6 = b.push(3)
+part 7 = countA() + countB()"#
+            );
+            files.insert("main.rl".into(), main);
+            let p = compile_bundle("main.rl", &files, &core()).unwrap();
+            let image = serde_json::to_vec(&p).unwrap();
+            let loaded = serde_json::from_slice(&image).unwrap();
+            for p in [&p, &loaded, &loaded] {
+                assert_eq!(
+                    values(p, &Files::new()),
+                    [23, 44, 23, 8, 15, 26, 32].map(int),
+                    "{files:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn renamed_storage_wrappers_keep_the_original_place_and_snapshot() {
+    for alias in ["append", "renamed"] {
+        let lib = Files::from([
+            (
+                "std/runtime/intrinsics.rl".into(),
+                format!("export let {alias} = __push"),
+            ),
+            (
+                PRELUDE_PATH.into(),
+                format!(
+                    r#"import {{ {alias} }} from "std/runtime/intrinsics.rl"
+export extension fn push(self:Array<Int>, _ v:Int) {{ {alias}(self,v) }}"#
+                ),
+            ),
+        ]);
+        for call in ["xs[index()].push(7)", "let push=xs[index()].push\npush(7)"] {
+            let src = format!("var i=0\nfn index() {{ i+=1; i-1 }}\nvar xs=[[1]]\nlet snap=xs\n{call}\npart 1=i\npart 2=xs[0]\npart 3=snap[0]");
+            assert_eq!(
+                values(&check(&src, &lib), &Files::new()),
+                [
+                    int(1),
+                    json!({"List":[int(1),int(7)]}),
+                    json!({"List":[int(1)]})
+                ],
+                "{src}"
+            );
+        }
+    }
+}
+
+#[test]
+fn record_constructors_keep_module_identity_through_aliases_and_closures() {
+    for depth in 0..=4 {
+        let mut files = Files::new();
+        for (name, ty) in [
+            ("left", "Box"),
+            ("right", "Box"),
+            ("plain", "{ value:Int }"),
+        ] {
+            let mut src = format!("export type Box = {{ value:Int }}\ntype Alias0 = alias {ty}\n");
+            for i in 0..depth {
+                src += &format!("type Alias{} = alias Alias{i}\n", i + 1);
+            }
+            src += &format!("export fn {name}() {{ {{ x => Alias{depth} {{ value:x }} }} }}");
+            files.insert(format!("{name}.rl"), src);
+        }
+        files.insert(
+            "main.rl".into(),
+            r#"import { left } from "left.rl"
+import { right } from "right.rl"
+import { plain } from "plain.rl"
+part 1 = left()(1)
+part 2 = right()(2)
+part 3 = plain()(3)"#
+                .into(),
+        );
+        let program = compile_bundle("main.rl", &files, &core()).unwrap();
+        let image = serde_json::to_vec(&program).unwrap();
+        let loaded = serde_json::from_slice(&image).unwrap();
+        for p in [&program, &loaded] {
+            let out = values(p, &Files::new());
+            for (index, name) in [Some("left.rl::Box"), Some("right.rl::Box"), None]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    out[index],
+                    json!({"Record":{"type":name, "fields":{"value":int(index+1)}}}),
+                    "depth {depth}"
+                );
+            }
+        }
+    }
+}

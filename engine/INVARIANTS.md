@@ -2,7 +2,46 @@
 
 Evidence for the engine changes since `191a6f7`. All programs here use the normal checker. The claims assume finite source bundles, well-formed UTF-8 and checked program images. Recursive algorithms also assume sufficient host stack and memory.
 
-## Three counterexamples reproduced on the baseline
+## Resolving calls once
+
+This pass starts at `acf98fd`. The checker gives each extension a slot and records how each member is selected in its module. A direct extension, a lexically derived operation, a structural witness and a writable place have distinct representations. The runtime no longer searches a chain of method maps, inspects function bodies for mutation wrappers or rebuilds record identities through alias maps.
+
+Three invariants connect checking to evaluation.
+
+- **Extension identity.** The implementation table starts empty. Each new declaration takes the current table size as its slot. Within a module, normalization gives overloads distinct names and the checker rejects duplicate declarations. Across modules the path is part of the key. Completing a deferred declaration replaces the binding under the same key. By induction the assigned slots are exactly 0 through N−1 in a successful check. Each run allocates N cells and hoists extensions by their recorded slot before executing module statements. Re-exports keep the defining key. Both direct calls and witnesses refer to that slot.
+- **Defaults and argument movement.** Caller-visible slots exclude the extension receiver throughout checking, default storage, effect analysis and invocation. Explicit arguments evaluate in source order. A positional or named argument contributes one source value, tuple unpacking enumerates distinct indices, and record unpacking uses distinct declaration labels. Duplicate labels are rejected. The runtime can therefore move these values from the temporary argument vector. Ignored fields still evaluate. The receiver is inserted after argument placement.
+- **Run isolation.** Top-level functions point into the current module's immutable statement list. The evaluator assigns these indices after compile-time declarations have been removed. Each run creates fresh captured environments and default storage. Local functions and anonymous closures still own their code. Only value bindings cross a runtime import, with the implicit prelude filtered to its exports.
+
+The private serialized program layout changed. Rebuild cached intermediate images with the matching compiler and runtime. The executable Wasm ABI is unchanged. Serialized JSON for the startup example fell from 288,378 to 271,800 bytes. The structural-call example fell from 291,642 to 275,062 bytes. These are sizes of the checked program before Wasm packaging.
+
+The new properties vary import order and re-exports, rerun deserialized programs, use renamed storage intrinsics and construct same-spelled records through closures and alias chains. All 136 workspace tests passed. All 319 conformance projects passed in native execution and Node-hosted Wasm, and all 812 transformed observations passed. No browser UI was exercised.
+
+### Measurements against acf98fd
+
+Both revisions use the same updated `measure.rs`. Each row reports the median of seven release runs, alternating which build went first. Each run has a warmup and five timed samples per case. Startup is a fresh evaluation of a checked `part 1 = 1` with the shipped standard library. Each method workload makes 3,000 calls. Times include evaluator startup and answer encoding. Ratios divide the baseline median by the new median.
+
+| Workload | Baseline (ms) | Changed (ms) | Speedup |
+| --- | ---: | ---: | ---: |
+| Compile | 8.823 | 8.412 | 1.05× |
+| Compile 2,000 closed bindings | 13.157 | 11.734 | 1.12× |
+| Startup | 0.596 | 0.079 | 7.54× |
+| Direct method | 10.272 | 8.497 | 1.21× |
+| Method with named arguments | 10.504 | 8.489 | 1.24× |
+| Method with a default | 10.535 | 8.289 | 1.27× |
+| Bound method | 9.690 | 8.009 | 1.21× |
+| Structural method | 13.273 | 11.157 | 1.19× |
+| Range sum | 16.243 | 14.522 | 1.12× |
+| Parse lines | 10.494 | 9.187 | 1.14× |
+| Scalar index | 6.360 | 6.018 | 1.06× |
+| Scalar slice | 12.193 | 10.811 | 1.13× |
+| Scalar length | 6.064 | 4.972 | 1.22× |
+| Parse characters and count | 1.923 | 1.466 | 1.31× |
+| List prefix | 2.360 | 1.802 | 1.31× |
+| Observe statements | 4.258 | 3.430 | 1.24× |
+
+The Rust source under `engine/src` fell from 11,361 to 11,261 lines. The tests, benchmark cases, proof and notes increase the total tree size. The results measure this pass separately from the earlier cache optimizations.
+
+## Three counterexamples reproduced on 191a6f7
 
 **Lexical lookup must distinguish a missing name from an uninitialized binding.** The following program checked as `Bool` and produced the integer `1`.
 
@@ -31,7 +70,7 @@ Reading a mutable place now checks the same cell state as a lexical read. The pr
 
 ## Machine-checked models
 
-Run `z3 engine/proofs/invariants.smt2` from the repository root. All five counterexample queries returned `unsat`. The formulas check mathematical models. There is no automated refinement proof linking them to Rust, the standard library or the generated Wasm.
+Run `z3 engine/proofs/invariants.smt2` from the repository root. All six counterexample queries returned `unsat`. The formulas check mathematical models. There is no automated refinement proof linking them to Rust, the standard library or the generated Wasm.
 
 | Query | Proved in the model | Connection to the implementation |
 | --- | --- | --- |
@@ -40,10 +79,11 @@ Run `z3 engine/proofs/invariants.smt2` from the repository root. All five counte
 | Byte offsets | Subtracting the remaining suffix length yields the absolute byte position. Adding the origin stays inside the original source. | Requires an in-bounds input region and successful scalar advancement. Slice origins move by bytes. User-facing coordinates count scalars. |
 | Mismatch merging | The furthest-failure operation is associative, commutative and idempotent. | Equal starts retain the greatest end and union the expected tokens. The model considers membership of an arbitrary token, so equality holds for the entire set. Fatal signals bypass merging. |
 | Integer division | For every nonzero divisor, floor quotient and signed remainder reconstruct the dividend. The remainder is zero or has the divisor's sign and smaller magnitude. | The model reduces negative divisors to positive ones. The engine uses arbitrary-precision floor division. The Rust property independently checks 190 signed pairs. |
+| Argument movement | Moving one component maintains agreement with immutable projection on all finished results and all future source keys. | The initial temporary equals the original argument vector. The model assumes distinct consumed components, with defaults read separately. Induction over the plan gives the same final arguments as cloning. |
 
 ## Other evidence and outstanding obligations
 
-The 24 generated properties in `tests/properties.rs` use independent expected values, exhaustive finite domains, declaration-order changes and equivalent source forms.
+The 27 generated properties in `tests/properties.rs` use independent expected values, exhaustive finite domains, declaration-order changes and equivalent source forms.
 
 | Area | Evidence | Limits |
 | --- | --- | --- |
@@ -55,7 +95,7 @@ The 24 generated properties in `tests/properties.rs` use independent expected va
 
 The corpus runner exercises all 319 current conformance projects. It compares the original oracle with two variants using canonical path aliases, Unicode LF or CRLF prefixes, and checked-image serialization for valid programs. It checks values and adjusted diagnostic locations, phases, codes and input data. Error prose may include generated byte positions and is excluded. This gives 812 transformed observations. Through `191a6f7`, nine reachable commits touch the engine, several bundling many changes. There is no complete one-to-one inventory of historical bugs. Corpus transformations and the targeted laws do not establish that every historical bug has a dedicated semantic property.
 
-## Reproduction and results
+## Reproduction and first-pass results
 
 ```sh
 cargo test --workspace
@@ -64,7 +104,7 @@ cargo run --release -p ravel-engine --example measure
 z3 engine/proofs/invariants.smt2
 ```
 
-The corpus runner uses Node to load the repository's fixture definitions. The timing harness runs without Node. To compare revisions, copy the same `engine/examples/measure.rs` into the baseline checkout and run the command in each checkout using separate target directories. Results below are native Linux x86-64 release medians in milliseconds, one warmup and five measured runs per case. Runtime timings include fresh evaluator setup, resource loading and output encoding, with compilation measured separately. Each runtime checks its answer.
+The corpus runner uses Node to load the repository's fixture definitions. The timing harness runs without Node. To compare revisions, copy the same `engine/examples/measure.rs` into the baseline checkout and run the command in each checkout using separate target directories. The first-pass results below compare `191a6f7` with `acf98fd`. They are native Linux x86-64 release medians in milliseconds, one warmup and five measured runs per case. Runtime timings include fresh evaluator setup, resource loading and output encoding, with compilation measured separately. Each runtime checks its answer.
 
 | Workload | Baseline | Changed | Baseline / changed |
 | --- | ---: | ---: | ---: |
@@ -83,6 +123,6 @@ The large gains occur where the baseline repeatedly scanned a prefix or copied a
 
 ## Rust boundary
 
-The engine source went from 11,375 to 11,361 lines under `engine/src`. The new tests, harnesses, models and notes increase the overall tree size. The main simplifications consolidate primitive registration, witness effects, pattern mismatch handling, delimiter masking and ordered deletion. Half the engine would be roughly 5,700 lines. Removing the duplicate logic found here falls far short of that.
+In the first pass the engine source went from 11,375 to 11,361 lines under `engine/src`. The new tests, harnesses, models and notes increase the overall tree size. The main simplifications consolidate primitive registration, witness effects, pattern mismatch handling, delimiter masking and ordered deletion. Half the engine would be roughly 5,700 lines. Removing the duplicate logic found here falls far short of that.
 
 The strongest migration candidate is `chars`. The test library implements `pattern { t=rest => scalars(t); }` in Ravel. Before shipping, reconcile the provenance of reconstructed text and the semantics of shadowing primitive terms. The bundled library is unchanged. Set operations could reuse map operations in Ravel once receiver writeback supports single evaluation of nested places and saved mutators. Line and word rules could move above a scalar-aware bounded cursor interface. Keep cursor validation, UTF-8 storage, copy-on-write, checked call evidence and host encoding in the engine until replacements preserve those contracts.

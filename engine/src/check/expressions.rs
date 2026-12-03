@@ -29,7 +29,7 @@ impl Cx<'_> {
             ));
         }
         self.ready(b.effect)?;
-        let b = self.find(n).unwrap();
+        let b = self.find(n).unwrap().clone();
         if b.mutable && b.owner != self.current {
             if let Some(c) = self.current {
                 self.effects[c].capture = true;
@@ -192,7 +192,7 @@ impl Cx<'_> {
         args: Option<&[Arg]>,
         expanded_types: Option<&[Y]>,
         span: Range,
-    ) -> Result<(Y, Option<Binding>)> {
+    ) -> Result<(Y, Option<Parameters>)> {
         let recv = self.expr(receiver)?;
         let result = self.fresh();
         // A preceding field or subscript can determine this receiver's nominal type.
@@ -218,10 +218,9 @@ impl Cx<'_> {
         };
         let mut lookup = owned.as_deref().unwrap_or(name).to_owned();
         let mut method = self.method(&lookup).filter(|_| !field);
-        if let (Some(arguments), Some(labels)) =
-            (args, method.as_ref().and_then(|b| b.labels.as_ref()))
+        if let (Some(arguments), Some(parameters)) =
+            (args, method.as_ref().and_then(|b| b.params.as_deref()))
         {
-            let parameters = &labels[1..];
             let selector = match expanded_types {
                 None => crate::overloads::call_selector(&lookup, parameters.len(), arguments),
                 Some(types) => self.spread_selector(&lookup, parameters, arguments, types),
@@ -242,21 +241,24 @@ impl Cx<'_> {
                 )
             })?;
             self.ready(binding.effect)?;
-            let mut binding = self.method(&lookup).unwrap();
+            let binding = self.method(&lookup).unwrap();
             let Y::Fn(mut inputs, result, contract) = self.instance(&binding, span) else {
                 unreachable!()
             };
             self.unify(span, &ty, &inputs.remove(0))?;
             // A library algorithm used through its declared bounds has lexical
             // identity even when a concrete receiver has a field of this name.
-            let selected = format!("@derived/{lookup}");
-            self.bind_method_effect(receiver, &ty, &selected, binding.effect, inputs.len(), span)?;
-            self.method_sites
-                .entry(self.path.clone())
-                .or_default()
-                .insert(span[1], selected);
-            binding.bind_receiver();
-            return Ok((Y::Fn(inputs, result, contract.bound()), Some(binding)));
+            let slot = self.extension(binding.method_target.as_ref().unwrap());
+            self.bind_method_effect(
+                receiver,
+                &ty,
+                &format!("@derived/{lookup}"),
+                MethodSite::Derived(slot),
+                binding.effect,
+                inputs.len(),
+                span,
+            )?;
+            return Ok((Y::Fn(inputs, result, contract.bound()), binding.params));
         }
         if let (Y::Var(_), Some(arguments)) = (&ty, args) {
             if arguments
@@ -271,13 +273,7 @@ impl Cx<'_> {
             }
             // Writable methods keep their place-aware dispatch. Value receivers
             // can infer a structural requirement directly from the call shape.
-            if !method
-                .as_ref()
-                .and_then(|b| b.method_target.as_ref())
-                .is_some_and(|(path, name)| {
-                    path.starts_with("std/") && crate::builtins::writable_method(name)
-                })
-            {
+            if !method.as_ref().is_some_and(|b| b.mutator) {
                 return self.inferred_method_call(
                     receiver,
                     ty,
@@ -289,12 +285,6 @@ impl Cx<'_> {
             }
         }
         if let Some(binding) = &method {
-            if lookup != name {
-                self.method_sites
-                    .entry(self.path.clone())
-                    .or_default()
-                    .insert(span[1], lookup.clone());
-            }
             self.ready(binding.effect)?;
             method = self.method(&lookup);
         }
@@ -304,6 +294,11 @@ impl Cx<'_> {
                     receiver,
                     &recv,
                     owned.as_deref().unwrap_or(name),
+                    if b.mutator {
+                        MethodSite::Mutator
+                    } else {
+                        MethodSite::Extension(self.extension(b.method_target.as_ref().unwrap()))
+                    },
                     b.effect,
                     inputs.len() - 1,
                     span,
@@ -319,15 +314,12 @@ impl Cx<'_> {
             Check::Field(name.to_owned())
         };
         self.require(span, constraint, vec![recv, result.clone()]);
-        if let Some(binding) = method.as_mut() {
-            binding.bind_receiver();
-        }
-        Ok((result, method))
+        Ok((result, method.and_then(|b| b.params)))
     }
     fn spread_selector(
         &self,
         name: &str,
-        parameters: &[Option<String>],
+        parameters: &[Parameter],
         args: &[Arg],
         types: &[Y],
     ) -> Option<String> {
@@ -337,7 +329,7 @@ impl Cx<'_> {
             match kind {
                 ArgumentKind::Positional => positional += 1,
                 ArgumentKind::Named(label) => {
-                    if !parameters.contains(&Some(label.clone())) {
+                    if !parameters.iter().any(|p| p.label.as_ref() == Some(label)) {
                         return None;
                     }
                     named.insert(label.clone());
@@ -348,11 +340,9 @@ impl Cx<'_> {
                         positional += items.len();
                     } else {
                         let fields = self.fields(&ty)?;
-                        named.extend(
-                            fields
-                                .into_keys()
-                                .filter(|key| parameters.contains(&Some(key.clone()))),
-                        );
+                        named.extend(fields.into_keys().filter(|key| {
+                            parameters.iter().any(|p| p.label.as_ref() == Some(key))
+                        }));
                     }
                 }
             }
@@ -361,7 +351,7 @@ impl Cx<'_> {
         shape.extend(
             parameters
                 .iter()
-                .filter_map(Option::as_deref)
+                .filter_map(|p| p.label.as_deref())
                 .filter(|label| named.contains(*label))
                 .map(Some),
         );
@@ -370,7 +360,7 @@ impl Cx<'_> {
 
     fn call(&mut self, callee: &Expr, args: &[Arg], s: Range) -> Result<Y> {
         if let E::Name(n) = &callee.kind {
-            if let Some(binding) = self.find(n).filter(|b| b.intrinsic.is_some()) {
+            if let Some(binding) = self.find(n).filter(|b| b.intrinsic.is_some()).cloned() {
                 if !self.path.starts_with("std/") {
                     return Err(self.error(
                         s,
@@ -420,7 +410,7 @@ impl Cx<'_> {
         } else {
             None
         };
-        let (ty, binding) = match &callee.kind {
+        let (ty, params) = match &callee.kind {
             E::Field(receiver, name) => self.member(
                 receiver,
                 name,
@@ -428,7 +418,10 @@ impl Cx<'_> {
                 spread_types.as_deref(),
                 callee.span,
             )?,
-            E::Name(n) => (self.expr(callee)?, self.find(n)),
+            E::Name(n) => (
+                self.expr(callee)?,
+                self.find(n).and_then(|b| b.params.clone()),
+            ),
             _ => (self.expr(callee)?, None),
         };
         let mut actual = match spread_types {
@@ -438,46 +431,47 @@ impl Cx<'_> {
                 .map(|(_, expr)| self.expr(expr))
                 .collect::<Result<Vec<_>>>()?,
         };
-        let supplied = args
-            .iter()
-            .map(|(kind, expr)| (kind.clone(), expr.span))
-            .collect::<Vec<_>>();
-        let bound = self.bind_arguments(binding.as_ref(), &supplied, &actual, s)?;
-        if let Some(bound) = &bound {
-            actual = bound.iter().map(|(_, ty)| ty.clone()).collect();
-        }
+        let supplied = args.iter().map(|(kind, expr)| (kind, expr.span));
+        let plan = self.bind_arguments(params.as_deref(), supplied, &actual, s)?;
         let callable = self.origin(callee);
-        let passed = match &bound {
-            Some(bound) => bound
+        let passed = if let Some((plan, ordered)) = plan {
+            actual = ordered;
+            let passed = plan
                 .iter()
-                .map(|(source, _)| {
-                    let Some(index) = source.argument() else {
-                        let ArgumentSource::Default(slot) = source else {
-                            unreachable!()
-                        };
-                        return binding.as_ref().unwrap().defaults[*slot].unwrap();
-                    };
-                    let expr = &args[index].1;
-                    let (span, origin) = match source {
-                        ArgumentSource::Direct(_) => (expr.span, self.origin(expr)),
-                        ArgumentSource::TupleItem(_, index) => match &expr.kind {
-                            E::Tuple(items) => (items[*index].span, self.origin(&items[*index])),
-                            _ => (expr.span, None),
+                .map(|source| {
+                    let (expr, field) = match source {
+                        ArgumentSource::Default(slot) => {
+                            return params.as_ref().unwrap()[*slot].default.unwrap()
+                        }
+                        ArgumentSource::Direct(i) => (&args[*i].1, None),
+                        ArgumentSource::TupleItem(i, item) => match &args[*i].1.kind {
+                            E::Tuple(items) => (&items[*item], None),
+                            _ => return (args[*i].1.span, None),
                         },
-                        ArgumentSource::RecordField(_, field) => match &expr.kind {
+                        ArgumentSource::RecordField(i, field) => match &args[*i].1.kind {
                             E::Record(_, fields) => {
-                                let value =
-                                    &fields.iter().find(|(name, _)| name == field).unwrap().1;
-                                (value.span, self.origin(value))
+                                (&fields.iter().find(|(n, _)| n == field).unwrap().1, None)
                             }
-                            _ => (expr.span, self.known_field_origin(expr, field)),
+                            _ => (&args[*i].1, Some(field)),
                         },
-                        ArgumentSource::Default(_) => unreachable!(),
                     };
-                    (span, origin)
+                    (
+                        expr.span,
+                        field.map_or_else(
+                            || self.origin(expr),
+                            |f| self.known_field_origin(expr, f),
+                        ),
+                    )
                 })
-                .collect::<Vec<_>>(),
-            None => args.iter().map(|(_, e)| (e.span, self.origin(e))).collect(),
+                .collect::<Vec<_>>();
+            self.layout()
+                .calls
+                .entry(s[0])
+                .or_default()
+                .insert(s[1], plan);
+            passed
+        } else {
+            args.iter().map(|(_, e)| (e.span, self.origin(e))).collect()
         };
         self.callback_obligations(callable, &passed)?;
         let passed = passed
@@ -486,68 +480,70 @@ impl Cx<'_> {
             .collect::<Vec<_>>();
         self.factory_result(s, callable, &passed);
         self.typed_call_effect(callable, passed, s, Some(ty.clone()));
-        if let Some(bound) = bound {
-            self.argument_orders
-                .entry(self.path.clone())
-                .or_default()
-                .entry(s[0])
-                .or_default()
-                .insert(s[1], bound.into_iter().map(|(source, _)| source).collect());
-        }
         self.call_type(&ty, &actual, s)
     }
 
-    pub(super) fn bind_arguments(
+    pub(super) fn bind_arguments<'a>(
         &mut self,
-        binding: Option<&Binding>,
-        args: &[(ArgumentKind, Range)],
+        params: Option<&[Parameter]>,
+        args: impl ExactSizeIterator<Item = (&'a ArgumentKind, Range)> + Clone,
         actual: &[Y],
         site: Range,
-    ) -> Result<Option<Vec<(ArgumentSource, Y)>>> {
-        let labels = binding.and_then(|b| b.labels.as_deref());
-        let keyword_only = binding.map_or(&[][..], |b| b.keyword_only.as_slice());
-        let defaults = binding.map_or(&[][..], |b| b.defaults.as_slice());
-        if !keyword_only.iter().any(|&keyword| keyword)
-            && defaults.iter().all(Option::is_none)
+    ) -> Result<Option<(Vec<ArgumentSource>, Vec<Y>)>> {
+        if params.is_none_or(|ps| ps.iter().all(|p| !p.keyword_only && p.default.is_none()))
             && args
-                .iter()
+                .clone()
                 .all(|(kind, _)| matches!(kind, ArgumentKind::Positional))
         {
             return Ok(None);
         }
         if args
-            .iter()
+            .clone()
             .any(|(kind, _)| matches!(kind, ArgumentKind::Unpack))
         {
             self.solve()?;
         }
-        let mut slots = vec![None; labels.map_or(0, |labels| labels.len())];
+        let count = args.len();
+        let mut slots = vec![None; params.map_or(0, <[Parameter]>::len)];
         let mut positional = 0;
         let mut named = false;
-        for (index, ((kind, span), ty)) in args.iter().zip(actual).enumerate() {
+        for (index, ((kind, span), ty)) in args.zip(actual).enumerate() {
             let ty = self.norm(ty);
+            let put_named = |slot: &mut Option<_>, label: &str, value| {
+                if slot.replace(value).is_some() {
+                    return Err(self.error(
+                        span,
+                        "type",
+                        format!("parameter {label} is supplied more than once"),
+                    ));
+                }
+                Ok(())
+            };
             let mut add_positional = |source, ty| {
                 if named {
                     return Err(self.error(
-                        *span,
+                        span,
                         "type",
                         "positional argument follows a named argument",
                     ));
                 }
-                if keyword_only.get(positional) == Some(&true) {
-                    let label = labels.unwrap()[positional].as_ref().unwrap();
+                if let Some(p) = params
+                    .and_then(|ps| ps.get(positional))
+                    .filter(|p| p.keyword_only)
+                {
+                    let label = p.label.as_ref().unwrap();
                     return Err(self.error(
-                        *span,
+                        span,
                         "type",
                         format!("argument {} requires label {label}:", positional + 1),
                     ));
                 }
-                if labels.is_none() {
+                if params.is_none() {
                     slots.push(Some((source, ty)));
                 } else if let Some(slot) = slots.get_mut(positional) {
                     *slot = Some((source, ty));
                 } else {
-                    return Err(self.error(*span, "type", "too many positional arguments"));
+                    return Err(self.error(span, "type", "too many positional arguments"));
                 }
                 positional += 1;
                 Ok(())
@@ -556,72 +552,53 @@ impl Cx<'_> {
                 ArgumentKind::Positional => add_positional(ArgumentSource::Direct(index), ty)?,
                 ArgumentKind::Named(label) => {
                     named = true;
-                    let labels = labels.ok_or_else(|| {
-                        self.error(*span, "type", "function values take positional arguments")
+                    let params = params.ok_or_else(|| {
+                        self.error(span, "type", "function values take positional arguments")
                     })?;
-                    let slot = labels
+                    let slot = params
                         .iter()
-                        .position(|name| name.as_ref() == Some(label))
+                        .position(|p| p.label.as_ref() == Some(label))
                         .ok_or_else(|| {
-                            self.error(*span, "type", format!("unknown argument label {label}:"))
+                            self.error(span, "type", format!("unknown argument label {label}:"))
                         })?;
-                    if slots[slot]
-                        .replace((ArgumentSource::Direct(index), ty))
-                        .is_some()
-                    {
-                        return Err(self.error(
-                            *span,
-                            "type",
-                            format!("parameter {label} is supplied more than once"),
-                        ));
-                    }
+                    put_named(&mut slots[slot], label, (ArgumentSource::Direct(index), ty))?;
                 }
                 ArgumentKind::Unpack => {
                     if let Y::Tuple(items) = ty {
                         for (item, ty) in items.into_iter().enumerate() {
                             add_positional(ArgumentSource::TupleItem(index, item), ty)?;
                         }
-                    } else if let Some(fields) = self.fields(&self.norm(&ty)) {
+                    } else if let Some(fields) = self.fields(&ty) {
                         named = true;
-                        let labels = labels.ok_or_else(|| {
+                        let params = params.ok_or_else(|| {
                             self.error(
-                                *span,
+                                span,
                                 "type",
                                 "record unpacking requires a function declaration",
                             )
                         })?;
                         let mut extra = fields.len();
-                        for (slot, label) in labels.iter().enumerate() {
-                            let Some(label) = label else { continue };
+                        for (slot, parameter) in params.iter().enumerate() {
+                            let Some(label) = &parameter.label else {
+                                continue;
+                            };
                             let Some(ty) = fields.get(label) else {
                                 continue;
                             };
                             extra -= 1;
-                            if slots[slot]
-                                .replace((
-                                    ArgumentSource::RecordField(index, label.clone()),
-                                    ty.clone(),
-                                ))
-                                .is_some()
-                            {
-                                return Err(self.error(
-                                    *span,
-                                    "type",
-                                    format!("parameter {label} is supplied more than once"),
-                                ));
-                            }
+                            let field = ArgumentSource::RecordField(index, label.clone());
+                            put_named(&mut slots[slot], label, (field, ty.clone()))?;
                         }
                         if extra != 0
                             && slots.iter().enumerate().any(|(slot, argument)| {
-                                argument.is_none()
-                                    && !defaults.get(slot).is_some_and(Option::is_some)
+                                argument.is_none() && params[slot].default.is_none()
                             })
                         {
-                            return Err(self.error(*span, "type", "record with extra fields must supply every remaining required parameter"));
+                            return Err(self.error(span, "type", "record with extra fields must supply every remaining required parameter"));
                         }
                     } else {
                         return Err(self.error(
-                            *span,
+                            span,
                             "type",
                             "unpacking requires a statically known tuple or record",
                         ));
@@ -636,11 +613,13 @@ impl Cx<'_> {
                 if let Some(source) = source {
                     return Ok(source);
                 }
-                if defaults.get(slot).is_some_and(Option::is_some) {
+                let param = &params.unwrap()[slot];
+                if param.default.is_some() {
                     return Ok((ArgumentSource::Default(slot), self.fresh()));
                 }
-                let parameter = labels
-                    .and_then(|labels| labels[slot].clone())
+                let parameter = param
+                    .label
+                    .clone()
                     .unwrap_or_else(|| (slot + 1).to_string());
                 Err(self.error(
                     site,
@@ -651,11 +630,11 @@ impl Cx<'_> {
             .collect::<Result<Vec<_>>>()?;
         // A trailing record may supply only extra fields. It still evaluates
         // once, but contributes no argument to the invocation.
-        let identity = bound.len() == args.len()
+        let identity = bound.len() == count
             && bound.iter().enumerate().all(
                 |(index, (source, _))| matches!(source, ArgumentSource::Direct(arg) if *arg == index),
             );
-        Ok((!identity).then_some(bound))
+        Ok((!identity).then(|| bound.into_iter().unzip()))
     }
     pub(super) fn index_type(
         &mut self,
@@ -750,6 +729,11 @@ impl Cx<'_> {
                         .fields(&ty)
                         .ok_or_else(|| self.error(s, "type", format!("{n} is not a record")))?;
                     self.unify(s, &Y::Record(fs), &anon)?;
+                    let id = match &ty {
+                        Y::Named(id, _) => Some(id.clone()),
+                        _ => None,
+                    };
+                    self.layout().records.insert(n.clone(), id);
                     ty
                 } else {
                     anon

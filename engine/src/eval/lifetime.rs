@@ -17,7 +17,6 @@ impl Drop for ScopeHeap {
         for weak in self.0.get_mut().values() {
             if let Some(frame) = weak.upgrade() {
                 frame.names.borrow_mut().clear();
-                frame.methods.borrow_mut().clear();
             }
         }
     }
@@ -62,8 +61,6 @@ impl Env {
                 .filter(|(key, _)| key.as_str() != COLLECTOR && !key.starts_with("@result/"))
                 .map(|(key, binding)| (key.clone(), binding.clone())),
         );
-        *frame.types.get_mut() = self.0.types.borrow().clone();
-        *frame.methods.get_mut() = self.0.methods.borrow().clone();
         Self(Rc::new(frame))
     }
     pub(super) fn capture(&self) -> Self {
