@@ -7,11 +7,7 @@ impl Cx<'_> {
     pub(super) fn resolve_aliases(&mut self, module: &Module) -> Result<()> {
         let mut aliases = Map::new();
         for statement in &module.body {
-            let mut st = statement;
-            if let S::Export(inner) = &st.kind {
-                st = inner;
-            }
-            if let S::Type(name, params, TypeDef::Alias(rhs)) = &st.kind {
+            if let S::Type(name, params, TypeDef::Alias(rhs)) = &statement.unexported().kind {
                 aliases.insert(name.as_str(), (params.as_slice(), rhs));
             }
         }

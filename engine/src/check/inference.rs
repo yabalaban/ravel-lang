@@ -43,13 +43,29 @@ impl Cx<'_> {
                 .unwrap_or(Y::Var(v))
         })
     }
+    // Read the substitution graph without allocating a normalized type tree.
+    fn visit_free(&self, ty: &Y, visit: &mut impl FnMut(Id)) {
+        match ty {
+            Y::Never => {}
+            Y::Var(v) => match &self.vars[*v] {
+                Some(t) => self.visit_free(t, visit),
+                None => visit(*v),
+            },
+            Y::Tuple(ts) | Y::Named(_, ts) => ts.iter().for_each(|t| self.visit_free(t, visit)),
+            Y::Record(fs) => fs.values().for_each(|t| self.visit_free(t, visit)),
+            Y::Fn(ts, out, _) => {
+                ts.iter().for_each(|t| self.visit_free(t, visit));
+                self.visit_free(out, visit);
+            }
+        }
+    }
+
     pub(super) fn free(&self, t: &Y) -> Set<Id> {
-        let mut s = Set::new();
-        self.norm(t).map_vars(&mut |v| {
-            s.insert(v);
-            Y::Var(v)
+        let mut vars = Set::new();
+        self.visit_free(t, &mut |v| {
+            vars.insert(v);
         });
-        s
+        vars
     }
     pub(super) fn unify(&mut self, span: Range, a: &Y, b: &Y) -> Result<()> {
         self.unify_inner(span, a, b, true)
@@ -60,17 +76,18 @@ impl Cx<'_> {
     fn unify_inner(&mut self, span: Range, a: &Y, b: &Y, bottom: bool) -> Result<()> {
         // A fixed result slot used by several branches may have seen only
         // diverging branches so far. A returning branch fixes its real type.
-        for (slot, other) in [(a, b), (b, a)].into_iter().filter(|_| bottom) {
-            if let Y::Var(i) = slot {
-                let result = self.norm(other);
-                if self.norm(slot) == Y::Never && !matches!(result, Y::Never | Y::Var(_)) {
-                    self.vars[*i] = Some(result);
-                    return Ok(());
+        let (left, right) = (self.norm(a), self.norm(b));
+        if bottom {
+            for (slot, current, other) in [(a, &left, &right), (b, &right, &left)] {
+                if let (Y::Var(i), Y::Never) = (slot, current) {
+                    if !matches!(other, Y::Never | Y::Var(_)) {
+                        self.vars[*i] = Some(other.clone());
+                        return Ok(());
+                    }
                 }
             }
         }
-        let a = self.norm(a);
-        let b = self.norm(b);
+        let (a, b) = (left, right);
         if matches!((&a, &b), (Y::Var(x), Y::Var(y)) if x == y) {
             return Ok(());
         }
@@ -89,7 +106,7 @@ impl Cx<'_> {
                 }
             },
             (Y::Var(v), x) | (x, Y::Var(v)) => {
-                if self.free(x).contains(v) {
+                if x.contains_type_argument(&Y::Var(*v)) {
                     return Err(self.error(span, "type", "recursive type inferred"));
                 }
                 self.vars[*v] = Some(x.clone());
@@ -184,6 +201,12 @@ impl Cx<'_> {
                 .flat_map(|r| &r.args)
                 .flat_map(|t| self.free(t)),
         );
+        // A closed signature has no starting variable from which a pending
+        // constraint could become reachable. Avoid walking all prior bindings.
+        if vars.is_empty() && self.empty.is_empty() {
+            b.vars.clear();
+            return Ok(());
+        }
         let mut env = retained
             .iter()
             .flat_map(|ty| self.free(ty))
@@ -193,34 +216,41 @@ impl Cx<'_> {
                 if i + 1 == self.scopes.len() && exclude == Some(n.as_str()) {
                     continue;
                 }
-                env.extend(self.free(&v.ty).difference(&v.vars).copied());
+                self.visit_free(&v.ty, &mut |id| {
+                    if !v.vars.contains(&id) {
+                        env.insert(id);
+                    }
+                });
             }
         }
-        // Operation constraints carry associated types that may be absent from
-        // the function's signature, e.g. the elements of an iterable.
+        // Associated types may be absent from the signature. Each pending
+        // obligation contributes one fixed set throughout this closure.
+        let pending = std::mem::take(&mut self.pending)
+            .into_iter()
+            .map(|r| {
+                let free: Set<_> = r.args.iter().flat_map(|t| self.free(t)).collect();
+                (r, free)
+            })
+            .collect::<Vec<_>>();
+        vars.retain(|v| !env.contains(v));
         loop {
             let prev = vars.len();
-            for r in &self.pending {
-                let fv: Set<_> = r.args.iter().flat_map(|t| self.free(t)).collect();
-                if fv.iter().any(|v| vars.contains(v) && !env.contains(v)) {
-                    vars.extend(fv);
+            for (_, free) in &pending {
+                if !free.is_disjoint(&vars) {
+                    vars.extend(free.difference(&env).copied());
                 }
             }
             if prev == vars.len() {
                 break;
             }
         }
-        vars.retain(|v| !env.contains(v));
-        let mut rest = vec![];
-        for r in std::mem::take(&mut self.pending) {
-            let fv: Set<_> = r.args.iter().flat_map(|t| self.free(t)).collect();
-            if !fv.is_disjoint(&vars) {
-                b.constraints.push(r);
+        for (r, free) in pending {
+            if free.is_disjoint(&vars) {
+                self.pending.push(r);
             } else {
-                rest.push(r);
+                b.constraints.push(r);
             }
         }
-        self.pending = rest;
         let empties = std::mem::take(&mut self.empty);
         for e in empties {
             if !self.free(&e.0).is_subset(&vars) {
@@ -589,7 +619,6 @@ impl Cx<'_> {
         } else {
             &[]
         };
-        let pos = pair(atom("Int"), atom("Int"));
         let valid = match &r.kind {
             Check::Required(_) => unreachable!(),
             Check::Iter(_) | Check::StorageIter | Check::Contains(_) => {
@@ -684,7 +713,7 @@ impl Cx<'_> {
             Check::Ord(_) => matches!(name, "Int" | TEXT_TYPE | "Char"),
             Check::Add => {
                 if matches!(t, Y::Tuple(_)) {
-                    self.unify(s, t, &pos)?;
+                    self.unify(s, t, &pair(atom("Int"), atom("Int")))?;
                     true
                 } else {
                     name == "Int"

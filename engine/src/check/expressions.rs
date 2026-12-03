@@ -105,9 +105,8 @@ impl Cx<'_> {
         }
         Ok(())
     }
-    pub(super) fn write(&mut self, e: &Expr) -> Result<()> {
-        self.write_target(e)
-    }
+    // The only registry of raw binding names. The checker calls this only
+    // for a bare alias declaration in the trusted runtime module.
     pub(super) fn intrinsic_signature(&mut self, n: &str, s: Range) -> Result<Y> {
         if matches!(
             n,
@@ -116,76 +115,43 @@ impl Cx<'_> {
             self.text_type(s)?;
         }
         let element = self.fresh();
-        let pos = pair(atom("Int"), atom("Int"));
+        let input = || atom(crate::PATTERN_INPUT);
+        let int = || atom("Int");
+        let text = || atom(TEXT_TYPE);
         let signature = match n {
-            "__len" => {
-                self.require(s, Check::Size, vec![element.clone()]);
-                fun(vec![element], atom("Int"))
+            "__len" | "__dense_len" => {
+                let check = if n == "__len" {
+                    Check::Size
+                } else {
+                    Check::Indices
+                };
+                self.require(s, check, vec![element.clone()]);
+                fun(vec![element], int())
             }
-            "__dense_len" => {
-                self.require(s, Check::Indices, vec![element.clone()]);
-                fun(vec![element], atom("Int"))
-            }
-
-            "__slice_text" => fun(
-                vec![atom(TEXT_TYPE), atom("Int"), atom("Int")],
-                atom(TEXT_TYPE),
-            ),
+            "__slice_text" => fun(vec![text(), int(), int()], text()),
             "__match_region" => fun(
-                vec![
-                    atom(crate::PATTERN_INPUT),
-                    pattern_driver(element.clone()),
-                    atom("Int"),
-                    atom("Int"),
-                ],
+                vec![input(), pattern_driver(element.clone()), int(), int()],
                 element,
             ),
-            "__match_step" => {
+            "__match_step" | "__recognize" => {
                 let wrapped = self.fresh();
-                fun(
-                    vec![
-                        atom(crate::PATTERN_INPUT),
-                        pattern_driver(element.clone()),
-                        atom("Int"),
-                        atom("Int"),
-                        atom("Bool"),
-                        fun(vec![element], wrapped.clone()),
-                        wrapped.clone(),
-                    ],
-                    pair(atom("Int"), wrapped),
-                )
+                let subject = if n == "__recognize" { text() } else { input() };
+                let mut args = vec![subject, pattern_driver(element.clone()), int()];
+                if n == "__match_step" {
+                    args.push(int());
+                }
+                args.extend([
+                    atom("Bool"),
+                    fun(vec![element], wrapped.clone()),
+                    wrapped.clone(),
+                ]);
+                fun(args, pair(int(), wrapped))
             }
-            "__line_bounds" | "__word_bounds" => fun(
-                vec![atom(crate::PATTERN_INPUT), atom("Int"), atom("Int")],
-                pos,
-            ),
-            "__after_literal" => fun(
-                vec![
-                    atom(crate::PATTERN_INPUT),
-                    atom("Int"),
-                    atom("Int"),
-                    atom(TEXT_TYPE),
-                ],
-                atom("Int"),
-            ),
-            "__reject_region" => fun(
-                vec![atom(crate::PATTERN_INPUT), atom("Int"), atom(TEXT_TYPE)],
-                Y::Never,
-            ),
-            "__recognize" => {
-                let wrapped = self.fresh();
-                fun(
-                    vec![
-                        atom(TEXT_TYPE),
-                        pattern_driver(element.clone()),
-                        atom("Int"),
-                        atom("Bool"),
-                        fun(vec![element], wrapped.clone()),
-                        wrapped.clone(),
-                    ],
-                    pair(atom("Int"), wrapped),
-                )
+            "__line_bounds" | "__word_bounds" => {
+                fun(vec![input(), int(), int()], pair(int(), int()))
             }
+            "__after_literal" => fun(vec![input(), int(), int(), text()], int()),
+            "__reject_region" => fun(vec![input(), int(), text()], Y::Never),
             "__cursor" => {
                 let source = self.fresh();
                 let result = self.fresh();
@@ -214,7 +180,7 @@ impl Cx<'_> {
                     atom("Unit"),
                 )
             }
-            _ => return Err(self.error(s, "type", format!("unknown primitive {n}"))),
+            _ => return Err(self.error(s, "type", format!("unknown value {n}"))),
         };
         Ok(signature)
     }

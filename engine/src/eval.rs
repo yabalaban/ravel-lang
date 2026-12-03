@@ -1,6 +1,8 @@
 use crate::{ast::*, Diagnostic, Program};
 use indexmap::IndexMap;
 use num_bigint::BigInt;
+use num_integer::Integer;
+use num_traits::Zero;
 use serde_json::{json, Value as Json};
 use std::{
     cell::RefCell,
@@ -38,6 +40,12 @@ struct Binding {
     mutable: bool,
 }
 impl Binding {
+    fn value(&self) -> Option<Value> {
+        match &*self.cell.borrow() {
+            Value::Uninitialized => None,
+            v => Some(v.clone()),
+        }
+    }
     fn vacant(mutable: bool) -> Self {
         Self {
             cell: Rc::new(RefCell::new(Value::Uninitialized)),
@@ -58,10 +66,7 @@ impl Env {
             .or_else(|| self.0.parent.as_ref()?.lookup(name))
     }
     pub fn get(&self, name: &str) -> Option<Value> {
-        self.lookup(name).and_then(|b| match &*b.cell.borrow() {
-            Value::Uninitialized => None,
-            v => Some(v.clone()),
-        })
+        self.lookup(name)?.value()
     }
     pub fn bind(&self, name: &str, value: Value, mutable: bool) {
         let binding = self
@@ -235,7 +240,10 @@ impl From<Diagnostic> for Signal {
 pub type EvalResult<T> = Result<T, Signal>;
 
 enum Observer<'a> {
-    Native(&'a dyn Fn(&crate::Span, &Env)),
+    Native(
+        &'a dyn Fn(&crate::Span, &Env),
+        BTreeMap<&'a str, BTreeMap<Range, crate::Span>>,
+    ),
     Debug(debug::Cursor<'a>),
 }
 
@@ -261,7 +269,11 @@ pub fn run_observed<'a>(
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<&'a dyn Fn(&crate::Span, &Env)>,
 ) -> Result<Json, Diagnostic> {
-    run_inner(program, resource, observer.map(Observer::Native))
+    run_inner(
+        program,
+        resource,
+        observer.map(|f| Observer::Native(f, BTreeMap::new())),
+    )
 }
 
 fn run_inner<'a>(
@@ -310,12 +322,6 @@ fn run_inner<'a>(
         exports.insert(path.clone(), published);
     }
     Ok(json!({"parts":ctx.parts}))
-}
-
-fn pattern_names(pat: &Pat) -> Vec<String> {
-    let mut names = Vec::new();
-    pat.visit_bindings(false, &mut |name, _| names.push(name.to_owned()));
-    names
 }
 
 impl<'a> Context<'a> {
@@ -392,12 +398,12 @@ impl<'a> Context<'a> {
         for stmt in stmts {
             match &stmt.unexported().kind {
                 S::Let(p, ..) | S::Expect(p, _) => {
-                    for n in pattern_names(p) {
-                        let b = env.reserve(&n, false, module);
+                    p.visit_bindings(false, &mut |n, _| {
+                        let b = env.reserve(n, false, module);
                         if !module {
-                            visible.0.names.borrow_mut().insert(n, b);
+                            visible.0.names.borrow_mut().insert(n.to_owned(), b);
                         }
-                    }
+                    });
                 }
                 S::Var(n, _, _) => {
                     let b = env.reserve(n, true, module);
@@ -429,10 +435,17 @@ impl<'a> Context<'a> {
             return Ok(());
         }
         match self.observer.as_mut() {
-            Some(Observer::Native(callback)) => callback(
-                &crate::Span::new(&self.path, &self.program.sources[&self.path], s.span),
-                env,
-            ),
+            Some(Observer::Native(callback, cache)) => {
+                // A loop may visit the same immutable source range millions of times.
+                let (path, source) = self.program.sources.get_key_value(&self.path).unwrap();
+                let spans = cache.entry(path).or_default();
+                callback(
+                    spans
+                        .entry(s.span)
+                        .or_insert_with(|| crate::Span::new(path, source, s.span)),
+                    env,
+                );
+            }
             Some(Observer::Debug(cursor)) => {
                 if let Some(stop) = cursor.before_statement(&self.path, s, env) {
                     return Err(Signal::DebugStop(stop));
@@ -474,7 +487,7 @@ impl<'a> Context<'a> {
             }
             S::Let(p, .., expr) | S::Expect(p, expr) => {
                 let v = self.eval(expr, env)?;
-                self.must_bind(p, &v, env)?;
+                self.must_bind(p, v, env)?;
             }
             S::Var(n, _, expr) => {
                 let v = self.eval(expr, env)?;
@@ -568,11 +581,14 @@ impl<'a> Context<'a> {
         }
         diagnostic.into()
     }
-    fn must_bind(&mut self, p: &Pat, v: &Value, env: &Env) -> EvalResult<()> {
-        if self.bind_pattern(p, v, env)? {
+    fn must_bind(&mut self, p: &Pat, v: Value, env: &Env) -> EvalResult<()> {
+        if let P::Name(name) = &p.kind {
+            env.bind(name, v, false);
+            Ok(())
+        } else if self.bind_pattern(p, &v, env)? {
             Ok(())
         } else {
-            Err(self.no_match(p.span, v))
+            Err(self.no_match(p.span, &v))
         }
     }
     fn bind_pattern(&mut self, p: &Pat, v: &Value, env: &Env) -> EvalResult<bool> {
@@ -605,18 +621,24 @@ impl<'a> Context<'a> {
                 }
             }
             P::List(ps, rest) => {
-                if let Value::Array(xs) = v {
-                    if xs.len() < ps.len() || (xs.len() != ps.len() && rest.is_none()) {
-                        false
-                    } else if !self.bind_all(ps, &xs[..ps.len()], env)? {
-                        false
-                    } else if let Some(r) = rest {
-                        self.bind_pattern(r, &Value::array(xs[ps.len()..].to_vec()), env)?
-                    } else {
-                        true
+                let Value::Array(xs) = v else {
+                    return Ok(false);
+                };
+                if xs.len() < ps.len()
+                    || (rest.is_none() && xs.len() != ps.len())
+                    || !self.bind_all(ps, &xs[..ps.len()], env)?
+                {
+                    return Ok(false);
+                }
+                match rest.as_deref() {
+                    None
+                    | Some(Pat {
+                        kind: P::Wildcard, ..
+                    }) => true,
+                    Some(tail) if ps.is_empty() => self.bind_pattern(tail, v, env)?,
+                    Some(tail) => {
+                        self.bind_pattern(tail, &Value::array(xs[ps.len()..].to_vec()), env)?
                     }
-                } else {
-                    false
                 }
             }
             P::Apply(n, ps) => {
@@ -679,16 +701,26 @@ impl<'a> Context<'a> {
         }
         Err(self.no_match(span, v))
     }
+    // An uninitialized lexical binding shadows a same-spelled primitive.
+    pub(crate) fn lexical(&self, n: &str, env: &Env, span: Range) -> EvalResult<Option<Value>> {
+        env.lookup(n)
+            .map(|b| self.read_binding(&b, n, span))
+            .transpose()
+    }
+    fn read_binding(&self, binding: &Binding, n: &str, span: Range) -> EvalResult<Value> {
+        binding.value().ok_or_else(|| self.uninitialized(n, span))
+    }
+    fn uninitialized(&self, n: &str, span: Range) -> Signal {
+        self.error(span, "requirement", format!("binding {n} is uninitialized"))
+            .into()
+    }
     fn name(&self, n: &str, env: &Env, span: Range) -> EvalResult<Value> {
-        env.get(n)
+        self.lexical(n, env, span)?
             .or_else(|| {
-                (crate::runtime_module(&self.path) && crate::builtins::primitive(n))
+                (crate::runtime_module(&self.path) && n.starts_with("__"))
                     .then(|| Value::Primitive(n.to_owned()))
             })
-            .ok_or_else(|| {
-                self.error(span, "requirement", format!("binding {n} is uninitialized"))
-                    .into()
-            })
+            .ok_or_else(|| self.uninitialized(n, span))
     }
     pub fn call(&mut self, fun: Value, args: Vec<Value>, site: Range) -> EvalResult<Value> {
         match fun {
@@ -703,7 +735,9 @@ impl<'a> Context<'a> {
             Value::Primitive(name) => crate::builtins::invoke(self, &name, args, site),
             Value::Mutator(bound) => self.mutate_bound(&bound, args, site),
             Value::Method(method) => {
-                let mut bound = vec![method.receiver.clone()];
+                let mut bound =
+                    Vec::with_capacity(1 + method.plan.as_ref().map_or(args.len(), Vec::len));
+                bound.push(method.receiver.clone());
                 match &method.plan {
                     Some(plan) => bound.extend(self.arrange_arguments(
                         &method.function,
@@ -722,7 +756,7 @@ impl<'a> Context<'a> {
                 let result = (|| match &f.body {
                     FunctionBody::Lambda(params, body) if params.len() == args.len() => {
                         for (param, arg) in params.iter().zip(args) {
-                            self.must_bind(&param.pattern, &arg, &scope)?;
+                            self.must_bind(&param.pattern, arg, &scope)?;
                         }
                         self.scoped(body, &scope)
                     }
@@ -945,7 +979,7 @@ impl<'a> Context<'a> {
                 self.binary("+", a[1].clone(), b[1].clone(), span)?,
             ]),
             ("div" | "%", Int(x), Int(y)) => {
-                if *y == BigInt::from(0) {
+                if y.is_zero() {
                     return Err(self
                         .error(
                             span,
@@ -954,16 +988,11 @@ impl<'a> Context<'a> {
                         )
                         .into());
                 }
-                let (mut q, mut r) = (x / y, x % y);
-                if r != BigInt::from(0) && (r.sign() != y.sign()) {
-                    q -= 1;
-                    r += y;
-                }
-                if op == "div" {
-                    Int(q)
+                Int(if op == "div" {
+                    x.div_floor(y)
                 } else {
-                    Int(r)
-                }
+                    x.mod_floor(y)
+                })
             }
             ("<" | "<=" | ">" | ">=", Record(..) | Variant(..), _) if a.as_text().is_none() => {
                 let (receiver, other) = if matches!(op, ">" | "<=") {
@@ -1037,17 +1066,8 @@ impl<'a> Context<'a> {
     fn iter(&self, v: Value, site: Range) -> EvalResult<Box<dyn Iterator<Item = Value>>> {
         // Owning the original value preserves copy-on-write snapshots without
         // copying the collection or allocating the elements of a range.
-        Ok(match v {
-            Value::Array(xs) => Box::new((0..xs.len()).map(move |i| xs[i].clone())),
-            Value::OrderedMap(xs) => Box::new((0..xs.len()).map(move |i| {
-                let (k, v) = xs.get_index(i).unwrap();
-                Value::Tuple(vec![k.clone(), v.clone()])
-            })),
-            v => {
-                let (text, _) = v
-                    .as_text()
-                    .ok_or_else(|| self.error(site, "type", "expected iterable value"))?;
-                let text = Rc::clone(text);
+        Ok(match (v.packed_sequence().map(|s| s.bytes.clone()), v) {
+            (Some(text), _) => {
                 let mut byte = 0;
                 Box::new(std::iter::from_fn(move || {
                     let ch = text[byte..].chars().next()?;
@@ -1055,6 +1075,12 @@ impl<'a> Context<'a> {
                     Some(Value::Char(ch))
                 }))
             }
+            (_, Value::Array(xs)) => Box::new((0..xs.len()).map(move |i| xs[i].clone())),
+            (_, Value::OrderedMap(xs)) => Box::new((0..xs.len()).map(move |i| {
+                let (k, v) = xs.get_index(i).unwrap();
+                Value::Tuple(vec![k.clone(), v.clone()])
+            })),
+            _ => return Err(self.error(site, "type", "expected iterable value").into()),
         })
     }
 }

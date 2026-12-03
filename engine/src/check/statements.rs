@@ -659,7 +659,7 @@ impl Cx<'_> {
                             && crate::runtime_module(&self.path)
                             && matches!(p.kind, P::Name(_))
                             && self.find(n).is_none()
-                            && crate::builtins::primitive(n) =>
+                            && n.starts_with("__") =>
                     {
                         Some(n.clone())
                     }
@@ -751,7 +751,7 @@ impl Cx<'_> {
                     }
                     _ => self.expr(place)?,
                 };
-                self.write(place)?;
+                self.write_target(place)?;
                 let v = self.expr(e)?;
                 if op == UPDATE {
                     self.unify(s, &v, &fun(vec![t.clone()], t))?;

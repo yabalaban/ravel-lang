@@ -32,28 +32,27 @@ impl<'a> Context<'a> {
         })
     }
     fn storage_index(&self, base: &Value, key: &Value, site: Range) -> EvalResult<Option<Value>> {
-        Ok(match base {
-            Value::OrderedMap(m) => m.get(key).cloned(),
-            Value::Array(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
-            Value::Tuple(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
-            base => {
-                let (s, _) = base.as_text().ok_or_else(|| {
-                    self.error(site, "type", "value does not support subscripting")
-                })?;
+        Ok(match (base, base.packed_sequence()) {
+            (_, Some(s)) => {
                 let Value::Int(i) = key else {
                     return Err(self.error(site, "type", "index must be Int").into());
                 };
                 let ch = usize::try_from(i)
                     .ok()
-                    .and_then(|n| s.chars().nth(n))
+                    .and_then(|n| s.offset(n))
+                    .and_then(|byte| s.bytes[byte..].chars().next())
                     .ok_or_else(|| {
-                        self.error(
-                            site,
-                            "bounds",
-                            format!("index {i} outside 0..{}", s.chars().count()),
-                        )
+                        self.error(site, "bounds", format!("index {i} outside 0..{}", s.len()))
                     })?;
                 Some(Value::Char(ch))
+            }
+            (Value::OrderedMap(m), _) => m.get(key).cloned(),
+            (Value::Array(xs), _) => Some(xs[self.index(key, xs.len(), site)?].clone()),
+            (Value::Tuple(xs), _) => Some(xs[self.index(key, xs.len(), site)?].clone()),
+            _ => {
+                return Err(self
+                    .error(site, "type", "value does not support subscripting")
+                    .into())
             }
         })
     }
@@ -94,13 +93,13 @@ impl<'a> Context<'a> {
         let site = target.span;
         match &target.kind {
             E::Name(n) => {
-                let root = env.lookup(n).ok_or_else(|| {
-                    self.error(site, "requirement", format!("binding {n} is uninitialized"))
-                })?;
+                let root = env.lookup(n).ok_or_else(|| self.uninitialized(n, site))?;
                 if !root.mutable {
                     return Err(self.error(site, "type", format!("{n} is immutable")).into());
                 }
-                let value = read.then(|| root.cell.borrow().clone());
+                let value = read
+                    .then(|| self.read_binding(&root, n, site))
+                    .transpose()?;
                 Ok((
                     Place {
                         root,
@@ -198,7 +197,7 @@ impl<'a> Context<'a> {
         let v = self.eval(rhs, env)?;
         if op == APPEND {
             self.edit_place(&p, false, target.span, |ctx, slot| {
-                crate::builtins::mutate(ctx, "__push", slot, vec![v], target.span)
+                crate::builtins::mutate(ctx, "push", slot, vec![v], target.span)
             })?;
             return Ok(());
         }
@@ -372,12 +371,14 @@ impl<'a> Context<'a> {
         let fun = env.method(selected);
         let mutator = crate::builtins::writable_method(selected)
             && fun.as_ref().is_some_and(|v| is_mutator(v, method));
-        let mut root = target;
-        while let E::Field(next, _) | E::Index(next, ..) = &root.kind {
-            root = next;
-        }
-        let writable = matches!(&root.kind,E::Name(n) if env.lookup(n).is_some_and(|b|b.mutable));
-        let (place, value) = if mutator && writable {
+        let writable = || {
+            let mut root = target;
+            while let E::Field(next, _) | E::Index(next, ..) = &root.kind {
+                root = next;
+            }
+            matches!(&root.kind,E::Name(n) if env.lookup(n).is_some_and(|b|b.mutable))
+        };
+        let (place, value) = if mutator && writable() {
             let (place, v) = self.prepare(target, env, true)?;
             (Some(place), v.expect("read receiver"))
         } else {

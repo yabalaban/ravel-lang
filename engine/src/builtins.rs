@@ -14,37 +14,6 @@ pub(crate) fn writable_method(name: &str) -> bool {
     matches!(spelling, "push" | "pop_last" | "add" | "remove")
 }
 
-pub fn primitive(name: &str) -> bool {
-    matches!(
-        name,
-        "__len"
-            | "__dense_len"
-            | "__recognize"
-            | "__match_region"
-            | "__match_step"
-            | "__line_bounds"
-            | "__word_bounds"
-            | "__after_literal"
-            | "__reject_region"
-            | "__cursor"
-            | "__fail"
-            | "__push"
-            | "__pop_last"
-            | "__add"
-            | "__remove"
-            | "__slice_text"
-    )
-}
-
-fn size(value: &Value) -> Option<BigInt> {
-    let length = match value {
-        Value::Array(items) => items.len(),
-        Value::OrderedMap(entries) => entries.len(),
-        v => v.as_text()?.0.chars().count(),
-    };
-    Some(length.into())
-}
-
 pub fn contains(collection: &Value, needle: &Value) -> Option<bool> {
     Some(match collection {
         Value::Array(items) => items.contains(needle),
@@ -63,17 +32,6 @@ pub fn invoke(
     site: Range,
 ) -> EvalResult<Value> {
     use Value as V;
-    if matches!(
-        name,
-        "__match_region"
-            | "__match_step"
-            | "__line_bounds"
-            | "__word_bounds"
-            | "__after_literal"
-            | "__reject_region"
-    ) {
-        return crate::grammar::cursor_operation(ctx, name, &args, site);
-    }
     match (name, args.as_slice()) {
         ("__recognize", [subject, driver, V::Int(pos), V::Bool(whole), some, none]) => {
             let (text, origin) = subject
@@ -85,14 +43,14 @@ pub fn invoke(
                 Some(value) => ctx.call(some.clone(), vec![value], site)?,
                 None => none.clone(),
             };
-            return Ok(V::Tuple(vec![V::Int(next.into()), wrapped]));
+            Ok(V::Tuple(vec![V::Int(next.into()), wrapped]))
         }
         ("__cursor", [domain, some, none]) => {
-            return ctx.storage_cursor(domain.clone(), some.clone(), none.clone(), site)
+            ctx.storage_cursor(domain.clone(), some.clone(), none.clone(), site)
         }
         ("__slice_text", [value, V::Int(start), V::Int(end)]) => {
-            let (text, origin) = value
-                .as_text()
+            let text = value
+                .packed_text()
                 .ok_or_else(|| ctx.error(site, "type", "slice requires Text"))?;
             let bounds = || {
                 ctx.error(
@@ -100,93 +58,92 @@ pub fn invoke(
                     "bounds",
                     format!(
                         "invalid scalar slice {start}..{end} for text of length {}",
-                        text.chars().count()
+                        text.len()
                     ),
                 )
             };
-            let first = usize::try_from(start).map_err(|_| bounds())?;
-            let last = usize::try_from(end).map_err(|_| bounds())?;
-            if last < first {
+            if start > end {
                 return Err(bounds().into());
             }
-            let mut offsets = text
-                .char_indices()
-                .map(|(i, _)| i)
-                .chain(std::iter::once(text.len()));
-            let lo = offsets.nth(first).ok_or_else(bounds)?;
-            let hi = if first == last {
-                lo
-            } else {
-                offsets.nth(last - first - 1).ok_or_else(bounds)?
+            let offset = |index: &BigInt| {
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|i| text.offset(i))
+                    .ok_or_else(bounds)
             };
-            return Ok(V::text(
-                Rc::from(&text[lo..hi]),
-                origin.map(|o| o.shift(lo)),
-            ));
+            let (lo, hi) = (offset(start)?, offset(end)?);
+            Ok(V::text(
+                Rc::from(&text.bytes[lo..hi]),
+                text.origin.as_ref().map(|o| o.shift(lo)),
+            ))
         }
         ("__fail", [value]) => {
             let (msg, _) = value
                 .as_text()
                 .ok_or_else(|| ctx.error(site, "type", "fail requires Text"))?;
-            return Err(ctx.error(site, "requirement", msg.as_ref()).into());
+            Err(ctx.error(site, "requirement", msg.as_ref()).into())
         }
         ("__len" | "__dense_len", [v]) => {
-            if let Some(n) = size(v) {
-                return Ok(V::Int(n));
-            }
+            let n = match (v, v.packed_sequence()) {
+                (_, Some(text)) => text.len(),
+                (V::Array(items), _) => items.len(),
+                (V::OrderedMap(entries), _) => entries.len(),
+                _ => {
+                    return Err(ctx
+                        .error(site, "type", format!("invalid arguments to {name}"))
+                        .into())
+                }
+            };
+            Ok(V::Int(n.into()))
         }
-        _ => {}
+        (_, [V::PatternInput(_), ..]) => crate::grammar::cursor_operation(ctx, name, &args, site),
+        _ => Err(ctx
+            .error(site, "type", format!("invalid arguments to {name}"))
+            .into()),
     }
-    Err(ctx
-        .error(site, "type", format!("invalid arguments to {name}"))
-        .into())
 }
 
 pub fn mutate(
     ctx: &mut Context<'_>,
     name: &str,
     receiver: &mut Value,
-    args: Vec<Value>,
+    mut args: Vec<Value>,
     site: Range,
 ) -> EvalResult<Value> {
-    match (name, receiver, args.as_slice()) {
-        ("push" | "__push", Value::Array(items), [value]) => {
-            Rc::make_mut(items).push(value.clone());
-            Ok(Value::Unit)
-        }
-        ("pop_last" | "__pop_last", Value::Array(items), []) => {
-            Rc::make_mut(items).pop().ok_or_else(|| {
-                ctx.error(site, "bounds", "cannot pop the last item of an empty list")
-                    .into()
-            })
-        }
-        ("remove" | "__remove", Value::OrderedMap(items), [key]) => {
-            let index = items.get_index_of(key);
-            Ok(Value::Bool(
-                index
-                    .and_then(|i| Rc::make_mut(items).shift_remove_index(i))
-                    .is_some(),
-            ))
-        }
-        ("add" | "__add" | "remove" | "__remove", Value::Record(Some(id), fields), [key])
-            if id == crate::SET_TYPE =>
-        {
-            let Some(Value::OrderedMap(entries)) = fields.get_mut("entries") else {
+    // Sets and maps share ordered deletion. Do not detach on a miss.
+    let set = matches!(receiver, Value::Record(Some(id), _) if id == crate::SET_TYPE);
+    let storage = match receiver {
+        Value::Record(_, fields) if set && matches!(name, "add" | "remove") => {
+            let Some(entries @ Value::OrderedMap(_)) = fields.get_mut("entries") else {
                 return Err(ctx
                     .error(site, "type", "invalid Set backing storage")
                     .into());
             };
-            if matches!(name, "add" | "__add") {
-                if !entries.contains_key(key) {
-                    Rc::make_mut(entries).insert(key.clone(), Value::Unit);
-                }
-                Ok(Value::Unit)
-            } else {
-                let index = entries.get_index_of(key);
-                Ok(Value::Bool(index.is_some_and(|i| {
-                    Rc::make_mut(entries).shift_remove_index(i).is_some()
-                })))
+            entries
+        }
+        _ => receiver,
+    };
+    match (name, storage, args.len()) {
+        ("push", Value::Array(items), 1) => {
+            Rc::make_mut(items).push(args.pop().unwrap());
+            Ok(Value::Unit)
+        }
+        ("pop_last", Value::Array(items), 0) => Rc::make_mut(items).pop().ok_or_else(|| {
+            ctx.error(site, "bounds", "cannot pop the last item of an empty list")
+                .into()
+        }),
+        ("remove", Value::OrderedMap(items), 1) => {
+            let index = items.get_index_of(&args[0]);
+            Ok(Value::Bool(index.is_some_and(|i| {
+                Rc::make_mut(items).shift_remove_index(i).is_some()
+            })))
+        }
+        ("add", Value::OrderedMap(items), 1) if set => {
+            let key = args.pop().unwrap();
+            if !items.contains_key(&key) {
+                Rc::make_mut(items).insert(key, Value::Unit);
             }
+            Ok(Value::Unit)
         }
         _ => Err(ctx
             .error(

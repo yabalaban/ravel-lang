@@ -243,8 +243,8 @@ fn bundle_error(path: &str, message: impl Into<String>) -> Diagnostic {
     }
 }
 
-fn normalize(files: &Files, library: bool) -> Result<Files, Diagnostic> {
-    let mut result = Files::new();
+fn normalize(files: &Files, library: bool) -> Result<BTreeMap<String, &str>, Diagnostic> {
+    let mut result = BTreeMap::new();
     for (raw, source) in files {
         let path = canonical(raw).map_err(|e| bundle_error(raw, e))?;
         if library != path.starts_with("std/") {
@@ -253,7 +253,7 @@ fn normalize(files: &Files, library: bool) -> Result<Files, Diagnostic> {
                 "standard library sources must come from the library bundle",
             ));
         }
-        if result.insert(path.clone(), source.clone()).is_some() {
+        if result.insert(path.clone(), source.as_str()).is_some() {
             return Err(bundle_error(
                 raw,
                 format!("duplicate canonical path {path}"),
@@ -274,7 +274,8 @@ pub fn compile_bundle(
         project
             .get(path)
             .or_else(|| library.get(path))
-            .cloned()
+            .copied()
+            .map(str::to_owned)
             .ok_or_else(|| format!("missing module {path}"))
     })
 }

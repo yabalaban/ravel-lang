@@ -530,12 +530,7 @@ impl Parser {
                 }
             }
         } else if let Some(delimiter) = (name == "sum").then(|| self.sum_query_ahead()).flatten() {
-            let boundary = self.tokens[delimiter].span[0];
-            let original = std::mem::replace(&mut self.tokens[delimiter].kind, Kind::End);
-            let term = self.expr();
-            let delimiter = self.tokens.partition_point(|token| token.span[0] < boundary);
-            self.tokens[delimiter].kind = original;
-            let term = term?;
+            let term = self.expr_before(delimiter)?;
             self.need("for")?;
             let pat = self.pattern()?;
             self.need("in")?;

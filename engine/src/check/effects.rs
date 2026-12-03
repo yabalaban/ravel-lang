@@ -222,54 +222,37 @@ impl Cx<'_> {
     pub(super) fn link_witness_effect(
         &mut self,
         id: Id,
-        callee: Option<Id>,
-        arity: usize,
-        site: Range,
-    ) {
-        if self.effects[id]
-            .calls
-            .iter()
-            .any(|call| call.callee == callee)
-        {
-            return;
-        }
-        while self.effects[id].params.len() < arity {
-            let slot = self.effects[id].params.len();
-            self.parameter_effect(id, slot);
-        }
-        let arguments = self.effects[id].params.clone();
-        let outer = self.current.replace(id);
-        self.call_effect(callee, arguments, site);
-        self.current = outer;
-    }
-
-    pub(super) fn link_method_witness_effect(
-        &mut self,
-        id: Id,
-        binding: &Binding,
+        binding: Option<&Binding>,
         arity: usize,
         plan: Option<&[crate::ArgumentSource]>,
         site: Range,
     ) {
-        let Some(plan) = plan else {
-            self.link_witness_effect(id, binding.effect, arity, site);
-            return;
-        };
+        let callee = binding.and_then(|b| b.effect);
         while self.effects[id].params.len() < arity {
             let slot = self.effects[id].params.len();
             self.parameter_effect(id, slot);
         }
         let params = &self.effects[id].params;
-        let mut arguments = vec![params[0]];
-        arguments.extend(plan.iter().map(|source| match source {
-            crate::ArgumentSource::Direct(index) => params[index + 1],
-            crate::ArgumentSource::Default(slot) => {
-                binding.defaults[*slot].and_then(|(_, origin)| origin)
-            }
-            _ => unreachable!("structural calls have no unpacked slots"),
-        }));
+        let arguments = if let Some(plan) = plan {
+            let mut args = vec![params[0]];
+            args.extend(plan.iter().map(|source| match source {
+                crate::ArgumentSource::Direct(index) => params[index + 1],
+                crate::ArgumentSource::Default(slot) => binding?.defaults[*slot]?.1,
+                _ => unreachable!("structural calls have no unpacked slots"),
+            }));
+            args
+        } else {
+            params.clone()
+        };
+        if self.effects[id]
+            .calls
+            .iter()
+            .any(|c| c.callee == callee && c.arguments == arguments)
+        {
+            return;
+        }
         let outer = self.current.replace(id);
-        self.call_effect(binding.effect, arguments, site);
+        self.call_effect(callee, arguments, site);
         self.current = outer;
     }
 

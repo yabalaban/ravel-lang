@@ -126,11 +126,7 @@ impl Cx<'_> {
                         .collect::<Result<_>>()?;
                     let result = self.translate(result, Some(&types))?;
                     let local = self.p.modules[&self.path].body.iter().any(|stmt| {
-                        let kind = if let S::Export(inner) = &stmt.kind {
-                            &inner.kind
-                        } else {
-                            &stmt.kind
-                        };
+                        let kind = &stmt.unexported().kind;
                         matches!(kind, S::Fn { name, extension: true, .. } if name == method)
                     });
                     let fallback = if local {
@@ -589,7 +585,7 @@ impl Cx<'_> {
                     "callable fields take positional arguments",
                 ));
             }
-            self.link_witness_effect(effect, None, op.labels.len() + 1, req.span);
+            self.link_witness_effect(effect, None, op.labels.len() + 1, None, req.span);
             self.unify(req.span, &field, required)?;
             let owner = if matches!(receiver, Y::Record(_)) { crate::ANONYMOUS_FIELD_WITNESS } else { owner };
             self.witnesses.entry(key).or_default().entry(req.access.clone()).or_default()
@@ -719,9 +715,9 @@ impl Cx<'_> {
                 .map(|(source, _)| source)
                 .collect::<Vec<_>>()
         });
-        self.link_method_witness_effect(
+        self.link_witness_effect(
             effect,
-            &b,
+            Some(&b),
             op.labels.len() + 1,
             arguments.as_deref(),
             req.span,

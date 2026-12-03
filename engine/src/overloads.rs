@@ -64,11 +64,7 @@ pub(crate) fn belongs_to(method: &str, owner: &str) -> bool {
 pub(crate) fn qualify_methods(module: &mut Module, path: &str) -> Result<(), (Range, String)> {
     let mut owners = BTreeSet::new();
     for stmt in &module.body {
-        let decl = if let S::Export(inner) = &stmt.kind {
-            &inner.kind
-        } else {
-            &stmt.kind
-        };
+        let decl = &stmt.unexported().kind;
         // A transparent alias shares its target's identity. Only nominal declarations own methods.
         if let S::Type(name, _, def) = decl {
             if !matches!(def, TypeDef::Alias(_)) {
