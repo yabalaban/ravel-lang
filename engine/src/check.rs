@@ -93,9 +93,7 @@ enum Check {
     Field(String),
     WritableField(String),
     Member(String, Box<Binding>),
-    KeyedStorage,
     Size,
-    Indices,
     WritableIndex(Id),
 }
 #[derive(Clone, Debug)]
@@ -131,7 +129,7 @@ struct Binding {
     matcher: bool,
     mutator: bool,
     method_target: Option<(String, String)>,
-    intrinsic: Option<String>,
+    intrinsic: Option<crate::Intrinsic>,
 }
 impl Binding {
     fn new(ty: Y) -> Self {
@@ -271,9 +269,19 @@ pub(crate) fn check(program: &mut Program) -> Result<()> {
         .decls
         .iter()
         .filter_map(|(id, decl)| {
-            decl.field_owner
-                .as_ref()
-                .map(|owner| (id.clone(), owner.clone()))
+            decl.field_owner.as_ref().map(|owner| {
+                (
+                    id.clone(),
+                    crate::PrivateRecord {
+                        owner: owner.clone(),
+                        single_field: decl
+                            .fields
+                            .as_ref()
+                            .filter(|fs| fs.len() == 1)
+                            .and_then(|fs| fs.keys().next().cloned()),
+                    },
+                )
+            })
         })
         .collect();
     let prelude = cx.exports[crate::PRELUDE_PATH]
@@ -324,7 +332,7 @@ impl Cx<'_> {
                 if decl.host_visible
                     && decl.field_owner.is_some()
                     && fields.len() == 1
-                    && fields.get("run") == Some(&pattern_driver(Y::Var(*item)))
+                    && fields.values().next() == Some(&pattern_driver(Y::Var(*item)))
                 {
                     return Ok(());
                 }
@@ -336,13 +344,13 @@ impl Cx<'_> {
             // The defining module checks the field signature once its imports resolve.
             return Ok(());
         }
-        Err(self.error(site, "type", "expected exported Pattern<T> with a private run: fn(PatternInput, Int, Int) -> (Int, T) field"))
+        Err(self.error(site, "type", "expected exported Pattern<T> with a single private fn(PatternInput, Int, Int) -> (Int, T) field"))
     }
     fn text_type(&self, site: Range) -> Result<Y> {
         if let Some(decl) = self.decls.get(TEXT_TYPE) {
             if decl.host_visible && decl.field_owner.is_some() && decl.vars.is_empty() {
                 if let Some(fields) = &decl.fields {
-                    if fields.len() == 1 && fields.get("scalars") == Some(&list(atom("Char"))) {
+                    if fields.len() == 1 && fields.values().next() == Some(&list(atom("Char"))) {
                         return Ok(atom(TEXT_TYPE));
                     }
                 }
@@ -355,7 +363,7 @@ impl Cx<'_> {
         Err(self.error(
             site,
             "type",
-            "expected std/text/text.rl to export type Text = opaque { scalars: Array<Char> }",
+            "expected std/text/text.rl to export opaque Text with a single Array<Char> field",
         ))
     }
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {

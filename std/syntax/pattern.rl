@@ -1,5 +1,6 @@
+import { Text, scalars } from "../text/text.rl"
 import { pattern_rules, text_pattern } from "./fragments.rl"
-import { PatternInput, recognize, match_step, after_literal, line_bounds, reject_region, match_region, word_bounds } from "../runtime/intrinsics.rl"
+import { PatternInput, recognize, match_step, after_literal, split_region, reject_region, match_region } from "../runtime/intrinsics.rl"
 import { Option, unwrap } from "../option.rl"
 import { fail } from "../failure.rl"
 
@@ -7,6 +8,8 @@ import { fail } from "../failure.rl"
 // The cursor carries the bounds and input origin used in failure diagnostics.
 export type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }
 export syntax pattern { rules=pattern_rules => rules; }
+
+export let chars = pattern { t=rest => scalars(t); }
 
 fn make_pattern(_ run: readonly fn(PatternInput, Int, Int) -> (Int, _)) {
     Pattern { run: run }
@@ -61,26 +64,31 @@ export syntax sep(delimiter) {
     };
 }
 
+// Keep bare carriage returns as data. Only a CR adjacent to LF is stripped.
+let empty = ""
+let lf = "\n"
+let cr = "\r"
+let spaces = " \t"
+fn line_bounds(_ input, _ start, _ end) {
+    split_region(input, start, end, empty, lf, cr)
+}
+
 fn skip_blank_lines(_ input, _ start, _ end) {
     var pos = start
     while pos < end {
-        let (body, next) = line_bounds(input, pos, end)
+        let (_, body, next) = line_bounds(input, pos, end)
         if body != pos { break }
         pos = next
     }
     pos
 }
 
-fn region(_ input, _ start, _ end, _ sections) {
-    if not sections {
-        let (body, next) = line_bounds(input, start, end)
-        return (start, body, next)
-    }
+fn section_bounds(_ input, _ start, _ end) {
     let first = skip_blank_lines(input, start, end)
     var pos = first
     var last = first
     while pos < end {
-        let (body, next) = line_bounds(input, pos, end)
+        let (_, body, next) = line_bounds(input, pos, end)
         if body == pos { break }
         last = body
         pos = next
@@ -88,22 +96,22 @@ fn region(_ input, _ start, _ end, _ sections) {
     (first, last, skip_blank_lines(input, pos, end))
 }
 
-fn single_region(_ rule: Pattern<_>, _ sections) {
+fn single_region(_ rule: Pattern<_>, _ bounds: readonly fn(PatternInput, Int, Int) -> (Int, Int, Int), _ expected) {
     make_pattern({ (input, start, end) =>
-        let (first, last, next) = region(input, start, end, sections)
+        let (first, last, next) = bounds(input, start, end)
         if first == end {
-            reject_region(input, end, if sections { "nonempty section" } else { "line" })
+            reject_region(input, end, expected)
         }
         (next, match_region(input, rule.run, first, last))
     })
 }
 
-fn all_regions(_ rule: Pattern<_>, _ sections) {
+fn all_regions(_ rule: Pattern<_>, _ bounds: readonly fn(PatternInput, Int, Int) -> (Int, Int, Int)) {
     make_pattern({ (input, start, end) =>
         var pos = start
         let values = collect {
             while pos < end {
-                let (first, last, next) = region(input, pos, end, sections)
+                let (first, last, next) = bounds(input, pos, end)
                 pos = next
                 if first == end { break }
                 yield match_region(input, rule.run, first, last)
@@ -113,23 +121,26 @@ fn all_regions(_ rule: Pattern<_>, _ sections) {
     })
 }
 
-export syntax line { rule=text_pattern => single_region(rule, false); }
-export syntax lines { rule=text_pattern => all_regions(rule, false); }
-export syntax section { rule=text_pattern => single_region(rule, true); }
-export syntax sections { rule=text_pattern => all_regions(rule, true); }
+export syntax line { rule=text_pattern => single_region(rule, line_bounds, "line"); }
+export syntax lines { rule=text_pattern => all_regions(rule, line_bounds); }
+export syntax section { rule=text_pattern => single_region(rule, section_bounds, "nonempty section"); }
+export syntax sections { rule=text_pattern => all_regions(rule, section_bounds); }
 
-export syntax words {
-    rule=text_pattern => make_pattern({ (input, start, end) =>
-        let (body, next) = line_bounds(input, start, end)
+// A project syntax form can reuse the bounded, origin-preserving tokenizer.
+export fn words_by(_ delimiters: Text, _ rule: Pattern<_>) {
+    make_pattern({ (input, start, end) =>
+        let (_, body, next) = line_bounds(input, start, end)
         var pos = start
         let values = collect {
             while pos < body {
-                let (first, last) = word_bounds(input, pos, body)
+                let (first, last, after) = split_region(input, pos, body, delimiters, delimiters, empty)
                 if first == last { break }
                 yield match_region(input, rule.run, first, last)
-                pos = last
+                pos = after
             }
         }
         (next, values)
-    });
+    })
 }
+
+export syntax words { rule=text_pattern => words_by(spaces, rule); }

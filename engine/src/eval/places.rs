@@ -1,6 +1,7 @@
 use super::*;
 
-enum Segment {
+#[derive(Clone)]
+pub(super) enum Segment {
     Field(String),
     Key(Value, Option<Value>),
     Custom {
@@ -17,8 +18,37 @@ struct Place {
 
 pub struct BoundMutation {
     place: Place,
-    method: String,
+    pub(super) function: Value,
     immediate: bool,
+    // Structural getter and setter witnesses belong to the selection site.
+    witness_module: Option<String>,
+}
+
+impl Binding {
+    // Project a writable receiver without cloning the containing collection.
+    // Structural subscripts use updated() at the call boundary and never
+    // reach this path. Reading a binding must not run user code (debugger).
+    pub(super) fn projected<'v>(&'v self, root: &'v Value) -> &'v Value {
+        let Some(steps) = &self.projection else {
+            return root;
+        };
+        let mut value = root;
+        for step in steps.iter() {
+            let next = match (step, value) {
+                (Segment::Field(name), Value::Record(_, fs)) => fs.get(name),
+                (Segment::Key(key, seed), Value::OrderedMap(m)) => m.get(key).or(seed.as_ref()),
+                (Segment::Key(Value::Int(i), _), Value::Array(xs)) => {
+                    usize::try_from(i).ok().and_then(|i| xs.get(i))
+                }
+                _ => None,
+            };
+            let Some(next) = next else {
+                return &Value::Uninitialized;
+            };
+            value = next;
+        }
+        value
+    }
 }
 
 impl<'a> Context<'a> {
@@ -72,11 +102,7 @@ impl<'a> Context<'a> {
         if !defaulted {
             return Ok(Some(value));
         }
-        match value {
-            Value::Variant(_, tag, mut args) if tag == "Some" && args.len() == 1 => Ok(args.pop()),
-            Value::Variant(_, tag, args) if tag == "None" && args.is_empty() => Ok(None),
-            _ => Err(self.error(site, "type", "lookup must return Option").into()),
-        }
+        value.into_option(self, "lookup", site)
     }
     pub(super) fn missing_key(&self, key: &Value, site: Range) -> Signal {
         self.error(site, "key", format!("missing map key {key:?}"))
@@ -93,20 +119,19 @@ impl<'a> Context<'a> {
         let site = target.span;
         match &target.kind {
             E::Name(n) => {
-                let root = env.lookup(n).ok_or_else(|| self.uninitialized(n, site))?;
+                let mut root = env.lookup(n).ok_or_else(|| self.uninitialized(n, site))?;
                 if !root.mutable {
                     return Err(self.error(site, "type", format!("{n} is immutable")).into());
                 }
                 let value = read
                     .then(|| self.read_binding(&root, n, site))
                     .transpose()?;
-                Ok((
-                    Place {
-                        root,
-                        steps: vec![],
-                    },
-                    value,
-                ))
+                let steps = root
+                    .projection
+                    .take()
+                    .map(Rc::unwrap_or_clone)
+                    .unwrap_or_default();
+                Ok((Place { root, steps }, value))
             }
             E::Field(base, name) => {
                 let (mut place, base) = self.prepare(base, env, true)?;
@@ -171,7 +196,7 @@ impl<'a> Context<'a> {
         let mut value = base;
         for st in steps {
             value = match (st, value) {
-                (Segment::Field(name), Value::Record(_, fs)) => fs
+                (Segment::Field(name), Value::Record(_, fs)) => Rc::make_mut(fs)
                     .get_mut(name)
                     .ok_or_else(|| self.error(site, "type", format!("missing field {name}")))?,
                 (Segment::Key(k, seed), Value::OrderedMap(m)) => Rc::make_mut(m)
@@ -197,7 +222,7 @@ impl<'a> Context<'a> {
         let v = self.eval(rhs, env)?;
         if op == APPEND {
             self.edit_place(&p, false, target.span, |ctx, slot| {
-                crate::builtins::mutate(ctx, "push", slot, vec![v], target.span)
+                crate::builtins::mutate(ctx, crate::Intrinsic::Push, slot, vec![v], target.span)
             })?;
             return Ok(());
         }
@@ -302,8 +327,12 @@ impl<'a> Context<'a> {
         let Value::Record(id, fs) = value else {
             return None;
         };
-        let owner = id.as_ref().and_then(|id| self.program.private_records.get(id));
-        owner.is_none_or(|owner| *owner == self.path).then_some(fs)
+        let owner = id
+            .as_ref()
+            .and_then(|id| self.program.private_records.get(id));
+        owner
+            .is_none_or(|record| record.owner == self.path)
+            .then_some(fs)
     }
     pub(super) fn checked_method(
         &self,
@@ -345,7 +374,7 @@ impl<'a> Context<'a> {
     ) -> EvalResult<Value> {
         use crate::MethodSite;
         let selection = self.program.layouts[&self.path].methods.get(&site[1]);
-        let (place, value) = if matches!(selection, Some(MethodSite::Mutator)) {
+        let (place, value) = if matches!(selection, Some(MethodSite::Mutator(_))) {
             let (place, value) = self.prepare(target, env, true)?;
             (Some(place), value.expect("read receiver"))
         } else {
@@ -360,10 +389,15 @@ impl<'a> Context<'a> {
                 if let Some(field) = self.visible_fields(&value).and_then(|fs| fs.get(method)) {
                     return Ok(field.clone());
                 }
-                if let Some(place) = place {
+                if let (Some(place), Some(MethodSite::Mutator(slot))) = (place, selection) {
                     return Ok(Value::Mutator(Rc::new(BoundMutation {
+                        witness_module: place
+                            .steps
+                            .iter()
+                            .any(|step| matches!(step, Segment::Custom { .. }))
+                            .then(|| self.path.clone()),
                         place,
-                        method: method.to_owned(),
+                        function: self.extensions[*slot].clone(),
                         immediate,
                     })));
                 }
@@ -381,14 +415,63 @@ impl<'a> Context<'a> {
             plan: None,
         })))
     }
+    pub(super) fn mutate_intrinsic(
+        &mut self,
+        op: crate::Intrinsic,
+        args: &'a [Arg],
+        env: &Env,
+        site: Range,
+    ) -> EvalResult<Value> {
+        let ((_, target), args) = args.split_first().expect("checked storage receiver");
+        let (place, _) = self.prepare(target, env, true)?;
+        let args = args
+            .iter()
+            .map(|(_, expr)| self.eval(expr, env))
+            .collect::<EvalResult<_>>()?;
+        self.edit_place(&place, false, site, |ctx, slot| {
+            crate::builtins::mutate(ctx, op, slot, args, site)
+        })
+    }
+
     pub(super) fn mutate_bound(
         &mut self,
         bound: &BoundMutation,
         args: Vec<Value>,
         site: Range,
     ) -> EvalResult<Value> {
-        self.edit_place(&bound.place, !bound.immediate, site, |ctx, receiver| {
-            crate::builtins::mutate(ctx, &bound.method, receiver, args, site)
-        })
+        let Value::Fn(function) = &bound.function else {
+            unreachable!("checked method")
+        };
+        let place = &bound.place;
+        let Some(module) = &bound.witness_module else {
+            let mut receiver = place.root.clone();
+            if !place.steps.is_empty() {
+                receiver.projection = Some(Rc::new(place.steps.clone()));
+            }
+            if matches!(
+                receiver.projected(&receiver.cell.borrow()),
+                Value::Uninitialized
+            ) {
+                return Err(self
+                    .error(site, "key", "mutable receiver is no longer available")
+                    .into());
+            }
+            return self.call_function(function, Some(receiver), args, site);
+        };
+        // A user-defined subscript supplies a value plus a setter. Materialize
+        // that value once and write it back once, including on early return.
+        let caller =
+            (self.path != *module).then(|| std::mem::replace(&mut self.path, module.clone()));
+        let result = self.edit_place(place, !bound.immediate, site, |ctx, slot| {
+            let receiver = Binding::vacant(true);
+            std::mem::swap(slot, &mut *receiver.cell.borrow_mut());
+            let result = ctx.call_function(function, Some(receiver.clone()), args, site)?;
+            *slot = receiver.cell.borrow().clone();
+            Ok(result)
+        });
+        if let Some(path) = caller {
+            self.path = path;
+        }
+        result
     }
 }

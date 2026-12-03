@@ -76,6 +76,7 @@ pub(super) struct Effect {
     calls: Vec<Invocation>,
     params: Vec<Option<Id>>,
     parameter: bool,
+    readonly_parameter: bool,
     member: Option<(Y, String)>,
     fields: Map<String, Id>,
     field_of: Option<(Id, String)>,
@@ -105,6 +106,8 @@ impl Cx<'_> {
     pub(super) fn parameter_effect(&mut self, owner: Id, slot: usize) -> Id {
         let parameter = self.effect();
         self.effects[parameter].parameter = true;
+        self.effects[parameter].readonly_parameter =
+            self.effects[owner].readonly_params.contains(&slot);
         let params = &mut self.effects[owner].params;
         if params.len() <= slot {
             params.resize(slot + 1, None);
@@ -167,12 +170,7 @@ impl Cx<'_> {
             )
         })?;
         if self.effects[id].parameter {
-            if !self.effects.iter().any(|owner| {
-                owner
-                    .readonly_params
-                    .iter()
-                    .any(|i| owner.params.get(*i) == Some(&Some(id)))
-            }) {
+            if !self.effects[id].readonly_parameter {
                 return Err(self.error(
                     driver.span,
                     "effect",
@@ -273,7 +271,7 @@ impl Cx<'_> {
             actuals.push(Some(self.parameter_effect(bound, i)));
         }
         let outer = self.current.replace(bound);
-        if matches!(selection, MethodSite::Mutator) {
+        if matches!(selection, MethodSite::Mutator(_)) {
             // Capturing a place evaluates its indices now. Invoking the method
             // later writes to its root; the index expressions do not run again.
             self.write_target(recv)?;
@@ -376,7 +374,13 @@ impl Cx<'_> {
         let id = id?;
         let effect = &self.effects[id];
         if effect.parameter {
-            return env.get(&id).cloned().flatten();
+            // In a nested closure checked before any call, an explicit
+            // contract is the proof. An actual argument always supersedes it,
+            // even when that argument has unknown effects.
+            return env
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| effect.readonly_parameter.then_some(Actual::Function(id)));
         }
         if let Some((owner, field)) = &effect.field_of {
             let Actual::Record(fields) = self.resolve_actual(Some(*owner), env)? else {
@@ -418,7 +422,7 @@ impl Cx<'_> {
         let callee = self.resolve_callable(call.callee, env);
         // Field dispatch and dynamically selected functions can lose the
         // callable identity while retaining the checked signature.
-        if callee.is_none_or(|id| self.effects[id].member.is_some()) {
+        if callee.is_none_or(|id| self.effects[id].member.is_some() || self.effects[id].parameter) {
             if let Some(Y::Fn(_, _, contract)) = call.signature.as_ref().map(|ty| self.norm(ty)) {
                 self.check_callback_slots(call, env, seen, &contract.slots())?;
             }

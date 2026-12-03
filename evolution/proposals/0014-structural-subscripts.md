@@ -26,6 +26,8 @@ The source constraint `Indexable<Key, Item>` describes the first operation. Each
 
 ## Storage boundary
 
+The table records the original design. [RE-0038](0038-writable-receivers.md) revises the storage and recognition bindings. The current set is listed in [intrinsics.rl](../../std/runtime/intrinsics.rl).
+
 | Private standard-library operations | Reason for native support |
 |---|---|
 | `__cursor`, `__len`, `__dense_len` | Snapshot traversal, storage size and the length of densely indexed list or text storage. Ravel constructs the index range |

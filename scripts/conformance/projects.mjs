@@ -713,6 +713,49 @@ part 2 = (get(xs,"a"), xs["b"], seen, "b" in xs)
 `,
             },runs:[run(answers(tuple(int(2),int(-1),int(7),bool(false)),tuple(int(5),int(6),int(1),bool(true))))],
         },
+        project('UserTerms01', 'a project defines a delimited term over the shared bounded tokenizer',
+            String.raw`import { words_by } from "std/syntax/pattern.rl"
+syntax cells { rule=text_pattern => words_by(",🦀", rule); }
+part 1 = "1,🦀2,,3\r\n,4🦀5,".parse { lines { cells { int } } }`,
+            run(answers(list(ints(1,2,3),ints(4,5))))),
+        project('UserTerms02', 'a nested projection can invoke an explicitly read-only callback',
+            `fn transform(_ f: readonly fn(Int) -> Int) { pattern { x=int => f(x); } }
+let doubled = transform({ x => x*2 })
+part 1 = "21".parse { doubled }`,run(answers(int(42)))),
+        staticCase('UserTerms03', 'a nested projection cannot hide an effectful actual callback',
+            `fn transform(_ f: readonly fn(Int) -> Int) { pattern { x=int => f(x); } }
+var n=0
+let bad = transform({ x => n += x; n })`,'effect',at(3)),
+        project('Receiver01', 'a mutating project method supports defaults, saved references and snapshots',
+            `type Acc = { n:Int }
+extension fn add(var self:Acc, amount:Int, scale:Int=2) {
+    self.n += amount * scale
+    if self.n > 5 { return self.n }
+    0
+}
+var a=[Acc{n:1}]
+let original=a
+let saved=a[0].add
+part 1=a[0].add(amount:2)
+part 2=saved(3,4)
+part 3=(a[0].n, original[0].n)`, run(answers(int(0),int(17),tuple(int(17),int(1))))),
+        {id:'Receiver02', title:'a saved subscript receiver retains its declaring module witnesses',
+            files:{'main.rl':`import { bump, read } from "./store.rl"
+part 1=bump()
+part 2=bump()
+part 3=read()`,
+            'store.rl':`type Box = { n:Int }
+extension fn bump(var self:Box) { self.n += 1; return self.n }
+type Store = { item:Box }
+extension fn at(self:Store, _ k:Int) { self.item }
+extension fn updated(self:Store, _ k:Int, _ item:Box) { Store{item:item} }
+var store=Store{item:Box{n:1}}
+export let bump=store[0].bump
+export fn read() { store.item.n }`}, runs:[run(answers(int(2),int(3),int(3)))]},
+        staticCase('Receiver03', 'an immutable value cannot supply a writable receiver',
+            'type Box={n:Int}\nextension fn bump(var self:Box){self.n += 1}\nlet b=Box{n:1}\nb.bump()', 'type', at(4)),
+        project('Receiver04', 'ranges use structural hashing in maps and sets',
+            'var m:Map<Range,Int>={}\nm[2..5]=7\npart 1=m[Range{start:2,end:5}]\npart 2=set([2..5,2..5]).len()', run(answers(int(7),int(1)))),
         project('Index02', 'nested value updates evaluate keys once and keep bound mutators live',
             `type Cells<T> = { data: List<T> }
 var reads = 0
@@ -824,8 +867,10 @@ fn tally(_ n) { calls += 1
 let invoke = apply
 part 1 = invoke({ x => x+1 }, 4, tally)
 part 2 = calls`, run(answers(int(5),int(1)))),
-        staticCase('Contract02', 'project functions cannot declare trusted callback restrictions',
-            'fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }', 'syntax', at(1)),
+        project('Contract02', 'project functions can require read-only callbacks',
+            'fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }\npart 1 = guarded({ x => x + 1 })', run(answers(int(2)))),
+        staticCase('Contract02b', 'project callback restrictions reject captured writes',
+            'fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }\nvar n=0\npart 1=guarded({ x => n += x; n })', 'effect', at(3)),
         staticCase('Contract03', 'private module handles cannot escape inside a part',
             'import { make } from "./mod.rl"\npart 1 = [make()]', 'type', at(2),
             {'mod.rl':'type Tree = { root: Int }\nexport fn make() { Tree{root:2} }'}),
@@ -1496,6 +1541,18 @@ part 1 = (demand(Box{value:4}),demand(Some("ok")))
 part 2 = if true { Some(6)! } else { 0 }`, run(answers(tuple(int(4),text('ok')),int(6)))),
         project('Core02', 'a failed standard unwrap points to the postfix expression',
             'let missing: Option<Int> = None\npart 1 = missing!', run(errRun('requirement', at(2)))),
+        project('Sequence01', 'a project-defined indexed sequence receives the library indices method',
+            `type Batch<T> = { values:Array<T> }
+extension fn len(self:Batch<_>) { self.values.len() }
+extension fn at(self:Batch<_>, _ i:Int) { self.values[i] }
+extension fn iter(self:Batch<_>) { self.values.iter() }
+let batch = Batch{values:[5,8,13]}
+part 1=collect { for i in batch.indices() { yield batch[i] } }
+part 2=collect { for i in "🦀λ".indices() { yield i } }
+part 3=collect { for i in [1].indices() { yield i } }`,
+            run(answers(ints(5,8,13),ints(0,1),ints(0)))),
+        staticCase('Sequence02', 'integer-keyed maps iterate entries and index values',
+            'let m:Map<Int,Int>={}\npart 1=m.indices()', 'type', at(2)),
         staticCase('Core03', 'dense indices exclude maps', 'let m: Map<Text,Int> = {}\npart 1=m.indices()', 'type', at(2)),
         project('Pattern01', 'the pattern form and former keyword as a binding',
             'let grammar: Pattern<Int> = pattern { int; }\npart 1 = "42".parse { grammar }',

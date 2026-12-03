@@ -67,6 +67,8 @@ pub type Seq = Vec<Term>;
 pub type Block = Vec<Stmt>;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Param {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mutable: bool,
     pub pattern: Pat,
     pub annotation: Option<Ty>,
     pub label: Option<String>,

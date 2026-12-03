@@ -100,6 +100,18 @@ part 1 = sum make(i)(1) for i in 0..1500"#
     run("closure factory", &factory, String::new(), 1_125_750);
     run("range sum", sum, String::new(), 49995000);
     run(
+        "set insert",
+        "var s:Set<Int> = set([])\nfor i in 0..2000 { s.add(i) }\npart 1=s.len()",
+        String::new(),
+        2000,
+    );
+    run(
+        "array push",
+        "var a:Array<Int> = []\nfor i in 0..2000 { a.push(i) }\npart 1=a.len()",
+        String::new(),
+        2000,
+    );
+    run(
         "parse lines",
         r#"part 1 = sum(#resource("input").parse { lines { int } })"#,
         "123\n".repeat(2000),

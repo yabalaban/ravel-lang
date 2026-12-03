@@ -15,9 +15,10 @@ impl Env {
                     continue;
                 }
                 bindings.entry(name.clone()).or_insert_with(|| {
-                    let value = binding.cell.borrow();
+                    let cell = binding.cell.borrow();
+                    let value = binding.projected(&cell);
                     let repr = value.encode().unwrap_or_else(|| {
-                        let kind = match &*value {
+                        let kind = match value {
                             Value::Fn(..)
                             | Value::Method(..)
                             | Value::Cursor(..)
@@ -163,14 +164,15 @@ impl Env {
                 if name.starts_with('@') || !names.insert(name.clone()) {
                     continue;
                 }
-                let value = binding.cell.borrow();
-                if matches!(*value, Value::Uninitialized) {
+                let cell = binding.cell.borrow();
+                let value = binding.projected(&cell);
+                if matches!(value, Value::Uninitialized) {
                     continue;
                 }
                 if locals.len() == 64 {
                     return (locals, true);
                 }
-                locals.push(json!({"name":name, "mutable":binding.mutable, "value":clipped(&preview(&value, 0), 180)}));
+                locals.push(json!({"name":name, "mutable":binding.mutable, "value":clipped(&preview(value, 0), 180)}));
             }
             scope = env.0.parent.as_ref();
         }

@@ -15,11 +15,11 @@ use std::{
 
 mod array;
 pub mod debug;
+mod encoding;
 pub use array::ArrayStorage;
 mod lifetime;
 mod places;
 mod value;
-use value::literal;
 
 #[derive(Clone, Default)]
 pub struct Env(Rc<Frame>);
@@ -36,11 +36,12 @@ struct Frame {
 #[derive(Clone)]
 struct Binding {
     cell: Rc<RefCell<Value>>,
+    projection: Option<Rc<Vec<places::Segment>>>,
     mutable: bool,
 }
 impl Binding {
     fn value(&self) -> Option<Value> {
-        match &*self.cell.borrow() {
+        match self.projected(&self.cell.borrow()) {
             Value::Uninitialized => None,
             v => Some(v.clone()),
         }
@@ -48,6 +49,7 @@ impl Binding {
     fn vacant(mutable: bool) -> Self {
         Self {
             cell: Rc::new(RefCell::new(Value::Uninitialized)),
+            projection: None,
             mutable,
         }
     }
@@ -112,7 +114,7 @@ enum FunctionBody<'a> {
 impl Value {
     pub(crate) fn pattern_driver(&self) -> Option<&Value> {
         match self {
-            Value::Record(Some(id), fields) if id == crate::PATTERN_TYPE => fields.get("run"),
+            Value::Record(Some(id), fields) if id == crate::PATTERN_TYPE => fields.values().next(),
             _ => None,
         }
     }
@@ -143,6 +145,23 @@ impl TextOrigin {
     }
 }
 
+impl Value {
+    fn into_option(
+        self,
+        ctx: &Context<'_>,
+        operation: &str,
+        site: Range,
+    ) -> EvalResult<Option<Value>> {
+        match self {
+            Self::Variant(_, tag, mut args) if tag == "Some" && args.len() == 1 => Ok(args.pop()),
+            Self::Variant(_, tag, args) if tag == "None" && args.is_empty() => Ok(None),
+            _ => Err(ctx
+                .error(site, "type", format!("{operation} must return Option"))
+                .into()),
+        }
+    }
+}
+
 enum Traversal {
     Storage(Box<dyn Iterator<Item = Value>>),
     Function(Value),
@@ -151,13 +170,9 @@ impl Traversal {
     fn next(&mut self, ctx: &mut Context<'_>, site: Range) -> EvalResult<Option<Value>> {
         match self {
             Self::Storage(items) => Ok(items.next()),
-            Self::Function(cursor) => match ctx.call(cursor.clone(), vec![], site)? {
-                Value::Variant(_, tag, mut args) if tag == "Some" && args.len() == 1 => {
-                    Ok(args.pop())
-                }
-                Value::Variant(_, tag, args) if tag == "None" && args.is_empty() => Ok(None),
-                _ => Err(ctx.error(site, "type", "cursor must return Option").into()),
-            },
+            Self::Function(cursor) => ctx
+                .call(cursor.clone(), vec![], site)?
+                .into_option(ctx, "cursor", site),
         }
     }
 }
@@ -185,11 +200,11 @@ pub enum Value {
     Tuple(Vec<Value>),
     Array(Rc<ArrayStorage>),
     OrderedMap(Rc<IndexMap<Value, Value>>),
-    Record(Option<String>, BTreeMap<String, Value>),
+    Record(Option<String>, Rc<BTreeMap<String, Value>>),
     Variant(String, String, Vec<Value>),
     Fn(Rc<Function>),
     Ctor(String, String, usize),
-    Primitive(String),
+    Primitive(crate::Intrinsic),
     Cursor(Rc<StorageCursor>),
     Method(Rc<BoundMethod>),
     Mutator(Rc<places::BoundMutation>),
@@ -574,7 +589,7 @@ impl<'a> Context<'a> {
                 env.bind(n, v.clone(), false);
                 true
             }
-            P::Lit(l) => &literal(l) == v,
+            P::Lit(l) => &self.literal(l) == v,
             P::Tuple(ps) => {
                 if let Value::Tuple(xs) = v {
                     self.bind_all(ps, xs, env)?
@@ -693,8 +708,11 @@ impl<'a> Context<'a> {
     fn name(&self, n: &str, env: &Env, span: Range) -> EvalResult<Value> {
         self.lexical(n, env, span)?
             .or_else(|| {
-                (crate::runtime_module(&self.path) && n.starts_with("__"))
-                    .then(|| Value::Primitive(n.to_owned()))
+                self.program.layouts[&self.path]
+                    .intrinsics
+                    .get(&span[0])
+                    .copied()
+                    .map(Value::Primitive)
             })
             .ok_or_else(|| self.uninitialized(n, span))
     }
@@ -708,7 +726,7 @@ impl<'a> Context<'a> {
                     None => Ok(cursor.none.clone()),
                 }
             }
-            Value::Primitive(name) => crate::builtins::invoke(self, &name, args, site),
+            Value::Primitive(name) => crate::builtins::invoke(self, name, args, site),
             Value::Mutator(bound) => self.mutate_bound(&bound, args, site),
             Value::Method(method) => {
                 let BoundMethod {
@@ -723,24 +741,37 @@ impl<'a> Context<'a> {
                 args.insert(0, receiver);
                 self.call(function, args, site)
             }
-            Value::Fn(f) => {
-                let caller = (self.path != f.path)
-                    .then(|| std::mem::replace(&mut self.path, f.path.clone()));
-                let result = self.invoke(&f, args, site);
-                if let Some(path) = caller {
-                    self.path = path;
-                }
-                match result {
-                    Err(Signal::Return(v)) => Ok(v),
-                    other => other,
-                }
-            }
+            Value::Fn(f) => self.call_function(&f, None, args, site),
             _ => Err(self
                 .error(site, "type", "expected callable with matching arity")
                 .into()),
         }
     }
-    fn invoke(&mut self, f: &Function, args: Vec<Value>, site: Range) -> EvalResult<Value> {
+    fn call_function(
+        &mut self,
+        f: &Function,
+        receiver: Option<Binding>,
+        args: Vec<Value>,
+        site: Range,
+    ) -> EvalResult<Value> {
+        let caller =
+            (self.path != f.path).then(|| std::mem::replace(&mut self.path, f.path.clone()));
+        let result = self.invoke(f, receiver, args, site);
+        if let Some(path) = caller {
+            self.path = path;
+        }
+        match result {
+            Err(Signal::Return(v)) => Ok(v),
+            other => other,
+        }
+    }
+    fn invoke(
+        &mut self,
+        f: &Function,
+        receiver: Option<Binding>,
+        args: Vec<Value>,
+        site: Range,
+    ) -> EvalResult<Value> {
         let code = self
             .body(f)
             .ok_or_else(|| self.error(site, "requirement", "function belongs to another run"))?;
@@ -754,10 +785,22 @@ impl<'a> Context<'a> {
             }
             _ => return Err(self.error([0, 0], "type", "function arity mismatch").into()),
         };
+        let scope = f.env.child();
+        let params = if let Some(binding) = receiver {
+            let Some((param, rest)) = params.split_first() else {
+                unreachable!("checked receiver")
+            };
+            let P::Name(n) = &param.pattern.kind else {
+                unreachable!("checked mutable receiver")
+            };
+            scope.install(n, binding);
+            rest
+        } else {
+            params
+        };
         if params.len() != args.len() {
             return Err(self.error([0, 0], "type", "function arity mismatch").into());
         }
-        let scope = f.env.child();
         for (param, arg) in params.iter().zip(args) {
             self.must_bind(&param.pattern, arg, &scope)?;
         }
@@ -766,7 +809,7 @@ impl<'a> Context<'a> {
     pub fn eval(&mut self, e: &'a Expr, env: &Env) -> EvalResult<Value> {
         let site = e.span;
         Ok(match &e.kind {
-            E::Lit(l) => literal(l),
+            E::Lit(l) => self.literal(l),
             E::Name(n) => self.name(n, env, site)?,
             E::Tuple(xs) => Value::Tuple(self.eval_many(xs, env)?),
             E::List(xs) => Value::array(self.eval_many(xs, env)?),
@@ -779,7 +822,7 @@ impl<'a> Context<'a> {
                 let id = n
                     .as_ref()
                     .and_then(|n| self.program.layouts[&self.path].records[n].clone());
-                Value::Record(id, fields)
+                Value::Record(id, Rc::new(fields))
             }
             E::Resource(raw) => {
                 let path =
@@ -792,7 +835,7 @@ impl<'a> Context<'a> {
                     source: Rc::from(text.as_str()),
                     offset: 0,
                 };
-                Value::text(origin.source.clone(), Some(origin))
+                self.text(origin.source.clone(), Some(origin))
             }
             E::Unary(op, x) => {
                 let v = self.eval(x, env)?;
@@ -816,6 +859,11 @@ impl<'a> Context<'a> {
                     E::Field(receiver, name) => self.field(receiver, name, true, env, f.span)?,
                     _ => self.eval(f, env)?,
                 };
+                if let Value::Primitive(op) = f {
+                    if op.writes_receiver() {
+                        return self.mutate_intrinsic(op, args, env, site);
+                    }
+                }
                 let mut supplied =
                     Vec::with_capacity(args.len() + usize::from(matches!(f, Value::Method(_))));
                 for (_, arg) in args {
@@ -880,10 +928,7 @@ impl<'a> Context<'a> {
             }
             E::Grammar(rules) => {
                 let run = self.function(FunctionBody::Pattern(rules, site), env);
-                Value::Record(
-                    Some(crate::PATTERN_TYPE.into()),
-                    BTreeMap::from([("run".into(), run)]),
-                )
+                self.wrap(crate::PATTERN_TYPE, run)
             }
         })
     }
@@ -913,7 +958,11 @@ impl<'a> Context<'a> {
                     let Value::Record(_, fields) = &mut args[*index] else {
                         unreachable!("checked record argument");
                     };
-                    Ok(fields.remove(field).expect("checked record field"))
+                    Ok(if let Some(unique) = Rc::get_mut(fields) {
+                        unique.remove(field).expect("checked record field")
+                    } else {
+                        fields[field].clone()
+                    })
                 }
                 crate::ArgumentSource::Default(slot) => {
                     self.default_argument(function, *slot, site)
@@ -925,6 +974,7 @@ impl<'a> Context<'a> {
     fn default_argument(&self, function: &Value, slot: usize, site: Range) -> EvalResult<Value> {
         let callee = match function {
             Value::Method(method) => &method.function,
+            Value::Mutator(method) => &method.function,
             _ => function,
         };
         let Value::Fn(callee) = callee else {

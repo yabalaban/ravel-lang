@@ -665,7 +665,6 @@ impl Cx<'_> {
             }
             Check::Field(field) | Check::WritableField(field) => {
                 if matches!(&r.kind, Check::WritableField(_))
-                    && field == "run"
                     && matches!(t, Y::Named(id,_) if id == crate::PATTERN_TYPE)
                 {
                     return Err(self.error(s, "effect", "a pattern driver cannot be reassigned"));
@@ -697,7 +696,6 @@ impl Cx<'_> {
                 true
             }
             Check::Bound => unreachable!(),
-            Check::Indices => matches!(name, "Array" | TEXT_TYPE),
             Check::Ord(_) => matches!(name, "Int" | TEXT_TYPE | "Char"),
             Check::Add => {
                 if matches!(t, Y::Tuple(_)) {
@@ -705,14 +703,6 @@ impl Cx<'_> {
                     true
                 } else {
                     name == "Int"
-                }
-            }
-            Check::KeyedStorage => {
-                if matches!(name, "OrderedMap" | crate::SET_TYPE) {
-                    self.unify(s, &r.args[1], &args[0])?;
-                    true
-                } else {
-                    false
                 }
             }
             Check::Size => matches!(name, "Array" | "OrderedMap" | TEXT_TYPE),
@@ -752,9 +742,7 @@ impl Cx<'_> {
                 {
                     return Err(self.error(s, "type", format!("{t} cannot be used for {kind:?}")));
                 }
-                if matches!(kind, Check::Key)
-                    && matches!(n.as_str(), crate::RANGE_TYPE | "OrderedMap" | "Array")
-                {
+                if matches!(kind, Check::Key) && matches!(n.as_str(), "OrderedMap" | "Array") {
                     return Err(self.error(s, "type", format!("{t} is not hashable")));
                 }
                 if let Some(d) = self.decls.get(n) {

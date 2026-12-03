@@ -170,7 +170,6 @@ impl Cx<'_> {
                         "int" => Some(atom("Int")),
                         "ident" | "rest" => Some(self.text_type(t.span)?),
                         "hspace" => None,
-                        "chars" => Some(list(atom("Char"))),
                         _ => {
                             return Err(self.error(
                                 t.span,

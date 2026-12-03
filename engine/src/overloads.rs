@@ -179,6 +179,7 @@ pub(crate) fn normalize(module: &mut Module) -> Result<(), (Range, String)> {
             return Err(error("overloads require a named receiver"));
         };
         if label(receiver).is_none()
+            || receiver.mutable != canonical.mutable
             || label(receiver) != label(canonical)
             || !match (&receiver.annotation, &canonical.annotation) {
                 (None, None) => true,
@@ -187,7 +188,7 @@ pub(crate) fn normalize(module: &mut Module) -> Result<(), (Range, String)> {
             }
         {
             return Err(error(
-                "overloads must use the same receiver name and type annotation",
+                "overloads must use the same receiver name, mutability and type annotation",
             ));
         }
         if short.len() >= full.len() {
@@ -255,6 +256,7 @@ export extension fn demo(self: List<Int>) { 3 }
         for next in [
             "extension fn f(self: Int, a) { self }",
             "export extension fn f(other: Int, a) { other }",
+            "export extension fn f(var self: Int, a) { self }",
             "export extension fn f(self: Text, a) { self }",
             "export extension fn f(self: Int, b, a) { self }",
             "export extension fn f(self: Int, other) { self }",

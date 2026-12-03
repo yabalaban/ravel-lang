@@ -402,32 +402,42 @@ impl Cx<'_> {
             };
             Some(name.clone())
         });
+        let option = self.option_type(req.span, declared_option, "iteration")?;
+        Ok(fun(
+            vec![],
+            fun(vec![], app(&option, vec![req.args[1].clone()])),
+        ))
+    }
+
+    fn option_type(
+        &self,
+        span: Range,
+        declared_option: Option<String>,
+        operation: &str,
+    ) -> Result<String> {
         let option = self
             .exports
             .get(crate::PRELUDE_PATH)
             .and_then(|s| s.types.get("Option").cloned())
             .or(declared_option)
             .or_else(|| self.typename("Option"))
-            .ok_or_else(|| self.error(req.span, "type", "iteration requires Option"))?;
+            .ok_or_else(|| self.error(span, "type", format!("{operation} requires Option")))?;
         let decl = self
             .decls
             .get(&option)
-            .ok_or_else(|| self.error(req.span, "type", "cursor must return Option"))?;
+            .ok_or_else(|| self.error(span, "type", format!("{operation} requires Option")))?;
         if decl.vars.len() != 1
             || decl.variants.get("None").is_none_or(|v| !v.is_empty())
             || decl.variants.get("Some") != Some(&vec![Y::Var(decl.vars[0])])
             || decl.variants.len() != 2
         {
             return Err(self.error(
-                req.span,
+                span,
                 "type",
-                "iteration requires Option<T> = None | Some(T)",
+                format!("{operation} requires Option<T> = None | Some(T)"),
             ));
         }
-        Ok(fun(
-            vec![],
-            fun(vec![], app(&option, vec![req.args[1].clone()])),
-        ))
+        Ok(option)
     }
 
     pub(super) fn check_ordering(&mut self, req: &Req, site_effect: Option<Id>) -> Result<bool> {
@@ -474,14 +484,7 @@ impl Cx<'_> {
                 fun(vec![req.args[1].clone()], req.args[2].clone()),
             ),
             Check::Index(true, effect, _) => {
-                let option = self
-                    .exports
-                    .get(crate::PRELUDE_PATH)
-                    .and_then(|s| s.types.get("Option").cloned())
-                    .or_else(|| self.typename("Option"))
-                    .ok_or_else(|| {
-                        self.error(req.span, "type", "defaulted lookup requires Option")
-                    })?;
+                let option = self.option_type(req.span, None, "defaulted lookup")?;
                 (
                     "lookup",
                     effect,
@@ -630,13 +633,6 @@ impl Cx<'_> {
                 format!("{receiver} does not supply {}()", op.name),
             )
         })?;
-        if self.implementations.get(&target).is_some_and(|b| b.mutator) {
-            return Err(self.error(
-                req.span,
-                "type",
-                "a writable method cannot satisfy a value-receiver requirement",
-            ));
-        }
         if let Some(arity) = self
             .implementations
             .get(&target)
@@ -661,6 +657,13 @@ impl Cx<'_> {
                 format!("missing implementation of {}", op.name),
             )
         })?;
+        if b.mutator {
+            return Err(self.error(
+                req.span,
+                "type",
+                "a writable method cannot satisfy a value-receiver requirement",
+            ));
+        }
         self.ready(b.effect)?;
         let b = self.implementations[&target].clone();
         let Y::Fn(source, out, required_contract) = required else {

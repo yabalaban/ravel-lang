@@ -1,4 +1,5 @@
-import { storage_cursor, storage_len, set_add, keyed_remove } from "../runtime/intrinsics.rl"
+import { remove } from "./map.rl"
+import { storage_cursor, storage_len } from "../runtime/intrinsics.rl"
 import { Option } from "../option.rl"
 import { match } from "../syntax/match.rl"
 import { Iterable, Hashable } from "./concepts.rl"
@@ -20,7 +21,9 @@ export extension fn contains(self: Set<_>, _ value) { value in self.entries }
 
 export extension fn to_set(self: Iterable<Hashable>) { set(self) }
 
-export extension fn add(self: Set<_>, _ value) { set_add(self, value) }
+export extension fn add(var self: Set<_>, _ value) {
+    if not (value in self.entries) { self.entries[value] = () }
+}
 
 export extension fn union(self: Set<_>, _ other: Set<_>) {
     var result = self
@@ -34,4 +37,4 @@ export extension fn intersection(self: Set<_>, _ other: Set<_>) {
     result
 }
 
-export extension fn remove(self: Set<_>, _ key) { keyed_remove(self, key) }
+export extension fn remove(var self: Set<_>, _ key) { self.entries.remove(key) }

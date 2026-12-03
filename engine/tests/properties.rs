@@ -744,18 +744,12 @@ fn signed_floor_division_reconstructs_dividend_and_matches_divisor_sign() {
 
 #[test]
 fn ravel_can_express_chars_and_detach_its_storage_without_losing_the_snapshot() {
-    // An alternative library, confined to this test. The source recognizer
-    // uses only rest and a projection inside Text's declaring module.
-    let mut lib = standard_library();
-    lib.get_mut("std/text/text.rl")
-        .unwrap()
-        .push_str("\nexport fn scalars(_ t:Text) { t.scalars }\n");
+    let lib = standard_library();
     let src = r#"import { scalars, from_scalars } from "std/text/text.rl"
-let source_chars = pattern { t=rest => scalars(t); }
 let t = #resource("s")
-let snapshot = t.parse { source_chars }
+let snapshot = t.parse { chars }
 var copy = snapshot
-part 1 = snapshot == t.parse { chars }
+part 1 = snapshot == scalars(t)
 part 2 = t.len()
 part 3 = t[64]
 copy.push('z')
@@ -966,7 +960,7 @@ fn renamed_storage_wrappers_keep_the_original_place_and_snapshot() {
                 PRELUDE_PATH.into(),
                 format!(
                     r#"import {{ {alias} }} from "std/runtime/intrinsics.rl"
-export extension fn push(self:Array<Int>, _ v:Int) {{ {alias}(self,v) }}"#
+export extension fn push(var self:Array<Int>, _ v:Int) {{ {alias}(self,v) }}"#
                 ),
             ),
         ]);
@@ -1133,5 +1127,301 @@ part 1 = sum f() for f in fs
         let p = check(&src, &lib);
         let expected = int((0..n).map(|i| 3 * i + 4).sum::<i32>());
         assert_eq!(values(&p, &Files::new()), vec![expected], "{src}");
+    }
+}
+
+#[test]
+fn writable_extensions_execute_the_declared_body_and_its_effects() {
+    for (body, expected) in [
+        ("append(self, v + 1)", 5),
+        ("let w = v + 2; append(self, w)", 6),
+        ("append(self, 12 div v)", 3),
+    ] {
+        for name in ["push", "store"] {
+            let mut lib = core();
+            lib.insert(
+                "std/runtime/intrinsics.rl".into(),
+                "export let append = __push".into(),
+            );
+            lib.insert(
+                PRELUDE_PATH.into(),
+                format!(
+                    r#"import {{ append }} from "std/runtime/intrinsics.rl"
+export extension fn {name}(var self: Array<Int>, _ v:Int) {{ {body} }}"#
+                ),
+            );
+            for call in [
+                format!("xs.{name}(4)"),
+                format!("let put=xs.{name}\nput(4)"),
+            ] {
+                let src = format!("var xs=[1]\n{call}\npart 1=xs");
+                assert_eq!(
+                    values(&check(&src, &lib), &Files::new()),
+                    [json!({"List":[int(1),int(expected)]})]
+                );
+            }
+            if body.contains("div") {
+                let p = check(&format!("var xs=[1]\nxs.{name}(0)"), &lib);
+                assert!(eval::run(&p, &Files::new())
+                    .unwrap_err()
+                    .message
+                    .contains("zero"));
+            }
+        }
+    }
+}
+
+#[test]
+fn mutable_receivers_are_live_across_paths_and_preserve_snapshots() {
+    for (init, slot, calls) in [
+        ("Box{n:1}", "root", 0),
+        ("[Box{n:1}]", "root[key()]", 1),
+        ("{field:[Box{n:1}]}", "root.field[key()]", 1),
+        ("[[Box{n:1}]]", "root[key()][key()]", 2),
+    ] {
+        for delta in [-3, 0, 2, 5] {
+            let src = format!(
+                r#"
+type Box = {{ n:Int }}
+extension fn plus(var this:Box, by:Int, scale:Int=2) {{
+    this.n += by * scale
+    if this.n < 0 {{ return this.n }}
+    this.n
+}}
+var calls=0
+fn key() {{ calls += 1; 0 }}
+var root={init}
+let original=root
+let saved={slot}.plus
+let first={slot}.plus(by:{delta})
+let next=saved(2,3)
+part 1=(calls,first,next)
+part 2=original=={init}
+part 3={slot}.n"#
+            );
+            let p = check(&src, &core());
+            let p = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+            assert_eq!(
+                values(&p, &Files::new()),
+                [
+                    json!({"Tuple":[int(calls*2),int(1+2*delta),int(7+2*delta)]}),
+                    json!({"Bool":true}),
+                    int(7 + 2 * delta)
+                ],
+                "{src}"
+            );
+        }
+    }
+}
+
+#[test]
+fn readonly_or_temporary_places_cannot_supply_writable_receivers() {
+    let decl = "type Box={n:Int}\nextension fn bump(var self:Box) { self.n += 1; self.n }\n";
+    for bad in [
+        "let x=Box{n:1}\nx.bump()",
+        "let x=Box{n:1}\nlet f=x.bump",
+        "Box{n:1}.bump()",
+        "let xs=[Box{n:1}]\nxs[0].bump()",
+    ] {
+        assert_eq!(
+            compile(&format!("{decl}{bad}"), &core()).unwrap_err().code,
+            "type",
+            "{bad}"
+        );
+    }
+    for bad in [
+        "fn f(var x:Int) { x }",
+        "type X={n:Int}\nextension fn f(self:X,var x:Int){x}",
+        "type X={n:Int}\nextension fn f(var (x,y):X){x}",
+    ] {
+        assert_eq!(compile(bad, &core()).unwrap_err().code, "syntax", "{bad}");
+    }
+    let src = format!("{decl}var x=Box{{n:1}}\nlet p=pattern {{ int => x.bump(); }}");
+    assert_eq!(
+        compile(&src, &standard_library()).unwrap_err().code,
+        "effect"
+    );
+}
+
+#[test]
+fn range_keys_follow_the_same_rules_as_records_of_integers() {
+    for (lo, hi) in [(1, 4), (3, 3), (9, 2), (-1, 2)] {
+        let src=format!("var m:Map<Range, Int>={{}}\nm[({lo})..({hi})]=42\npart 1=m[Range{{start:{lo},end:{hi}}}]");
+        assert_eq!(
+            values(&check(&src, &standard_library()), &Files::new()),
+            [int(42)]
+        );
+    }
+}
+
+#[test]
+fn scalar_round_trips_retain_provenance_only_while_unedited() {
+    let lib = standard_library();
+    for (edit, expected) in [
+        ("", Some([1, 2])),
+        ("xs[0]='z'", None),
+        ("xs.push('y')", None),
+    ] {
+        let src = format!(
+            r#"import {{ from_scalars }} from "std/text/text.rl"
+var xs = #resource("s").slice(1..4).parse {{ chars }}
+{edit}
+part 1 = from_scalars(xs).parse {{ int }}"#
+        );
+        let e = eval::run(
+            &check(&src, &lib),
+            &Files::from([("s".into(), "🦀zzz".into())]),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "parse");
+        assert_eq!(e.data.map(|d| d.span.start), expected, "{edit}");
+    }
+}
+
+#[test]
+fn collection_fields_can_be_renamed_without_changing_behavior_or_host_encoding() {
+    for name in ["backing", "data", "storage"] {
+        let mut lib = standard_library();
+        for (path, old) in [
+            ("std/collections/set.rl", "entries"),
+            ("std/grid/grid.rl", "rows"),
+        ] {
+            let source = lib.get_mut(path).unwrap();
+            *source = source.replace(old, name);
+        }
+        let src = r#"var s = set([1,2,2])
+let snap = s
+s.add(3)
+s.remove(1)
+part 1=s
+part 2=snap
+var g=[[1,2]].grid()
+g[(0,0)]=9
+part 3=g"#;
+        assert_eq!(
+            values(&check(src, &lib), &Files::new()),
+            [
+                json!({"Set":[int(2),int(3)]}),
+                json!({"Set":[int(1),int(2)]}),
+                json!({"Grid":[[int(9),int(2)]]})
+            ]
+        );
+    }
+}
+
+#[test]
+fn option_consumers_check_the_shape_before_running_user_code() {
+    for shape in [
+        "Absent | Present(T)",
+        "None | Some(Int)",
+        "None | Some(T) | Other",
+    ] {
+        let mut lib = core();
+        lib.insert(
+            PRELUDE_PATH.into(),
+            format!("export type Option<T> = {shape}"),
+        );
+        for (method, call) in [
+            (
+                "extension fn lookup(self:Box, _ key:Int) { self.v }",
+                "b[0, default:0]",
+            ),
+            (
+                "extension fn iter(self:Box) { { () => self.v } }",
+                "collect { for x in b { yield x } }",
+            ),
+        ] {
+            let src =
+                format!("type Box={{v:Option<Int>}}\n{method}\nfn test(_ b:Box) {{ {call} }}");
+            let e = compile(&src, &lib).expect_err("malformed optional result");
+            assert!(e.message.contains("Option<T>"), "{src} {e:?}");
+        }
+    }
+}
+
+#[test]
+fn readonly_parameters_follow_aliases_and_reject_mutating_receivers() {
+    let lib = core();
+    let head = r#"type Acc={n:Int}
+extension fn add(var self:Acc, _ v:Int) { self.n += v; self.n }
+fn guard(_ f:readonly fn(Int) -> Int) { f(2) }
+fn pass(_ f) { guard(f) }
+let alias=guard
+var a=Acc{n:1}
+let saved=a.add"#;
+    for call in ["guard", "alias", "pass"] {
+        for cb in ["a.add", "saved", "{ x => a.add(x) }"] {
+            let src = format!("{head}\npart 1={call}({cb})");
+            assert_eq!(
+                compile(&src, &lib).expect_err("captured mutation").code,
+                "effect",
+                "{src}"
+            );
+        }
+        let src = format!("{head}\npart 1={call}({{ x => var b=Acc{{n:0}}; b.add(x) }})");
+        assert_eq!(values(&check(&src, &lib), &Files::new()), [int(2)]);
+    }
+}
+
+#[test]
+fn opaque_wrappers_follow_checked_field_names_including_after_serialization() {
+    for name in ["payload", "bytes_or_driver"] {
+        let mut lib = standard_library();
+        let text = lib.get_mut("std/text/text.rl").unwrap();
+        *text = text
+            .replace("{ scalars:", &format!("{{ {name}:"))
+            .replace("value.scalars", &format!("value.{name}"));
+        let pattern = lib.get_mut("std/syntax/pattern.rl").unwrap();
+        *pattern = pattern
+            .replace("{ run:", &format!("{{ {name}:"))
+            .replace(".run", &format!(".{name}"));
+        let src = r#"let t=#resource("s")
+part 1=t.slice(1..3)
+part 2=t.parse { chars }
+part 3="4 5".parse { words { int } }
+part 4="name".parse { ident }"#;
+        let p = check(src, &lib);
+        let p = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        let expected = [
+            json!({"Text":"βz"}),
+            json!({"List":[{"Char":"🦀"},{"Char":"β"},{"Char":"z"}]}),
+            json!({"List":[int(4),int(5)]}),
+            json!({"Text":"name"}),
+        ];
+        assert_eq!(
+            values(&p, &Files::from([("s".into(), "🦀βz".into())])),
+            expected
+        );
+    }
+}
+
+#[test]
+fn readonly_callbacks_are_checked_across_closures_and_forwarding() {
+    let lib = standard_library();
+    for qualifier in ["", "readonly "] {
+        for callback in [
+            "{ x => x+1 }",
+            "{ x => total += x; total }",
+            "{ x => #resource(\"s\").len() }",
+        ] {
+            let src = format!(
+                r#"var total=0
+fn transform(_ f:{qualifier}fn(Int) -> Int) {{ pattern {{ x=int => f(x); }} }}
+fn forward(_ f) {{ transform(f) }}
+let p=forward({callback})
+part 1="5".parse {{ p }}"#
+            );
+            if qualifier.is_empty() || !callback.contains("x+1") {
+                assert_eq!(
+                    compile(&src, &lib)
+                        .expect_err("missing proof or dirty callback")
+                        .code,
+                    "effect",
+                    "{src}"
+                );
+            } else {
+                assert_eq!(values(&check(&src, &lib), &Files::new()), [int(6)]);
+            }
+        }
     }
 }

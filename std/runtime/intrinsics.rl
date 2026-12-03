@@ -9,10 +9,8 @@ import { Text } from "../text/text.rl"
 // place and detach shared backing storage before a write.
 export let storage_cursor = __cursor
 export let storage_len = __len
-export let dense_len = __dense_len
 export let list_push = __push
 export let list_pop_last = __pop_last
-export let set_add = __add
 export let keyed_remove = __remove
 
 // Bounded recognition uses UTF-8 byte offsets at scalar boundaries. The cursor
@@ -22,8 +20,7 @@ export type PatternInput = opaque
 export let recognize = __recognize
 export let match_region = __match_region
 export let match_step = __match_step
-export let line_bounds = __line_bounds
-export let word_bounds = __word_bounds
+export let split_region = __split_region
 export let after_literal = __after_literal
 export let reject_region = __reject_region
 

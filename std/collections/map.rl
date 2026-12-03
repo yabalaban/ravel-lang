@@ -18,4 +18,4 @@ export extension fn values(self: OrderedMap<_, _>) {
     collect { for (_, value) in self { yield value } }
 }
 
-export extension fn remove(self, _ key) { keyed_remove(self, key) }
+export extension fn remove(var self: OrderedMap<_, _>, _ key) { keyed_remove(self, key) }

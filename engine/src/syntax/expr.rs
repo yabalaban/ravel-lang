@@ -194,6 +194,7 @@ impl Parser {
                     label: None,
                     keyword_only: false,
                     default: None,
+                    mutable: false,
                     readonly: false,
                 })
                 .collect()

@@ -116,7 +116,7 @@ Reading a mutable place now checks the same cell state as a lexical read. The pr
 
 ## Machine-checked models
 
-Run `z3 engine/proofs/invariants.smt2` from the repository root. All eight counterexample queries returned `unsat`. The formulas check mathematical models. There is no automated refinement proof linking them to Rust, the standard library or the generated Wasm.
+Run `z3 engine/proofs/invariants.smt2` from the repository root. All ten counterexample queries returned `unsat`. The formulas check mathematical models. There is no automated refinement proof linking them to Rust, the standard library or the generated Wasm.
 
 | Query | Proved in the model | Connection to the implementation |
 | --- | --- | --- |
@@ -128,10 +128,12 @@ Run `z3 engine/proofs/invariants.smt2` from the repository root. All eight count
 | Argument movement | Moving one component maintains agreement with immutable projection on all finished results and all future source keys. | The initial temporary equals the original argument vector. The model assumes distinct consumed components, with defaults read separately. Induction over the plan gives the same final arguments as cloning. |
 | Shared declaration graph | Completing one node preserves discoveries, reachability and coverage of outgoing edges from completed nodes. | Start with the root on the frontier. When the finite traversal finishes, the discovered set contains the root and is closed under member edges. This model covers erased bodies. Represented arguments are checked separately. |
 | Lexical snapshots | With no local installation and the same parent identity, reusing a cached name map agrees with recapture. A write affects exactly the aliases of its cell. | Parent lookups read the same live frame. All local binding installs must invalidate the cache. Tests cover independent parent and child rebinding, shared mutation and weak retention. |
+| Bounded split | The field stays within its region and every nonempty region advances. | Rust string matching supplies scalar boundaries. Removing a matching suffix cannot remove more than the field length. Reaching the limit consumes the remainder. |
+| Frozen path | Updating a field in the current root changes only the selected pair of indices. | `eval/places.rs` resolves native keys once and descends through the latest copy-on-write storage. Arbitrary user-defined getters and setters are outside this model. |
 
 ## Other evidence and outstanding obligations
 
-The 31 generated properties in `tests/properties.rs` use independent expected values, exhaustive finite domains, declaration-order changes and equivalent source forms.
+The 41 generated properties in `tests/properties.rs` use independent expected values, exhaustive finite domains, declaration-order changes and equivalent source forms.
 
 | Area | Evidence | Limits |
 | --- | --- | --- |
@@ -173,4 +175,30 @@ The large gains occur where the baseline repeatedly scanned a prefix or copied a
 
 In the first pass the engine source went from 11,375 to 11,361 lines under `engine/src`. The new tests, harnesses, models and notes increase the overall tree size. The main simplifications consolidate primitive registration, witness effects, pattern mismatch handling, delimiter masking and ordered deletion. Half the engine would be roughly 5,700 lines. Removing the duplicate logic found here falls far short of that.
 
-The strongest migration candidate is `chars`. The test library implements `pattern { t=rest => scalars(t); }` in Ravel. Before shipping, reconcile the provenance of reconstructed text and the semantics of shadowing primitive terms. The bundled library is unchanged. Set operations could reuse map operations in Ravel once receiver writeback supports single evaluation of nested places and saved mutators. Line and word rules could move above a scalar-aware bounded cursor interface. Keep cursor validation, UTF-8 storage, copy-on-write, checked call evidence and host encoding in the engine until replacements preserve those contracts.
+### Writable receivers and the library boundary after `76c3301`
+
+The raw bindings fell from 16 to 13. The checker resolves their spellings to typed operations only in the trusted module. Writable methods run their declared Ravel bodies, including transformed arguments, defaults, early returns and failures. The old shortcut could drop a division by zero. Set has no special mutation path. Its ABI v1 tag, like the Grid tag, is handled at encoding time. Compiled images carry the actual private field names for Text and Pattern.
+
+`chars` now uses `rest` and a source-level scalar projection. Unedited storage round trips keep resource coordinates. Editing a copy drops its provenance. One bounded split primitive serves line and word policies, including project terms built with `words_by`. Checked optional lookup and iteration validate the same two-constructor shape. The `IndexedSequence` concept replaces a dense-storage check with three ordinary requirements.
+
+A saved writable method freezes index values and keeps the original module's subscript witnesses. Native paths project the current cell. A computed subscript materializes an editable local with one setter at successful return. A closure retaining that local after return cannot write back again. The getter and setter may themselves have effects. Tests check their invocation counts, early returns, preserved snapshots, saved calls across modules and renamed backing fields.
+
+The implementation adds generic writable-place machinery. Production Rust in `engine/src` grew from 10,879 to 11,027 lines, measured before each file's trailing test module. The remaining kernel includes evaluation, storage, UTF-8 cursors, diagnostics and checked declarations for compiler-created wrappers. Contextual queries still lower in the parser because caller control flow and generated traversal targets must stay distinct. Ordinary function projections introduce a call boundary. Replacing that lowering would need a hygienic binder and control-flow mechanism.
+
+### Boundary check results
+
+Against `76c3301`, the same native Linux release harness ran five times per revision in alternating order. Each fresh process reports the median of five timed runs after one warmup. The table gives the median of those five process medians in milliseconds. Every sample checks its result. The compilation case includes the bundled library. Small differences on this shared host can be noise.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Compile a range sum | 7.546 | 8.352 |
+| Direct method, 3,000 calls | 8.069 | 7.538 |
+| Bound method, 3,000 calls | 7.681 | 7.231 |
+| Insert 2,000 distinct Set members | 3.438 | 5.500 |
+| Push 2,000 array elements | 3.040 | 4.209 |
+| Parse and sum 2,000 lines | 8.834 | 8.407 |
+| Parse a million scalars and read length | 1.245 | 1.415 |
+
+The two write loops now run complete library methods. They took 60% and 38% longer respectively. A future general call optimization needs to preserve observer events, frozen keys, expression evaluation and error locations. Method spellings and partial body matches cannot establish those guarantees.
+
+All 153 workspace tests passed, including 41 properties. The corpus passed 329 projects and 832 shifted-source observations on two successive runs. Native CLI and Node-hosted WebAssembly agreed on all 329 conformance projects. The installed Chromium launcher lacked its executable, so browser integration was not exercised.

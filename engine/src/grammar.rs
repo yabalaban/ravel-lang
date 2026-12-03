@@ -43,7 +43,7 @@ struct Captures {
 impl Captures {
     fn value(self) -> Option<Value> {
         if !self.named.is_empty() {
-            return Some(Value::Record(None, self.named));
+            return Some(Value::Record(None, Rc::new(self.named)));
         }
         let mut values = self.positional;
         match values.len() {
@@ -54,30 +54,18 @@ impl Captures {
     }
 }
 
-struct Region {
-    body_end: usize,
-    next: usize,
-}
-
-// All line-based combinators share one definition of LF, CRLF and bare CR.
-fn line_at(text: &str, start: usize, limit: usize) -> Option<Region> {
-    if start == limit {
-        return None;
-    }
-    let line = &text[start..limit];
-    if let Some(n) = line.find('\n') {
-        let end = start + n;
-        let crlf = line[..n].ends_with('\r');
-        Some(Region {
-            body_end: end - usize::from(crlf),
-            next: end + 1,
-        })
-    } else {
-        Some(Region {
-            body_end: limit,
-            next: limit,
-        })
-    }
+// Split one bounded field. The caller chooses leading scalars to skip,
+// delimiter scalars and an optional prefix to strip only at a delimiter.
+// Return UTF-8 byte offsets of the field and the next scan position.
+fn split_region(region: &str, skip: &str, delimiters: &str, prefix: &str) -> [usize; 3] {
+    let rest = region.trim_start_matches(|c| skip.contains(c));
+    let first = region.len() - rest.len();
+    let Some((at, delim)) = rest.match_indices(|c| delimiters.contains(c)).next() else {
+        return [first, region.len(), region.len()];
+    };
+    let field = &rest[..at];
+    let last = first + field.strip_suffix(prefix).unwrap_or(field).len();
+    [first, last, first + at + delim.len()]
 }
 
 struct Input {
@@ -316,7 +304,7 @@ impl<'program> Machine<'_, 'program> {
                             .count();
                         Ok((
                             start + n,
-                            Some(Value::text(
+                            Some(self.ctx.text(
                                 Rc::from(&text[..n]),
                                 self.input.origin.as_ref().map(|o| o.shift(start)),
                             )),
@@ -332,17 +320,15 @@ impl<'program> Machine<'_, 'program> {
                         }
                         Ok((start + n, None))
                     }
-                    "rest" | "chars" => {
+                    "rest" => {
                         let bytes = if text.len() == self.input.text.len() {
                             self.input.text.clone()
                         } else {
                             Rc::from(text)
                         };
-                        let value = if name == "rest" {
-                            Value::text(bytes, self.input.origin.as_ref().map(|o| o.shift(start)))
-                        } else {
-                            Value::scalars(bytes, None)
-                        };
+                        let value = self
+                            .ctx
+                            .text(bytes, self.input.origin.as_ref().map(|o| o.shift(start)));
                         Ok((limit, Some(value)))
                     }
                     _ => Err(self.fault(term.span, format!("{name} is not a text pattern"))),
@@ -419,19 +405,19 @@ pub(crate) fn run_rules<'program>(
 
 pub(crate) fn cursor_operation(
     ctx: &mut Context<'_>,
-    name: &str,
+    name: crate::Intrinsic,
     args: &[Value],
     site: Range,
 ) -> EvalResult<Value> {
+    use crate::Intrinsic as I;
     use Value as V;
-    let bounds = |a, b| V::Tuple(vec![integer(a), integer(b)]);
     match (name, args) {
         (
-            "__match_region" | "__match_step",
+            I::MatchRegion | I::MatchStep,
             [V::PatternInput(cursor), rule, V::Int(start), V::Int(end), tail @ ..],
         ) => {
             let [start, end] = cursor.region(ctx, start, end)?;
-            let whole = name == "__match_region";
+            let whole = name == I::MatchRegion;
             let caller = std::mem::replace(&mut ctx.path, cursor.module.clone());
             let result = Machine {
                 ctx,
@@ -465,24 +451,21 @@ pub(crate) fn cursor_operation(
             }
         }
         (
-            "__line_bounds" | "__word_bounds",
-            [V::PatternInput(cursor), V::Int(start), V::Int(end)],
+            I::SplitRegion,
+            [V::PatternInput(cursor), V::Int(start), V::Int(end), skip, delimiters, prefix],
         ) => {
             let [start, end] = cursor.region(ctx, start, end)?;
-            let text = &cursor.input.text;
-            if name == "__line_bounds" {
-                return Ok(line_at(text, start, end)
-                    .map_or_else(|| bounds(end, end), |r| bounds(r.body_end, r.next)));
-            }
-            let region = &text[start..end];
-            let word = region.trim_start_matches([' ', '\t']);
-            let at = end - word.len();
-            Ok(bounds(
-                at,
-                at + word.find([' ', '\t']).unwrap_or(word.len()),
+            let [Some((skip, _)), Some((delimiters, _)), Some((prefix, _))] =
+                [skip.as_text(), delimiters.as_text(), prefix.as_text()]
+            else {
+                return Err(ctx.error(site, "type", "expected Text delimiters").into());
+            };
+            let offsets = split_region(&cursor.input.text[start..end], skip, delimiters, prefix);
+            Ok(V::Tuple(
+                offsets.into_iter().map(|n| integer(start + n)).collect(),
             ))
         }
-        ("__after_literal", [V::PatternInput(cursor), V::Int(start), V::Int(end), literal]) => {
+        (I::AfterLiteral, [V::PatternInput(cursor), V::Int(start), V::Int(end), literal]) => {
             let [start, end] = cursor.region(ctx, start, end)?;
             let (lit, _) = literal
                 .as_text()
@@ -495,7 +478,7 @@ pub(crate) fn cursor_operation(
                 },
             ))
         }
-        ("__reject_region", [V::PatternInput(cursor), V::Int(pos), expectation]) => {
+        (I::RejectRegion, [V::PatternInput(cursor), V::Int(pos), expectation]) => {
             let (expected, _) = expectation
                 .as_text()
                 .ok_or_else(|| ctx.error(site, "type", "expected diagnostic Text"))?;
@@ -603,13 +586,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn line_boundaries_preserve_bare_cr_and_skip_final_phantom() {
-        let s = "a\r\nb\rc\n";
-        let a = line_at(s, 0, s.len()).unwrap();
-        let b = line_at(s, a.next, s.len()).unwrap();
-        assert_eq!(&s[..a.body_end], "a");
-        assert_eq!(&s[a.next..b.body_end], "b\rc");
-        assert!(line_at(s, b.next, s.len()).is_none());
+    fn bounded_splits_preserve_scalar_boundaries_and_only_trim_at_a_delimiter() {
+        for (s, skip, delimiters, prefix, field, tail) in [
+            ("a\r\nb\rc\n", "", "\n", "\r", "a", "b\rc\n"),
+            ("b\rc\n", "", "\n", "\r", "b\rc", ""),
+            ("b\r", "", "\n", "\r", "b\r", ""),
+            ("🦀🦀Δβλtail", "🦀", "λ|", "β", "Δ", "tail"),
+            ("  \t", " \t", " \t", "", "", ""),
+            ("", "", "\n", "\r", "", ""),
+        ] {
+            let [first, last, next] = split_region(s, skip, delimiters, prefix);
+            assert_eq!((&s[first..last], &s[next..]), (field, tail));
+            assert!(s.is_empty() || next > 0);
+        }
     }
 
     #[test]

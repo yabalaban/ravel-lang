@@ -1,10 +1,12 @@
-import { Iterable } from "./concepts.rl"
+import { Iterable, IndexedSequence } from "./concepts.rl"
 import { Option } from "../option.rl"
 import { Range } from "../range.rl"
 import { fail } from "../failure.rl"
 import { len } from "./access.rl"
 import { push } from "./array.rl"
 import { map } from "./map.rl"
+
+export extension fn indices(self: IndexedSequence<_>) { 0..self.len() }
 
 export extension fn enumerate(self: Iterable<_>) {
     var index = 0

@@ -378,35 +378,13 @@ impl Cx<'_> {
         self.exports.insert(self.path.clone(), published);
         Ok(())
     }
-    // A same-spelled user method has ordinary value semantics. Only a trusted
-    // wrapper around the corresponding raw intrinsic can capture a place.
-    fn storage_wrapper(&self, name: &str, body: &Block) -> bool {
-        if !self.path.starts_with("std/") {
-            return false;
-        }
-        let name = name.split('#').next().unwrap();
-        if !matches!(name, "push" | "pop_last" | "add" | "remove") {
-            return false;
-        }
-        let [stmt] = body.as_slice() else {
-            return false;
-        };
-        let S::Expr(expr) = &stmt.kind else {
-            return false;
-        };
-        let E::Call(target, _) = &expr.kind else {
-            return false;
-        };
-        matches!(&target.kind, E::Name(n) if self.find(n).and_then(|b| b.intrinsic.as_deref())
-            .is_some_and(|raw| raw.strip_prefix("__") == Some(name)))
-    }
     fn pre_fn(&mut self, st: &Stmt, awaiting_declaration: bool) -> Result<()> {
         if let S::Fn {
             name,
             params,
             result,
             extension,
-            body,
+            ..
         } = &st.kind
         {
             if upper(name) {
@@ -477,7 +455,7 @@ impl Cx<'_> {
             if *extension {
                 let slot = self.implementations.len();
                 self.layout().extensions.insert(name.clone(), slot);
-                b.mutator = self.storage_wrapper(name, body);
+                b.mutator = params[0].mutable;
                 let target = (self.path.clone(), name.clone());
                 b.method_target = Some(target.clone());
                 self.implementations.insert(target, b.clone());
@@ -604,8 +582,11 @@ impl Cx<'_> {
             self.pattern(p, t)?;
             self.check_binding_coverage(p, t);
             if let P::Name(n) = &p.kind {
-                let param = self.parameter_effect(id, slot);
-                self.scope().values.get_mut(n).unwrap().effect = Some(param);
+                let effect = self.parameter_effect(id, slot);
+                let binding = self.scope().values.get_mut(n).unwrap();
+                binding.effect = Some(effect);
+                binding.mutable = param.mutable;
+                binding.owner = Some(id);
             }
         }
         let res = self.stmts(body)?;
@@ -688,12 +669,17 @@ impl Cx<'_> {
                             && self.find(n).is_none()
                             && n.starts_with("__") =>
                     {
-                        Some(n.clone())
+                        Some(crate::Intrinsic::resolve(n).ok_or_else(|| {
+                            self.error(e.span, "type", format!("unknown value {n}"))
+                        })?)
                     }
                     _ => None,
                 };
-                let ty = match &intrinsic {
-                    Some(name) => self.intrinsic_signature(name, e.span)?,
+                let ty = match intrinsic {
+                    Some(op) => {
+                        self.layout().intrinsics.insert(e.span[0], op);
+                        self.intrinsic_signature(op, e.span)?
+                    }
                     None => self.expr(e)?,
                 };
                 if let S::Let(_, Some(a), _) = &st.kind {
@@ -725,7 +711,7 @@ impl Cx<'_> {
                 for (n, computed) in names {
                     let mut b = self.scope().values.remove(&n).unwrap();
                     if matches!(p.kind, P::Name(_)) {
-                        b.intrinsic = intrinsic.clone();
+                        b.intrinsic = intrinsic;
                         b.effect = effect;
                         b.matcher = matches!(e.kind, E::Match(None, _))
                             || matches!(&e.kind,E::Name(n) if self.find(n).is_some_and(|b|b.matcher));

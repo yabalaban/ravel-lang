@@ -135,12 +135,6 @@ impl Value {
     pub(crate) fn scalars(s: Rc<str>, origin: Option<TextOrigin>) -> Self {
         Self::Array(Rc::new(ArrayStorage::packed(s, origin)))
     }
-    pub(crate) fn text(s: Rc<str>, origin: Option<TextOrigin>) -> Self {
-        Self::Record(
-            Some(crate::TEXT_TYPE.into()),
-            [("scalars".into(), Self::scalars(s, origin))].into(),
-        )
-    }
     // A scalar array can use the same read paths as Text until materialized.
     pub(crate) fn packed_sequence(&self) -> Option<&PackedText> {
         match self {
@@ -159,7 +153,7 @@ impl Value {
         if id != crate::TEXT_TYPE || fields.len() != 1 {
             return None;
         }
-        let Self::Array(storage) = fields.get("scalars")? else {
+        let Self::Array(storage) = fields.values().next()? else {
             return None;
         };
         storage.pack()

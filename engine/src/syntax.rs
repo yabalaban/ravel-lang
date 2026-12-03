@@ -35,7 +35,6 @@ pub(crate) struct Parser {
     published: Forms,
     shorthand: Vec<Option<usize>>,
     pub(crate) syntax_kernel: bool,
-    pub(crate) trusted_library: bool,
 }
 const RESERVED: &[&str] = &[
     "import",
@@ -223,7 +222,6 @@ impl Parser {
             forms: Forms::default(),
             published: Forms::default(),
             syntax_kernel: false,
-            trusted_library: false,
             shorthand: Vec::new(),
         })
     }
@@ -355,7 +353,16 @@ impl Parser {
                 let mut labels = std::collections::BTreeSet::new();
                 let params = self.many_csv(")", |parser| {
                     if std::mem::take(&mut receiver) {
-                        return parser.param();
+                        let mutable = parser.eat("var");
+                        let mut param = parser.param()?;
+                        if mutable && !matches!(param.pattern.kind, P::Name(_)) {
+                            return Err(Error::new(
+                                param.pattern.span,
+                                "a mutable receiver requires a name",
+                            ));
+                        }
+                        param.mutable = mutable;
+                        return Ok(param);
                     }
                     let span = parser.token().span;
                     let param = parser.decl_param()?;
@@ -528,10 +535,14 @@ impl Parser {
             label: None,
             keyword_only: false,
             default: None,
+            mutable: false,
             readonly: false,
         })
     }
     fn decl_param(&mut self) -> Result<Param> {
+        if self.word() == "var" {
+            return Err(self.error("var is only valid on an extension receiver"));
+        }
         // A leading name followed by another name separates the label from the binding.
         let explicit = matches!(self.token().kind, Kind::Name(_))
             && matches!(
@@ -547,11 +558,6 @@ impl Parser {
         let typed = self.eat(":");
         let readonly = typed && self.eat("readonly");
         let annotation = if typed { Some(self.ty()?) } else { None };
-        if readonly && !self.trusted_library {
-            return Err(
-                self.error("readonly callback annotations are internal to the standard library")
-            );
-        }
         if readonly && !matches!(annotation.as_ref().map(|t| &t.kind), Some(T::Fn(..))) {
             return Err(self.error("readonly requires a function type"));
         }
@@ -566,6 +572,7 @@ impl Parser {
             label: None,
             keyword_only: explicit && label.is_some(),
             default,
+            mutable: false,
             readonly,
         };
         if explicit && !matches!(param.pattern.kind, P::Name(_)) {

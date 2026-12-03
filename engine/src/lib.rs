@@ -1,6 +1,7 @@
 //! Source-bundle compiler and target-independent program semantics.
 pub mod ast;
 mod builtins;
+pub use builtins::Intrinsic;
 mod check;
 pub mod eval;
 mod grammar;
@@ -14,7 +15,6 @@ pub type Files = BTreeMap<String, String>;
 pub(crate) fn runtime_module(path: &str) -> bool {
     path == "std/runtime/intrinsics.rl"
 }
-pub(crate) const SET_TYPE: &str = "std/collections/set.rl::Set";
 pub(crate) const RANGE_TYPE: &str = "std/range.rl::Range";
 pub const PRELUDE_PATH: &str = "std/prelude.rl";
 pub(crate) const TEXT_TYPE: &str = "std/text/text.rl::Text";
@@ -100,7 +100,13 @@ pub struct Program {
     pub(crate) witnesses: Witnesses,
     pub(crate) layouts: BTreeMap<String, ModuleLayout>,
     pub(crate) prelude: BTreeSet<String>,
-    pub(crate) private_records: BTreeMap<String, String>,
+    pub(crate) private_records: BTreeMap<String, PrivateRecord>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct PrivateRecord {
+    owner: String,
+    // Compiler-created wrappers use the actual field from the checked declaration.
+    single_field: Option<String>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct ModuleLayout {
@@ -110,6 +116,7 @@ pub(crate) struct ModuleLayout {
     records: BTreeMap<String, Option<String>>,
     // Only the declaring module installs functions. Importers use their slots.
     extensions: BTreeMap<String, usize>,
+    intrinsics: BTreeMap<usize, Intrinsic>,
     methods: BTreeMap<usize, MethodSite>,
     calls: BTreeMap<usize, BTreeMap<usize, Vec<ArgumentSource>>>,
 }
@@ -121,7 +128,7 @@ pub(crate) enum MethodSite {
     Extension(usize),
     Derived(usize),
     Witness(String),
-    Mutator,
+    Mutator(usize),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -313,7 +320,6 @@ fn parse_module(
     let mut parser = syntax::Parser::new(&p.sources[path])
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
     parser.syntax_kernel = path == "std/syntax/fragments.rl";
-    parser.trusted_library = path.starts_with("std/");
     let mut imports = parser
         .imports()
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;

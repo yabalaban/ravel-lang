@@ -1,5 +1,6 @@
 use super::*;
 use crate::ArgumentSource;
+use crate::Intrinsic as I;
 impl Cx<'_> {
     pub(super) fn literal_type(&self, l: &Lit, site: Range) -> Result<Y> {
         Ok(match l {
@@ -105,12 +106,16 @@ impl Cx<'_> {
         }
         Ok(())
     }
-    // The only registry of raw binding names. The checker calls this only
-    // for a bare alias declaration in the trusted runtime module.
-    pub(super) fn intrinsic_signature(&mut self, n: &str, s: Range) -> Result<Y> {
+    // Instantiation is restricted to the trusted runtime module.
+    pub(super) fn intrinsic_signature(&mut self, n: I, s: Range) -> Result<Y> {
         if matches!(
             n,
-            "__slice_text" | "__after_literal" | "__reject_region" | "__recognize" | "__fail"
+            I::SliceText
+                | I::SplitRegion
+                | I::AfterLiteral
+                | I::RejectRegion
+                | I::Recognize
+                | I::Fail
         ) {
             self.text_type(s)?;
         }
@@ -119,25 +124,20 @@ impl Cx<'_> {
         let int = || atom("Int");
         let text = || atom(TEXT_TYPE);
         let signature = match n {
-            "__len" | "__dense_len" => {
-                let check = if n == "__len" {
-                    Check::Size
-                } else {
-                    Check::Indices
-                };
-                self.require(s, check, vec![element.clone()]);
+            I::Len => {
+                self.require(s, Check::Size, vec![element.clone()]);
                 fun(vec![element], int())
             }
-            "__slice_text" => fun(vec![text(), int(), int()], text()),
-            "__match_region" => fun(
+            I::SliceText => fun(vec![text(), int(), int()], text()),
+            I::MatchRegion => fun(
                 vec![input(), pattern_driver(element.clone()), int(), int()],
                 element,
             ),
-            "__match_step" | "__recognize" => {
+            I::MatchStep | I::Recognize => {
                 let wrapped = self.fresh();
-                let subject = if n == "__recognize" { text() } else { input() };
+                let subject = if n == I::Recognize { text() } else { input() };
                 let mut args = vec![subject, pattern_driver(element.clone()), int()];
-                if n == "__match_step" {
+                if n == I::MatchStep {
                     args.push(int());
                 }
                 args.extend([
@@ -147,12 +147,13 @@ impl Cx<'_> {
                 ]);
                 fun(args, pair(int(), wrapped))
             }
-            "__line_bounds" | "__word_bounds" => {
-                fun(vec![input(), int(), int()], pair(int(), int()))
-            }
-            "__after_literal" => fun(vec![input(), int(), int(), text()], int()),
-            "__reject_region" => fun(vec![input(), int(), text()], Y::Never),
-            "__cursor" => {
+            I::SplitRegion => fun(
+                vec![input(), int(), int(), text(), text(), text()],
+                Y::Tuple(vec![int(), int(), int()]),
+            ),
+            I::AfterLiteral => fun(vec![input(), int(), int(), text()], int()),
+            I::RejectRegion => fun(vec![input(), int(), text()], Y::Never),
+            I::Cursor => {
                 let source = self.fresh();
                 let result = self.fresh();
                 self.require(s, Check::StorageIter, vec![source.clone(), element.clone()]);
@@ -161,26 +162,17 @@ impl Cx<'_> {
                     fun(vec![], result),
                 )
             }
-            "__fail" => fun(vec![atom(TEXT_TYPE)], Y::Never),
-            "__push" => fun(vec![list(element.clone()), element], atom("Unit")),
-            "__pop_last" => fun(vec![list(element.clone())], element),
-            "__remove" => {
-                let storage = self.fresh();
-                self.require(
-                    s,
-                    Check::KeyedStorage,
-                    vec![storage.clone(), element.clone()],
-                );
-                fun(vec![storage, element], atom("Bool"))
-            }
-            "__add" => {
+            I::Fail => fun(vec![atom(TEXT_TYPE)], Y::Never),
+            I::Push => fun(vec![list(element.clone()), element], atom("Unit")),
+            I::PopLast => fun(vec![list(element.clone())], element),
+            I::Remove => {
                 self.require(s, Check::Key, vec![element.clone()]);
+                let value = self.fresh();
                 fun(
-                    vec![app(crate::SET_TYPE, vec![element.clone()]), element],
-                    atom("Unit"),
+                    vec![app("OrderedMap", vec![element.clone(), value]), element],
+                    atom("Bool"),
                 )
             }
-            _ => return Err(self.error(s, "type", format!("unknown value {n}"))),
         };
         Ok(signature)
     }
@@ -234,12 +226,15 @@ impl Cx<'_> {
         }
         if matches!(&ty, Y::Var(id) if self.rigid.contains_key(id)) {
             let binding = method.ok_or_else(|| {
-                self.error(
+                self.error(span, "type", format!("the concept does not promise {name}"))
+            })?;
+            if binding.mutator {
+                return Err(self.error(
                     span,
                     "type",
-                    format!("the concept does not promise {name}"),
-                )
-            })?;
+                    "a writable method needs a concrete receiver",
+                ));
+            }
             self.ready(binding.effect)?;
             let binding = self.method(&lookup).unwrap();
             let Y::Fn(mut inputs, result, contract) = self.instance(&binding, span) else {
@@ -295,7 +290,7 @@ impl Cx<'_> {
                     &recv,
                     owned.as_deref().unwrap_or(name),
                     if b.mutator {
-                        MethodSite::Mutator
+                        MethodSite::Mutator(self.extension(b.method_target.as_ref().unwrap()))
                     } else {
                         MethodSite::Extension(self.extension(b.method_target.as_ref().unwrap()))
                     },
@@ -306,7 +301,7 @@ impl Cx<'_> {
             }
             Check::Member(name.to_owned(), Box::new(b.clone()))
         } else {
-            if field && name == "run" && matches!(&ty,Y::Named(id,_) if id == crate::PATTERN_TYPE) {
+            if field && matches!(&ty,Y::Named(id,_) if id == crate::PATTERN_TYPE) {
                 self.origins.insert((self.path.clone(), span), 0);
             } else {
                 self.field_origin(receiver, name, span);
@@ -368,7 +363,7 @@ impl Cx<'_> {
                         "intrinsic bindings are private to the standard library",
                     ));
                 }
-                let n = binding.intrinsic.as_ref().unwrap();
+                let n = binding.intrinsic.unwrap();
                 if args
                     .iter()
                     .any(|(kind, _)| !matches!(kind, ArgumentKind::Positional))
@@ -379,17 +374,19 @@ impl Cx<'_> {
                     .iter()
                     .map(|(_, e)| self.expr(e))
                     .collect::<Result<Vec<_>>>()?;
-                if matches!(
-                    n.as_str(),
-                    "__recognize" | "__match_step" | "__match_region"
-                ) {
+                if matches!(n, I::Recognize | I::MatchStep | I::MatchRegion) {
                     if let Some((_, driver)) = args.get(1) {
                         self.readonly_driver(driver)?;
                     }
                 }
-                if matches!(n.as_str(), "__recognize" | "__match_step") {
-                    if let Some((_, wrap)) = args.get(if n == "__recognize" { 4 } else { 5 }) {
+                if matches!(n, I::Recognize | I::MatchStep) {
+                    if let Some((_, wrap)) = args.get(if n == I::Recognize { 4 } else { 5 }) {
                         self.call_effect(self.origin(wrap), vec![None], s);
+                    }
+                }
+                if n.writes_receiver() {
+                    if let Some((_, target)) = args.first() {
+                        self.write_target(target)?;
                     }
                 }
                 let signature = self.instance(&binding, s);
@@ -721,7 +718,7 @@ impl Cx<'_> {
                         ));
                     }
                     if matches!(&ty,Y::Named(id,_) if id == crate::PATTERN_TYPE) {
-                        if let Some((_, driver)) = fs.iter().find(|(name, _)| name == "run") {
+                        if let Some((_, driver)) = fs.first() {
                             self.readonly_driver(driver)?;
                         }
                     }

@@ -174,3 +174,39 @@
                            (select cells captured-cell)))))
 (check-sat)
 (pop)
+
+; A split drops at most the prefix of the field preceding a delimiter.
+; The matching primitives return scalar boundaries. The arithmetic below
+; checks region containment and strict progress for every nonempty region.
+(declare-const region-size Int)
+(declare-const dropped Int)
+(declare-const token-size Int)
+(declare-const trim-size Int)
+(declare-const delim-size Int)
+(define-fun token-end () Int (- (+ dropped token-size) trim-size))
+(define-fun resume-at () Int (+ dropped token-size delim-size))
+(push)
+(assert (and (<= 0 dropped) (<= 0 trim-size token-size)
+             (<= 0 delim-size 4) (<= resume-at region-size)
+             (=> (= delim-size 0) (and (= resume-at region-size) (= trim-size 0)))))
+(assert (not (and (<= 0 dropped token-end resume-at region-size)
+                  (=> (> region-size 0) (> resume-at 0)))))
+(check-sat)
+(pop)
+
+; A frozen outer index followed by a frozen field. The method has finished,
+; so commit its result into the latest outer value, retaining unrelated slots.
+(declare-const root-now (Array Int (Array Int Int)))
+(declare-const slot-key Int)
+(declare-const field-key Int)
+(declare-const probe-slot Int)
+(declare-const probe-field Int)
+(declare-const method-result Int)
+(define-fun root-after () (Array Int (Array Int Int))
+  (store root-now slot-key (store (select root-now slot-key) field-key method-result)))
+(push)
+(assert (distinct (select (select root-after probe-slot) probe-field)
+                  (ite (and (= slot-key probe-slot) (= field-key probe-field))
+                       method-result (select (select root-now probe-slot) probe-field))))
+(check-sat)
+(pop)
