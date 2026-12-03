@@ -8,7 +8,19 @@ Use the complete bundled standard library for the normal language surface. The p
 
 Preserve each module’s full path when loading the library map. For example, the graph declaration is `std/graph/graph.rl`, and BFS lives in `std/graph/bfs.rl`. A replacement library that supports text literals supplies the opaque `Text` type in `std/core/text.rl`. Ship the compiler and `stdlib.json` from the same build.
 
-The ABI encodes a text result as `{"Text":"oak"}`. For nominal variants the declaring path is part of the result. Hosts matching qualified names should use `std/core/option.rl::Option` and `std/core/result.rl::Result`. The ABI v1 tags for Set and Grid apply to the bundled declarations. Copies in project files have their own nominal identities and encode as records. For example, `North` carries the type name `std/grid/direction.rl::Direction`. [Standard library source guide](../std/README.md)
+The ABI encodes a text result as `{"Text":"oak"}`. For nominal variants the declaring path is part of the result. Hosts matching qualified names should use `std/core/option.rl::Option` and `std/core/result.rl::Result`. For example, `North` carries the type name `std/grid/direction.rl::Direction`. [Standard library source guide](../std/README.md)
+
+### Migrating part results
+
+The Wasm entry points are unchanged. Update JSON consumers that read the former `Set`, `Grid` and `Range` tags. The same rules apply to nested values and to copies of the library in a project.
+
+| Expression | Encoded value |
+|---|---|
+| `set([2, 2, 1])` | `{"List":[{"Int":"2"},{"Int":"1"}]}` |
+| `[[3]].grid()` | `{"List":[{"List":[{"Int":"3"}]}]}` |
+| `1..3` | `{"Record":{"type":null,"fields":{"start":{"Int":"1"},"end":{"Int":"3"}}}}` |
+
+A type owner can provide a read-only `encode()` method in Ravel. The host receives its recursively encoded result. Return `display(value)` from a part to select a human-readable Text answer. Automatic debugger snapshots inspect bounded previews and never execute user formatting methods.
 
 ## JavaScript
 
@@ -22,7 +34,7 @@ const compiler = await WebAssembly.compile(
 );
 const library = await (await fetch('./stdlib.json')).json();
 const sources = {
-    'points.rl': 'export let point = pattern { x=int "," y=int; }',
+    'points.rl': 'let point = pattern { x=int "," y=int; }',
     'main.rl': 'import { point } from "./points.rl"\n' +
                'part 1 = #resource("point.txt").parse { point }.x'
 };

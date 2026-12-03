@@ -20,3 +20,5 @@ An ordinary import is private. An exported import forwards the original binding,
 Programs using the implicit prelude keep the same names. Hosts that compare qualified type names in tagged output must use the defining module after the split. For example, the identity of `Counter` moved from `std/prelude.rl::Counter` to `std/counter.rl::Counter`. The same rule applies to `Option`, `Direction` and `Edge` in their defining modules.
 
 The [module conformance cases](../../scripts/conformance/projects.mjs) exercise chained re-exports, nominal identity and private imports.
+
+[RE-0041](0041-default-module-visibility.md) makes declarations public by default and keeps selective re-exports explicit.

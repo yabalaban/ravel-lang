@@ -5,9 +5,9 @@ import { Map, map, lookup } from "std/core/map.rl"
 import { push } from "std/core/array.rl"
 import { reversed } from "../collections/traversal.rl"
 
-type BfsTree<S> = { start: S, distances: Map<S, Int>, parents: Map<S, S> }
+local type BfsTree<S> = { start: S, distances: Map<S, Int>, parents: Map<S, S> }
 
-export fn bfs(_ start, _ neighbors) {
+fn bfs(_ start, _ neighbors) {
     var frontier = [start]
     var depth = 0
     var distances = map()
@@ -29,11 +29,11 @@ export fn bfs(_ start, _ neighbors) {
     BfsTree { start: start, distances: distances, parents: parents }
 }
 
-export extension fn distance_to(self: BfsTree<_>, _ vertex) {
+extension fn distance_to(self: BfsTree<_>, _ vertex) {
     self.distances.lookup(vertex)
 }
 
-export extension fn path_to(self: BfsTree<_>, _ vertex) {
+extension fn path_to(self: BfsTree<_>, _ vertex) {
     if not (vertex in self.distances) { return None }
     var here = vertex
     var backward = [here]

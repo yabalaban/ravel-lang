@@ -6,11 +6,11 @@ import { Iterable } from "std/core/concepts.rl"
 import { Range } from "std/core/range.rl"
 import { slice } from "std/core/slice.rl"
 
-export fn text(_ chars: Iterable<Char>) {
+fn text(_ chars: Iterable<Char>) {
     from_scalars(collect { for ch in chars { yield ch } })
 }
 
-export extension fn join(self: Iterable<Text>, _ separator: Text) {
+extension fn join(self: Iterable<Text>, _ separator: Text) {
     from_scalars(collect {
         var first = true
         for piece in self {
@@ -21,7 +21,7 @@ export extension fn join(self: Iterable<Text>, _ separator: Text) {
     })
 }
 
-export extension fn starts_with(self: Text, _ prefix: Text) {
+extension fn starts_with(self: Text, _ prefix: Text) {
     let pull = self.iter()
     for expected in prefix {
         if case Some(ch) = pull() {
@@ -31,13 +31,13 @@ export extension fn starts_with(self: Text, _ prefix: Text) {
     true
 }
 
-export extension fn ends_with(self: Text, _ suffix: Text) {
+extension fn ends_with(self: Text, _ suffix: Text) {
     let end = self.len()
     let width = suffix.len()
     width <= end and self.slice((end - width)..end) == suffix
 }
 
-export extension fn trim(self: Text) {
+extension fn trim(self: Text) {
     var start = 0
     var end = 0
     var index = 0
@@ -50,7 +50,7 @@ export extension fn trim(self: Text) {
     if start == index { self.slice(start..start) } else { self.slice(start..end) }
 }
 
-export extension fn split_on(self: Text, _ separator: Char) {
+extension fn split_on(self: Text, _ separator: Char) {
     var chars: List<Char> = []
     collect {
         for ch in self {

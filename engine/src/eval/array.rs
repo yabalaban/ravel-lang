@@ -147,6 +147,26 @@ impl Value {
         Some((&text.bytes, text.origin.as_ref()))
     }
     pub(crate) fn packed_text(&self) -> Option<&PackedText> {
+        self.text_storage()?.pack()
+    }
+    // A stop must not allocate the UTF-8 cache for an entire scalar array.
+    pub(super) fn text_prefix(&self, limit: usize) -> Option<String> {
+        let storage = self.text_storage()?;
+        if let Some(text) = storage.utf8.get() {
+            return Some(text.bytes.chars().take(limit).collect());
+        }
+        storage
+            .values
+            .get()?
+            .iter()
+            .take(limit)
+            .map(|v| match v {
+                Value::Char(c) => Some(*c),
+                _ => None,
+            })
+            .collect()
+    }
+    fn text_storage(&self) -> Option<&ArrayStorage> {
         let Self::Record(Some(id), fields) = self else {
             return None;
         };
@@ -156,6 +176,6 @@ impl Value {
         let Self::Array(storage) = fields.values().next()? else {
             return None;
         };
-        storage.pack()
+        Some(storage)
     }
 }

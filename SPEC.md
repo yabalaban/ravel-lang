@@ -15,6 +15,8 @@ On the current development branch, `pattern { … }` introduces the reusable tex
 | Targets | A native runner and a browser-hosted compiler that emits executable WebAssembly (§10). |
 | Capabilities | Sequential evaluation with bundled input. No network, threads, async operations, dynamic loading, or ambient file access. |
 
+Module declarations are public by default. Prefix a declaration with `local` to keep its names in that module. This covers `let` patterns, `var`, functions, extensions, types and their constructors, concepts, syntax and syntax fragments. Explicit `export` on a declaration is redundant. An ordinary import stays private. Use `export import` to forward selected names. Importing a variable gives a live, read-only view of the owner's binding. Only the owner can write it. Visibility modifiers cannot be combined or applied to a block binding, statement, part or arbitrary expression. Block bindings stay lexical.
+
 1. Resolve import and resource paths relative to the declaring file. An import starting with `std/` resolves from the library root. Use slash separators; collapse `.` and `..`. Reject absolute paths, drive-prefixed canonical paths, backslashes, empty names, root escapes, project definitions under `std/`, and duplicate canonical paths.
 2. Load the dependency graph reachable from the entry and prelude. An import cycle, missing source, invalid UTF-8 source, unknown export, or duplicate imported name is a static error. A missing resource is a runtime error only if its directive executes.
 3. Type-check before executing any module. Initialize the prelude first, then imports depth-first in written order, once per canonical module. Within each module evaluate value initializers and statements in source order. Types and function signatures are in scope throughout the module. A local function can be referenced before its declaration through its shared signature, and its body is checked with the bindings visible at the declaration. An initializer reading a still-uninitialized module binding fails.
@@ -30,7 +32,9 @@ On the current development branch, `pattern { … }` introduces the reusable tex
 | Layout | Space, tab, LF and CRLF. A `//` comment ends before the next line ending or EOF. Longest token wins. A file may start with a UTF-8 BOM; ignore it in source. Resource text preserves it. |
 | Namespaces | Uppercase initial for nominal types and constructors. Lowercase or underscore initial for declared values. Type and value names resolve separately. |
 
-Reserved words: `import from export type concept let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
+Reserved words: `import from export local type concept let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
+
+Double-quoted text expressions allow `\(expr)` for display and `\(debug: expr)` for explicit diagnostic formatting. Evaluate each expression exactly once, from left to right, and format it before continuing. Delimiters balance inside the expression, which may itself contain strings or closures. Write `\\(` for a literal backslash followed by a parenthesis. Character literals, import paths, `#resource` paths and literal pattern tokens cannot interpolate.
 
 Separate statements with a newline or semicolon; the closing brace or EOF ends the last statement. Ignore newlines within parentheses or brackets, after an unfinished operator or arrow, before a chained dot, and within grammar sequences. Blank lines separate nothing. Each grammar or match clause has its **own mandatory final semicolon**, including the last clause. A newline cannot terminate a clause. A semicolon between ordinary statements discards the preceding value; a semicolon terminating an arm belongs to the arm.
 
@@ -41,7 +45,7 @@ EBNF uses `[x]` for optional text, `{x}` for repetition, and quoted terminals. `
 ```ebnf
 module      = { importDecl }, { top } ;
 importDecl  = ["export"] "import" "{" csv(name) "}" "from" string ;
-top         = ["export"] (conceptDecl | syntaxDecl) | "export" (typeDecl | fnDecl | letDecl | extDecl) | typeDecl | extDecl
+top         = ["local" | "export"] (conceptDecl | syntaxDecl | typeDecl | fnDecl | extDecl | letDecl | varDecl)
             | "part" integer "=" expr | stmt ;
 typeDecl    = "type" name ["<" csv(name) ">"] "="
               ( "alias" ty | "opaque" ["{" csv(fieldType) "}"] | "{" csv(fieldType) "}" | ctor { "|" ctor } ) ;
@@ -60,7 +64,8 @@ extDecl     = "extension" "fn" name "(" ["var"] param { "," declParam } [","] ")
 declParam   = [(name | "_")] pat [":" ["readonly"] ty] ["=" expr] ;
 param       = pat [":" ty] ;
 letDecl     = "let" param "=" expr ;
-stmt        = letDecl | fnDecl | "var" name [":" ty] "=" expr
+varDecl     = "var" name [":" ty] "=" expr ;
+stmt        = letDecl | fnDecl | varDecl
             | "expect" pat "=" expr | assign | expr
             | "for" ["case"] pat "in" expr block | "while" condition block
             | "return" expr | "break" | "continue" | "yield" expr ;
@@ -81,7 +86,7 @@ suffix      = "(" [csv(arg)] ")" | "." name | subscript | "!"
             | "." receiverSyntaxName "{" clauseTokens "}"
             | closure ;
 arg         = [name ":" | ".."] expr ;
-atom        = literal | name | "$" integer | "()" | "(" expr ")" | "(" expr "," csv(expr) ")"
+atom        = literal | interpolatedText | name | "$" integer | "()" | "(" expr ")" | "(" expr "," csv(expr) ")"
             | "[" [csv(expr)] "]" | "{" [csv(field)] "}" | name "{" csv(field) "}"
             | ifExpr
             | "collect" block | query | closure
@@ -91,6 +96,10 @@ condition   = ["case" pat "="] expr ;
 ifExpr      = "if" condition block ["else" (block | ifExpr)] ;
 field       = name ":" expr ;
 literal     = integer | string | character | "true" | "false" ;
+interpolatedText = quote textSegment interpolation { textSegment interpolation } textSegment quote ;
+interpolation = "\(" ["debug" ":"] expr ")" ;
+(* quote is a double quote. A textSegment is a possibly empty sequence of
+   text characters and escapes from §2, ending before a quote or interpolation. *)
 (* In the default prelude the match form expands the following syntax. *)
 matchExpr   = "match" [expr] "{" arm { arm } "}" ;
 arm         = pat ["where" expr] "=>" body ";" ;
@@ -128,7 +137,7 @@ patternForm = syntaxName ["(" expr ")"] "{" clauseTokens "}" ;
 
 ### Structural parameter concepts
 
-A parameter annotation can name an exported or local concept. Each method signature specifies its external labels, argument types and result. A referenced concept contributes its requirements. Concept references use declaration order. Separate requirements with newlines or semicolons. `Self` denotes the receiver in requirement types. A `type` requirement checks whether its storage type can be formed, including hash-key obligations. The scalar witnesses `self < self` and `self == self` require ordering and equality.
+A parameter annotation can name an exported or local concept. Each method signature specifies its external labels, argument types and result. A standalone `_` in result position infers the result type separately for each implementation. A referenced concept contributes its requirements. Concept references use declaration order. Separate requirements with newlines or semicolons. `Self` denotes the receiver in requirement types. A `type` requirement checks whether its storage type can be formed, including hash-key obligations. The scalar witnesses `self < self` and `self == self` require ordering and equality.
 
 ```rl
 concept Read<Item> { read(at: Int) -> Item }
@@ -156,7 +165,7 @@ A syntax fragment names a rule for reading source tokens. Fragments are compile-
 
 A declaration such as `syntax choose [expr] { arms=match_arms => arms; }` accepts either `choose { ... }` or `choose subject { ... }`. The first produces the projection value. The second evaluates the subject once before applying the projection to it. For a directly projected arm list the selected body executes in the caller’s control-flow context. A receiver form cannot also declare a prefix argument. The standard prelude supplies `match` and `pattern` through the same import mechanism as other forms.
 
-A declaration introduces a named brace form for subsequent expressions in its module. Use `export syntax` and ordinary selective imports or re-exports to share it. The prelude supplies exported forms implicitly. A visible syntax name followed by a brace takes precedence over a trailing closure. An ordinary call with parentheses keeps its meaning.
+A declaration introduces a named brace form for subsequent expressions in its module. Share it through selective imports or re-exports. Use `local syntax` to keep the form private. The prelude supplies exported forms implicitly. A visible syntax name followed by a brace takes precedence over a trailing closure. An ordinary call with parentheses keeps its meaning.
 
 ```rl
 syntax bounds { lo=expr ".." hi=expr => (lo, hi); }
@@ -341,6 +350,16 @@ The limit for either operation must be a nonnegative `Int`; a negative limit fai
 
 Every extension family declares the full signature first. Its declarations must agree on export visibility and on the receiver name, annotation and mutability. A reduced signature retains an ordered subset of its parameters after the receiver. A reduced call selects its declaration by the supplied positional slots and labels, including slots from a statically typed unpack at a known receiver. For example, `xs.sort(key: f)` supplies the key and `xs.sort(first: n)` supplies the limit. The full form also accepts positional and mixed calls under the ordinary argument rules. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name. Structural requirements distinguish method call shapes and preserve field visibility at the original use. The checked witness selects the callable field or extension, arranges named arguments, and supplies omitted defaults. An inferred structural call with no known signature requires explicit argument slots.
 
+### Output and formatting
+
+The prelude exposes three concepts from `std/core/output.rl`. A public extension on a nominal type in its defining module can supply `encode()`, `display()` or `debug()`. These methods take only a value receiver and must be read-only. A lexical extension cannot override automatic output. Generic callers retain output requirements until their concrete argument types are known.
+
+- `Encode` projects a value to data. `encode(x)` or `x.encode()` requests one projection. The default is identity. A part recursively encodes the result, including keys, values and other nested components. The checker rejects cyclic projections, functions, unrepresented opaque values and private nominal types from imported modules anywhere in the resulting data. An encoder may omit implementation fields that cannot themselves be encoded.
+- `Display` produces `Text` for interpolation and `display(x)`. Scalars use their text, lists use brackets, tuples use parentheses, maps and records use braces, and variants use the constructor name and any arguments. Components display recursively. Opaque values other than `Text` require a method. Functions cannot be displayed.
+- `Debug` produces `Text` for explicit diagnostic formatting and `debug(x)`. The fallback samples stored data and hides opaque fields. The debugger always uses this bounded, non-executing inspection path, even if a custom method exists.
+
+Re-entering the same formatter on an equal receiver during interpolation is a runtime requirement failure. An error during projection or formatting aborts the run like any other expression error.
+
 ## 9. Failure and diagnostics
 
 A static error prevents execution. The first dynamic error ends the run. Programs have no exception recovery. Host cancellation and resource exhaustion are distinct host outcomes; neither may produce a successful partial result.
@@ -375,7 +394,9 @@ A debugger must be able to associate a stop with a module and source span and in
 
 The JSON below specifies the executable boundary only. Browser compiler packaging may have its own byte-level ABI; its public adapter must accept an entry path and two path-to-source maps (project and trusted library) and return either Uint8Array module bytes or compile diagnostics. The native compiler must expose the same compile operation for offline builds.
 
-Part expressions must produce printable data. Each encoded value is a one-key object using exactly these tags: Unit, Bool, Int, Char, Text, Tuple, List, Set, Map, Grid, Record, Variant or Range. Unit carries null; Bool carries a JSON boolean; Text and Char carry strings. Tuple, List and Set carry arrays of encoded values in iteration order. Map carries an array of encoded [key,value] pairs. Grid carries an array of encoded rows (each row an array of encoded cells). A Record carries `{"type":null,"fields":{...}}` for an anonymous record or the declaring module path plus `::Name` as its type for a nominal record. A Variant carries `{"type":"module.rl::Name","tag":"Tag","args":[...]}`. Fields and args are recursively encoded; canonical type identifiers denote declarations independent of generic arguments. Range carries a pair of decimal strings for its start and exclusive end. Nominal types from the entry module and exported nominal types can be encoded when their contents are printable. Private types from imported modules, including search handles, are excluded throughout a part value. Functions, grammars and graphs also cannot be returned as parts; reject such result types statically.
+Each encoded part value is a one-key object. The possible keys are `Unit`, `Bool`, `Int`, `Char`, `Text`, `Tuple`, `List`, `Map`, `Record` and `Variant`. Unit carries null, Bool carries a JSON boolean, Int carries a decimal string, and Text and Char carry strings. Tuple and List carry arrays of encoded values. Map carries an array of encoded `[key,value]` pairs in iteration order. A Record carries `{"type":null,"fields":{...}}` for an anonymous record or the declaring module path plus `::Name` as its type for a nominal record. A Variant carries `{"type":"module.rl::Name","tag":"Tag","args":[...]}`. Fields and arguments encode recursively. Canonical type identifiers are independent of generic arguments.
+
+The library projects a Set to a List in insertion order, a Grid to a List of row Lists, and a Range to an anonymous Record with Int fields `start` and `end` (exclusive). This changes the JSON contract for existing hosts. The executable entry points are unchanged. See [RE-0040](evolution/proposals/0040-output-protocols.md).
 
 ## 11. Conformance
 

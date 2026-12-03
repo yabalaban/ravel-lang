@@ -1,11 +1,11 @@
-export type Band = { units: Int, price: Int }
+type Band = { units: Int, price: Int }
 
-export syntax tariff {
+syntax tariff {
     rows=many { "band" size=expr "at" price=expr ";" => Band { units: size, price: price }; }
     => rows;
 }
 
-export fn charge(_ usage: Int, _ bands: List<Band>, overflow price: Int) {
+fn charge(_ usage: Int, _ bands: List<Band>, overflow price: Int) {
     if usage < 0 { fail("usage must be nonnegative") }
     var left = usage
     var total = 0

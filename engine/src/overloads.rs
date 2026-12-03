@@ -240,7 +240,7 @@ export extension fn demo(self: List<Int>) { 3 }
     #[test]
     fn invalid_declarations_report_the_later_source_span() {
         for next in [
-            "extension fn f(self: Int, a) { self }",
+            "local extension fn f(self: Int, a) { self }",
             "export extension fn f(other: Int, a) { other }",
             "export extension fn f(var self: Int, a) { self }",
             "export extension fn f(self: Text, a) { self }",
@@ -331,10 +331,10 @@ export fn right() {11}
             (
                 "std/tools.rl".into(),
                 r#"
-extension fn left(self:Int, add:Int){0}
-extension fn left(self:Int){0}
+local extension fn left(self:Int, add:Int){0}
+local extension fn left(self:Int){0}
 export fn left(){5}
-fn right(){0}
+local fn right(){0}
 export extension fn right(self:Int){self+1}
 "#
                 .into(),

@@ -19,18 +19,20 @@ def write_asset(name, text):
 
 
 css_url = write_asset("style.css", (SITE / "style.css").read_text())
-highlight_url = write_asset("highlight.mjs", (SITE / "highlight.mjs").read_text())
 
 def module_asset(path, dependencies):
     source = path.read_text()
     for name, asset_url in dependencies.items():
-        source = source.replace(f"'./{name}'", f"'{asset_url}'")
+        specifier = name if name.startswith(".") else f"./{name}"
+        source = source.replace(f"'{specifier}'", f"'{asset_url}'")
     return write_asset(path.name, source)
 
 
 shared = {name: write_asset(name, (ROOT / "web" / name).read_text())
           for name in ("format.mjs", "toolchain.mjs")}
-completion_url = write_asset("completion.mjs", (IDE / "completion.mjs").read_text())
+tokens_url = write_asset("tokens.mjs", (IDE / "tokens.mjs").read_text())
+highlight_url = module_asset(SITE / "highlight.mjs", {"../ide/tokens.mjs": tokens_url})
+completion_url = module_asset(IDE / "completion.mjs", {"tokens.mjs": tokens_url})
 demo_url = module_asset(ROOT / "web/demo.mjs", {**shared, "highlight.mjs": highlight_url, "completion.mjs": completion_url})
 editor_url = module_asset(IDE / "editor.mjs", {"highlight.mjs": highlight_url, "completion.mjs": completion_url})
 layout_url = write_asset("layout.mjs", (IDE / "layout.mjs").read_text())

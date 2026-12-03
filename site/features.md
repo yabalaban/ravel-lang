@@ -155,7 +155,36 @@ Callbacks let the search operate on an implicit graph. In the maze, the state is
 
 [Grid source](library-grid-grid.html) · [Graph source](library-graph-graph.html) · [BFS](library-graph-bfs.html) · [Dijkstra](library-graph-dijkstra.html) · [Shortest paths example](examples.html#maze)
 
+## Choosing what a value prints
+
+A program can return the same value as structured data, a label for the reader, or text for diagnostics. The type owner chooses each representation.
+
+```rl
+type Ticket = opaque { number: Int }
+extension fn encode(self: Ticket) { { id: self.number } }
+extension fn display(self: Ticket) { "#\(self.number)" }
+extension fn debug(self: Ticket) { "Ticket(\(self.number))" }
+
+let ticket = Ticket { number: 7 }
+part 1 = ticket
+part 2 = "Admit \(ticket)"
+part 3 = "\(debug: ticket)"
+```
+
+The first answer is a record with an integer field `id`. The next two are the strings **Admit #7** and **Ticket(7)**. Interpolation evaluates expressions once, left to right. Write `\\(` to print a literal `\(`.
+
+Lists and public records already support structural output when their contents do. A set encodes as its members in insertion order, a grid as rows, and a range as a record with `start` and `end`. Each type defines these choices in Ravel. The [output concepts](library-core-output.html) let generic functions request the same capabilities. The debugger samples stored values directly, so pausing never runs a formatter.
+
 ## Modules, resources, and diagnostics
+
+Declarations are public by default. In a module containing the following code, callers can import `next`. The helper `step` stays private.
+
+```rl
+local let step = 2
+fn next(_ n: Int) { n + step }
+```
+
+The same rule applies to types, methods, syntax, concepts and variables. Imported variables reflect updates by the defining module, and callers can only read them. An ordinary import stays in the module. Write `export import { next } from "./steps.rl"` to pass the name on to callers.
 
 The compiler loads the entry file, the prelude, and their reachable imports. Each module has its own declarations. Imports select exported names, including syntax and concepts. A relative path resolves from the declaring file. A path starting with `std/` resolves from the library root. An import cycle, missing export, or incompatible type stops compilation.
 

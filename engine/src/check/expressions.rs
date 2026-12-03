@@ -669,6 +669,13 @@ impl Cx<'_> {
         let s = e.span;
         Ok(match &e.kind {
             E::Lit(l) => self.literal_type(l, s)?,
+            E::Interpolate(parts, _) => {
+                for (_, mode, expr) in parts {
+                    let ty = self.expr(expr)?;
+                    self.require(expr.span, Check::Output(*mode), vec![ty]);
+                }
+                self.text_type(s)?
+            }
             E::Name(n) => self.read(n, s)?,
             E::Tuple(xs) => Y::Tuple(xs.iter().map(|x| self.expr(x)).collect::<Result<_>>()?),
             E::List(xs) => {

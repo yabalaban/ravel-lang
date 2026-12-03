@@ -23,3 +23,5 @@ The compiler selects the operation for a statically known receiver and records i
 ## Verification
 
 [Methods01–06](../../scripts/conformance/projects.mjs) cover generic records, variants, selection and binding, private helpers, type ownership, field collisions and re-export chains.
+
+[RE-0041](0041-default-module-visibility.md) makes declarations public by default and keeps selective re-exports explicit.

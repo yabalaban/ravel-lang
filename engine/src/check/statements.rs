@@ -319,11 +319,18 @@ impl Cx<'_> {
         for (name, params, members, span) in concepts {
             self.define_concept(name, params, members, span)?;
         }
-        for st in &m.body {
-            let st = st.unexported();
+        for top in &m.body {
+            let st = top.unexported();
             let mut ns = vec![];
             match &st.kind {
-                S::Fn { .. } => self.pre_fn(st, false)?,
+                S::Fn {
+                    name, extension, ..
+                } => {
+                    self.pre_fn(st, false)?;
+                    if *extension && matches!(top.kind, S::Export(_)) {
+                        self.register_output(name, st.span)?;
+                    }
+                }
                 S::Let(p, _, _) | S::Expect(p, _) => declared(p, &mut ns),
                 S::Var(n, _, _) => ns.push(n.clone()),
                 _ => {}
@@ -366,18 +373,17 @@ impl Cx<'_> {
                             .methods
                             .insert(name.clone(), self.method(name).unwrap());
                     }
-                    S::Fn { name, .. } => ns.push(name.clone()),
+                    S::Fn { name, .. } | S::Var(name, ..) => ns.push(name.clone()),
                     S::Let(p, ..) => declared(p, &mut ns),
-                    _ => return Err(self.error(
-                        st.span,
-                        "module",
-                        "only types, functions, extensions and immutable bindings can be exported",
-                    )),
+                    _ => {
+                        return Err(self.error(st.span, "module", "expected a module declaration"))
+                    }
                 }
                 for n in ns {
-                    published
-                        .values
-                        .insert(n.clone(), self.find(&n).unwrap().clone());
+                    // Imports observe the owner's cell without acquiring a writable place.
+                    let mut binding = self.find(&n).unwrap().clone();
+                    binding.mutable = false;
+                    published.values.insert(n, binding);
                 }
             }
         }
@@ -665,7 +671,7 @@ impl Cx<'_> {
                     return Err(self.error(s, "type", "part labels must be positive and unique"));
                 }
                 let t = self.expr(e)?;
-                self.require(e.span, Check::Print, vec![t]);
+                self.require(e.span, Check::Output(Output::Encode), vec![t]);
             }
             S::Let(p, _, e) | S::Expect(p, e) => {
                 let intrinsic = match (&st.kind, &e.kind) {

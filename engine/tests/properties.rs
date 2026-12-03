@@ -802,7 +802,7 @@ fn ordered_mutations_match_an_independent_sequence_and_keep_snapshots() {
             order.retain(|k| *k != key);
         }
         src += &format!("part {}=(old{i},prev{i},s,m)\n", expected.len() + 1);
-        let set = |xs: &[u32]| json!({"Set":xs.iter().map(int).collect::<Vec<_>>()});
+        let set = |xs: &[u32]| json!({"List":xs.iter().map(int).collect::<Vec<_>>()});
         let map = |xs: &[u32]| json!({"Map":xs.iter().map(|k|[int(k),int(k)]).collect::<Vec<_>>()});
         expected.push(json!({"Tuple":[set(&previous),map(&previous),set(&order),map(&order)]}));
     }
@@ -1310,9 +1310,9 @@ part 3=g"#;
         assert_eq!(
             values(&check(src, &lib), &Files::new()),
             [
-                json!({"Set":[int(2),int(3)]}),
-                json!({"Set":[int(1),int(2)]}),
-                json!({"Grid":[[int(9),int(2)]]})
+                json!({"List":[int(2),int(3)]}),
+                json!({"List":[int(1),int(2)]}),
+                json!({"List":[{"List":[int(9),int(2)]}]})
             ]
         );
     }
@@ -1431,6 +1431,34 @@ part 1="5".parse {{ p }}"#
             } else {
                 assert_eq!(values(&check(&src, &lib), &Files::new()), [int(6)]);
             }
+        }
+    }
+}
+
+#[test]
+fn only_public_bindings_travel_along_explicit_reexport_chains() {
+    for depth in 0..=3 {
+        let mut modules = Files::from([(
+            "0.rl".into(),
+            "local let (secret, _)=(9, 0)\nlet (a, b)=(1, 2)\nvar n=0\nfn tick(){ n += a + b }".into(),
+        )]);
+        for i in 0..depth {
+            modules.insert(
+                format!("{}.rl", i + 1),
+                format!("export import {{a, b, n, tick}} from \"{i}.rl\""),
+            );
+        }
+        let import = format!("import {{a, b, n, tick}} from \"{depth}.rl\"\n");
+        modules.insert("main.rl".into(), format!("{import}tick()\npart 1=n"));
+        let p = compile_bundle("main.rl", &modules, &core()).unwrap();
+        assert_eq!(values(&p, &Files::new()), [int(3)]);
+        for (source, code) in [
+            (format!("{import}n += 1"), "type"),
+            (format!("import {{secret}} from \"{depth}.rl\""), "module"),
+        ] {
+            modules.insert("main.rl".into(), source);
+            let error = compile_bundle("main.rl", &modules, &core()).err().unwrap();
+            assert_eq!(error.code, code, "depth {depth}");
         }
     }
 }

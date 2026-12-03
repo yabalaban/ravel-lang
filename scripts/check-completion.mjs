@@ -303,4 +303,40 @@ assert.match(nestedColor('read { value=int; }'), /tok-builtin">int</);
 function availableForm(grammar, source) {
     return grammar.patterns.some(p => !p.name && p.beginCaptures?.[1]?.name === 'support.function.ravel' && new RegExp(p.begin).test(source));
 }
+const visible = libraryCompletions({
+    'api.rl': `import { internal } from "dep.rl"
+export import { forwarded } from "dep.rl"
+local let hidden = 0
+let answer = 42
+var ticks = 0
+local type Secret = Hush
+type Flag = Ready | Done
+local syntax fragment alias = expr
+local syntax hide { x=expr => x; }
+local extension fn secret(var self: Flag) { 1 }
+extension fn read(self: Flag) { 1 }
+local fn utility() { 2 }
+fn public_fn() { let inside = 0; utility() }`,
+    'dep.rl': 'let internal = 1\nlet forwarded = 2',
+}, 'api.rl').map(item => item.name).sort();
+assert.deepEqual(visible, ['Done','Flag','Ready','answer','forwarded','public_fn','read','ticks']);
+const forwarded = libraryCompletions({
+    'api.rl': 'export import { Box, a, b } from "./box.rl"',
+    'box.rl': `let (a, (_, b)) = (1, (2, 3))
+local let (secret, hidden) = (0, 1)
+extension fn read(self:Box) { self.value }
+local extension fn other(self:Box) { self.value }
+type Box = {value:Int}`,
+}, 'api.rl');
+assert.deepEqual(forwarded.map(item => item.name).sort(), ['Box','a','b','read']);
+assert.ok(names('loc|').includes('local'));
+assert.ok(names('let visible = 1\npart 1 = "value=\\(vis|)"').includes('visible'));
+assert.deepEqual(names('let visible = 1\npart 1 = "value=\\(f(2)) vis|"'), []);
+assert.deepEqual(names('let visible = 1\npart 1 = "value=\\\\(vis|)"'), []);
+assert.match(color('local let n = 1'), /tok-keyword">local</);
+assert.match(color(String.raw`"hello \(f(42)) world"`), /tok-function">f<.*tok-number">42<.*tok-string"> world"/);
+assert.doesNotMatch(color(String.raw`"hello \\(f(42)) world"`), /tok-function/);
+const interpolation = grammar.patterns.find(rule => rule.name === 'string.quoted.double.ravel').patterns[0];
+assert.ok(new RegExp(interpolation.begin).test('\\('));
+assert.ok(!new RegExp(interpolation.begin).test('('));
 console.log('Completion, insertion, scope, resource path and highlighting checks passed.');

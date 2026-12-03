@@ -19,7 +19,7 @@ fn range_sugar_uses_the_library_type_and_methods() {
         (PRELUDE_PATH.into(), "export import { Range } from \"./core/range.rl\"".into()),
     ]);
     assert_eq!(run("type Range = { unrelated: Bool }\npart 1 = (2..4, (2..4).len(), Range {unrelated:true})",&library),
-        json!([{"label":"1","value":{"Tuple":[{"Range":["2","4"]},{"Int":"99"},{"Record":{"type":"main.rl::Range","fields":{"unrelated":{"Bool":true}}}}]}}]));
+        json!([{"label":"1","value":{"Tuple":[{"Record":{"type":"std/core/range.rl::Range","fields":{"start":{"Int":"2"},"end":{"Int":"4"}}}},{"Int":"99"},{"Record":{"type":"main.rl::Range","fields":{"unrelated":{"Bool":true}}}}]}}]));
 }
 
 #[test]
@@ -40,7 +40,7 @@ part 4 = "A🙂𐍈Z".slice(1..3)
     );
     assert_eq!(
         parts[1]["value"],
-        json!({"Tuple":[{"Range":["5","1"]},{"Int":"0"},{"List":[]}]})
+        json!({"Tuple":[{"Record":{"type":null,"fields":{"start":{"Int":"5"},"end":{"Int":"1"}}}},{"Int":"0"},{"List":[]}]})
     );
     assert_eq!(
         parts[2]["value"],

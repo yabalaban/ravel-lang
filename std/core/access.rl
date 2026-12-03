@@ -1,8 +1,8 @@
 import { storage_cursor, storage_len } from "./intrinsics.rl"
 import { Option } from "./option.rl"
 
-export extension fn iter(self) { storage_cursor(self, Some, None) }
+extension fn iter(self) { storage_cursor(self, Some, None) }
 
-export extension fn len(self) { storage_len(self) }
-export extension fn contains(self, _ value) { value in self }
-export extension fn at(self, _ key) { self[key] }
+extension fn len(self) { storage_len(self) }
+extension fn contains(self, _ value) { value in self }
+extension fn at(self, _ key) { self[key] }

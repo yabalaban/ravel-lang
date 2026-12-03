@@ -176,9 +176,9 @@ export let number: Pattern<Int> = pattern { int; }
             r#"
 import { number } from "./numbers.rl"
 type Pattern<T> = Local(T)
-let local: Pattern<Int> = Local(9)
+let custom: Pattern<Int> = Local(9)
 syntax row { item=text_pattern => pattern { sep(",") { item }; }; }
-part 1 = ("01,2".parse { row { number } }, match "03" { number(v) => v; _ => -1; }, local)
+part 1 = ("01,2".parse { row { number } }, match "03" { number(v) => v; _ => -1; }, custom)
 "#
             .into(),
         ),
@@ -360,7 +360,7 @@ part 1 = "→".parse { middle }"#;
 #[test]
 fn replacement_pattern_requires_canonical_driver_shape() {
     let declared =
-        "export type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }";
+        "type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }";
     for malformed in [
         "export type Pattern<T> = { run: fn(PatternInput, Int, Int) -> (Int, T) }",
         "export type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, Int) }",

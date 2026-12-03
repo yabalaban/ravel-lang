@@ -1,7 +1,7 @@
 use super::*;
 
 impl Decl {
-    fn members(&self) -> impl Iterator<Item = &Y> {
+    pub(super) fn members(&self) -> impl Iterator<Item = &Y> {
         self.fields
             .iter()
             .flat_map(|fs| fs.values())
@@ -11,7 +11,7 @@ impl Decl {
 
 impl Y {
     // Structural walks include function results after their arguments.
-    fn children(&self) -> impl Iterator<Item = &Y> {
+    pub(super) fn children(&self) -> impl Iterator<Item = &Y> {
         let (args, fields, result): (&[Y], _, _) = match self {
             Y::Named(_, args) | Y::Tuple(args) => (args, None, None),
             Y::Fn(args, result, _) => (args, None, Some(result.as_ref())),
@@ -579,6 +579,16 @@ impl Cx<'_> {
                 }) {
                     return Ok(true);
                 }
+                // Keep a promised formatter until a concrete instantiation can
+                // populate the nested output slots for this generic function.
+                if let Check::Output(mode) = r.kind {
+                    if bounds.iter().any(|known| {
+                        matches!(&known.kind, Check::Required(op)
+                        if mode.method() == op.name && op.labels.is_empty())
+                    }) {
+                        return Ok(false);
+                    }
+                }
                 return Err(self.error(
                     r.span,
                     "type",
@@ -706,7 +716,11 @@ impl Cx<'_> {
                 }
             }
             Check::Size => matches!(name, "Array" | "OrderedMap" | TEXT_TYPE),
-            Check::Eq | Check::Key | Check::Print => {
+            Check::Output(mode) => {
+                self.check_output(t, *mode, s, &mut Vec::new())?;
+                true
+            }
+            Check::Eq | Check::Key => {
                 self.data_cap(t, &r.kind, s, &mut Set::new())?;
                 true
             }
@@ -736,10 +750,7 @@ impl Cx<'_> {
                 if n == TEXT_TYPE {
                     return Ok(());
                 }
-                if matches!(n.as_str(), crate::PATTERN_INPUT)
-                    || (matches!(kind, Check::Print)
-                        && self.decls.get(n).is_some_and(|d| !d.host_visible))
-                {
+                if n == crate::PATTERN_INPUT {
                     return Err(self.error(s, "type", format!("{t} cannot be used for {kind:?}")));
                 }
                 if matches!(kind, Check::Key) && matches!(n.as_str(), "OrderedMap" | "Array") {

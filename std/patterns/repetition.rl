@@ -3,7 +3,7 @@ import { text_pattern } from "std/core/fragments.rl"
 import { Option } from "std/core/option.rl"
 import { fail } from "std/core/failure.rl"
 
-fn repeated(_ rule: Pattern<_>, _ separator) {
+local fn repeated(_ rule: Pattern<_>, _ separator) {
     make_pattern({ (input, start, end) =>
         var pos = start
         var required = false
@@ -23,8 +23,8 @@ fn repeated(_ rule: Pattern<_>, _ separator) {
     })
 }
 
-export syntax many { rule=text_pattern => repeated(rule, None); }
-export syntax sep(delimiter) {
+syntax many { rule=text_pattern => repeated(rule, None); }
+syntax sep(delimiter) {
     rule=text_pattern => {
         if delimiter == "" { fail("a separator must consume at least one scalar") }
         repeated(rule, Some(delimiter))

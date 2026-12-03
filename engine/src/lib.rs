@@ -103,6 +103,7 @@ pub struct Program {
     pub order: Vec<String>,
     #[serde(default)]
     pub(crate) witnesses: Witnesses,
+    pub(crate) output: OutputMethods,
     pub(crate) layouts: BTreeMap<String, ModuleLayout>,
     pub(crate) prelude: BTreeSet<String>,
     pub(crate) private_records: BTreeMap<String, PrivateRecord>,
@@ -143,6 +144,10 @@ pub(crate) enum ArgumentSource {
     RecordField(usize, String),
     Default(usize),
 }
+
+/// Only the checker chooses a projection. Runtime dispatch uses its slot
+/// and the canonical type identity, including for nested generic values.
+pub(crate) type OutputMethods = BTreeMap<ast::Output, BTreeMap<String, usize>>;
 
 /// Requirement, access module, then receiver identity.
 pub(crate) type Witnesses =
@@ -291,7 +296,16 @@ pub fn compile_with(
     check::check(&mut p)?;
     for module in p.modules.values_mut() {
         module.imports.clear();
-        module.body.retain(|stmt| !matches!(stmt.unexported().kind, ast::S::Concept(..)));
+        module.body = std::mem::take(&mut module.body)
+            .into_iter()
+            .filter_map(|stmt| {
+                let stmt = match stmt.kind {
+                    ast::S::Export(inner) => *inner,
+                    _ => stmt,
+                };
+                (!matches!(stmt.kind, ast::S::Concept(..))).then_some(stmt)
+            })
+            .collect();
     }
     Ok(p)
 }
@@ -303,6 +317,7 @@ fn empty_program(entry: String) -> Program {
         modules: BTreeMap::new(),
         order: Vec::new(),
         witnesses: BTreeMap::new(),
+        output: BTreeMap::new(),
         layouts: BTreeMap::new(),
         prelude: BTreeSet::new(),
         private_records: BTreeMap::new(),

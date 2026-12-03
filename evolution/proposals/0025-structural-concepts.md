@@ -39,3 +39,5 @@ The collection concepts import the storage defaults directly. With an empty prel
 Replace the declaration keyword `constraint` with `concept`. The former is available as an identifier. Rename any existing identifier called `concept`. Programs relying on prelude exports can continue to use the same library names. Update selective imports using the table above. Hosts inspecting qualified nominal names should replace the `std/search.rl` prefix with `std/graph/bfs.rl` for `BfsTree`, or `std/graph/dijkstra.rl` for `Edge` and `Routes`.
 
 The conformance suite checks the keyword change, structural satisfaction, and selective imports under an empty prelude on native and WebAssembly. Editor tests check suggestions and highlighting for the keyword.
+
+[RE-0040](0040-output-protocols.md) revises structured output and specifies how the type owner selects a representation.

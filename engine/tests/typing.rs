@@ -58,7 +58,7 @@ fn static_rejections() {
 }
 #[test]
 fn imports_keep_origins_and_exports() {
-    let lib = "export type Item<T> = New(T)\nlet secret = 2\nexport fn id(_ x){x}";
+    let lib = "export type Item<T> = New(T)\nlocal let secret = 2\nexport fn id(_ x){x}";
     project(
         "import { Item, id } from \"a.rl\"\npart 1 = (id(New(1)),id(New(true)))",
         "",

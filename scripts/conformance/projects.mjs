@@ -388,9 +388,9 @@ part 4 = [[1,2]].grid()
 part 5 = Point { x: 3 }
 part 6 = Item("ok")
 part 7 = 1..3`, run(answers(
-            {Unit:null}, {Set:[int(2),int(1)]}, {Map:[[text('b'),int(1)],[text('a'),int(4)]]},
-            {Grid:[[int(1),int(2)]]}, {Record:{type:'main.rl::Point',fields:{x:int(3)}}},
-            {Variant:{type:'main.rl::Choice',tag:'Item',args:[text('ok')]}},{Range:['1','3']}))),
+            {Unit:null}, {List:[int(2),int(1)]}, {Map:[[text('b'),int(1)],[text('a'),int(4)]]},
+            list(ints(1,2)), {Record:{type:'main.rl::Point',fields:{x:int(3)}}},
+            {Variant:{type:'main.rl::Choice',tag:'Item',args:[text('ok')]}},record({start:int(1),end:int(3)})))),
         {
             id: 'E25', title: 'caller-supplied multi-file library source',
             files: {'main.rl':'part 1 = 20.double()'},
@@ -433,7 +433,7 @@ part 3 = ({wrapped: [batch]}).wrapped[0].head()`,
         },
         staticCase('Methods02', 'private receiver methods stay local',
             'import { Box } from "./types.rl"\npart 1 = Box{n:3}.secret()', 'type', at(2), {
-                'types.rl': 'export type Box = { n:Int }\nextension fn secret(self: Box) { self.n }',
+                'types.rl': 'export type Box = { n:Int }\nlocal extension fn secret(self: Box) { self.n }',
             }),
         {
             id:'Methods03', title:'an imported receiver can have a lexical extension family',
@@ -495,7 +495,7 @@ part 1 = [None, Some(0)].filter_map(f)`, run(errRun('arithmetic', at(1)))),
             'syntax dup { "by" a=expr => a;\n "by" b=ident => b; }', 'syntax', at(2)),
         staticCase('Syntax07', 'a private form cannot be imported',
             'import { keep } from "./forms.rl"', 'module', at(1),
-            {'forms.rl': 'syntax keep { x=expr => x; }'}),
+            {'forms.rl': 'local syntax keep { x=expr => x; }'}),
         staticCase('Syntax08', 'unknown clause keyword is diagnosed at the invocation',
             'syntax pick { "from" x=expr => x; }\npart 1 = pick { other 2 }', 'syntax', at(2)),
         project('Syntax09', 'grammar separators bound expressions outside nested delimiters',
@@ -881,12 +881,12 @@ part 2 = calls`, run(answers(int(5),int(1)))),
             'fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }\nvar n=0\npart 1=guarded({ x => n += x; n })', 'effect', at(3)),
         staticCase('Contract03', 'private module handles cannot escape inside a part',
             'import { make } from "./mod.rl"\npart 1 = [make()]', 'type', at(2),
-            {'mod.rl':'type Tree = { root: Int }\nexport fn make() { Tree{root:2} }'}),
+            {'mod.rl':'local type Tree = { root: Int }\nexport fn make() { Tree{root:2} }'}),
         project('Contract04', 'a private handle can expose a printable value',
             'part 1 = bfs(0, { x => [x] }).distance_to(0)!', run(answers(int(0)))),
         staticCase('Contract05', 'nested instances of a public wrapper preserve private payload checks',
             'import { make } from "./mod.rl"\ntype Box<T> = { value:T }\npart 1 = Box{value:Box{value:make()}}', 'type', at(3),
-            {'mod.rl':'type Hidden = H\nexport fn make() { H }'}),
+            {'mod.rl':'local type Hidden = H\nexport fn make() { H }'}),
         project('Contract06', 'phantom type parameters do not escape into the host value',
             'type Marker<T> = Mark\nlet m: Marker<fn(Int) -> Int> = Mark\npart 1 = m',
             run(answers({Variant:{type:'main.rl::Marker',tag:'Mark',args:[]}}))),
@@ -1057,7 +1057,7 @@ part 1 = (m.keys(), m.lookup(3) == Some(None), m.lookup(5) == None, m.len())
 part 2 = m.values() == [Some(7), None]
 let a=set([8,2,4])
 let b=set([4,8,7])
-part 3 = (a.union(b), a.intersection(b), a)`, run(answers(tuple(ints(8,3),bool(true),bool(true),int(2)),bool(true),tuple({Set:[8,2,4,7].map(int)},{Set:[8,4].map(int)},{Set:[8,2,4].map(int)})))),
+part 3 = (a.union(b), a.intersection(b), a)`, run(answers(tuple(ints(8,3),bool(true),bool(true),int(2)),bool(true),tuple({List:[8,2,4,7].map(int)},{List:[8,4].map(int)},{List:[8,2,4].map(int)})))),
         project('Graph04', 'literal and runtime graph builders preserve order, direction and isolated vertices',
             `let pairs = [(3,1),(1,1),(3,1),(1,4)]
 let d = digraph(vertices: 8..10, edges:pairs)
@@ -1083,7 +1083,7 @@ let direction: Direction = East
 let arcs: Graph<Text> = digraph { "a" -> "b"; }
 part 1 = (bfs("a", arcs.neighbors).distance_to("b")!, cells, "λ")
 part 2 = (direction.left(), direction.step())`},
-            runs:[run(answers(tuple(int(1),{Grid:[[int(1),int(2)]]},text('λ')),
+            runs:[run(answers(tuple(int(1),list(ints(1,2)),text('λ')),
                 tuple({Variant:{type:'std/grid/direction.rl::Direction',tag:'North',args:[]}},tuple(int(1),int(0)))))],
         },
         project('Library02', 'full windows are independent across ring wraps and nested writes',
@@ -1409,6 +1409,64 @@ let nested = make_pattern({ (outer, start, end) =>
     (end, n)
 })
 part 1 = "abc".parse { nested }`, run(errRun('grammar'))),
+        {
+            id: 'Visibility01', title: 'module declarations are public and imports read the owning cell',
+            files: {
+                'lib.rl': `local let step = 2
+var ticks = 0
+fn advance() { ticks += step }
+type Clock = { start: Int }
+local extension fn offset(self: Clock) { self.start + ticks }
+extension fn read(self: Clock) { self.offset() }
+concept Readable { read() -> Int }
+let initial = Clock {start: 10}
+syntax keep { x=expr => x; }`,
+                'main.rl': `import { Clock, initial, ticks, advance, Readable, keep } from "./lib.rl"
+fn read(_ item: Readable) { item.read() }
+part 1 = keep { read(initial) }
+advance()
+part 2 = (ticks, initial.read())`,
+            }, runs: [run(answers(int(10), tuple(int(2), int(12))))],
+        },
+        staticCase('Visibility02', 'a local helper is hidden',
+            'import { helper } from "lib.rl"', 'module', at(1), {'lib.rl': 'local fn helper() { 42 }'}),
+        staticCase('Visibility03', 'an imported variable cannot be assigned',
+            'import { n } from "lib.rl"\nn += 1', 'type', at(2), {'lib.rl': 'var n = 0'}),
+        staticCase('Visibility04', 'local requires a declaration', 'local part 1 = 1', 'syntax', at(1)),
+        staticCase('Visibility05', 'local is only for module declarations', 'fn f() { local let x = 1 }', 'syntax', at(1)),
+        staticCase('Visibility06', 'a local type is hidden with its constructors',
+            'import { State } from "lib.rl"', 'module', at(1), {'lib.rl': 'local type State = Ready | Done'}),
+        {
+            id: 'Output01', title: 'owner projections travel with values and work inside generic calls',
+            files: {
+                'lib.rl': String.raw`type Ticket = opaque { n:Int }
+fn ticket(_ n) { Ticket { n:n } }
+extension fn encode(self: Ticket) { { id:self.n } }
+extension fn display(self: Ticket) { "#\(self.n)" }
+extension fn debug(self: Ticket) { "Ticket(\(self.n))" }`,
+                'main.rl': String.raw`import { ticket } from "lib.rl"
+fn render(_ x: Display) { "id=\(x)" }
+let item = ticket(7)
+part 1 = [item]
+part 2 = "\(render(item)) \(debug: item)"`,
+            }, runs: [run(answers(list(record({id:int(7)})), text('id=#7 Ticket(7)')))],
+        },
+        project('Output02', 'library encodings compose in containers', String.raw`part 1 = (set([3,2,3]), [[4,5]].grid(), 0..2)
+part 2 = "\(set([3,2,3])) \([[4,5]].grid()) \(0..2)"`,
+            run(answers(tuple(ints(3,2), list(ints(4,5)), record({start:int(0), end:int(2)})), text('Set[3, 2] 4 5 0..2')))),
+        project('Output03', 'nested interpolations evaluate once from left to right', String.raw`var n = 0
+fn tick() { n += 1; n }
+part 1 = "🐈 \(tick()) \("nested \(tick())") \\(literal)"
+part 2 = n`, run(answers(text('🐈 1 nested 2 \\(literal)'), int(2)))),
+        staticCase('Output04', 'projection cycles through storage are rejected',
+            'type Bad = Loop\nextension fn encode(self: Bad) { [self] }\npart 1 = Loop', 'type', at(3)),
+        staticCase('Output05', 'opaque data requires an explicit representation',
+            'type Secret = opaque { n:Int }\npart 1 = Secret { n:42 }', 'type', at(2)),
+        staticCase('Output06', 'a formatter cannot mutate captured state', String.raw`var n = 0
+type T = One
+extension fn display(self: T) { n += 1; "one" }
+part 1 = "\(One)"`, 'effect', at(3)),
+        staticCase('Output07', 'interpolation needs an expression', String.raw`part 1 = "\()"`, 'syntax', at(1)),
         project('Order20', 'plain sort keeps provably read-only callbacks in pattern projections',
             'let g=pattern { n=int => [n,0].sort(); }\npart 1="3".parse { g }',run(answers(ints(0,3)))),
         project('List01', 'array imports and the prelude retain mutating places',
@@ -1460,7 +1518,7 @@ part 1=(drop(1),drop(1))
 m[1]=3
 part 2=(m.keys(),snapshot.keys(),m[1]>=2)
 var sets=[set([2,1,3])]
-part 3=(sets[0].remove(1),sets[0].remove(9),sets[0])`,run(answers(tuple(bool(true),bool(false)),tuple(ints(2,1),ints(1,2),bool(true)),tuple(bool(true),bool(false),{Set:[int(2),int(3)]})))),
+part 3=(sets[0].remove(1),sets[0].remove(9),sets[0])`,run(answers(tuple(bool(true),bool(false)),tuple(ints(2,1),ints(1,2),bool(true)),tuple(bool(true),bool(false),{List:[int(2),int(3)]})))),
         staticCase('Review12','key removal needs a mutable place','let xs=set([1])\npart 1=xs.remove(1)','type',at(2)),
         staticCase('Review13','key removal checks the key type','var xs=set([1])\npart 1=xs.remove("a")','type',at(2)),
         project('Review14','text subscripts use Unicode scalar positions',

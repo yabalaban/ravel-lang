@@ -10,6 +10,7 @@ export import { Iterable, Indexable, IndexedSequence, Countable, Hashable, Compa
 export import { at, iter, len, contains } from "std/core/access.rl"
 export import { List, push, pop_last } from "std/core/array.rl"
 export import { Map, map, lookup, keys, values, remove } from "std/core/map.rl"
+export import { Encode, Display, Debug, encode, display, debug } from "std/core/output.rl"
 export import { slice } from "std/core/slice.rl"
 
 export import { chars, words } from "./patterns/tokens.rl"

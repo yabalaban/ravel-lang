@@ -45,7 +45,7 @@ fn prelude_only_reexports_and_dependencies_point_down() {
             "patterns" => &["core", "patterns"],
             "text" => &["core", "text"],
             "collections" => &["core", "ordering", "collections"],
-            "grid" => &["core", "grid"],
+            "grid" => &["core", "text", "grid"],
             "graph" => &["core", "ordering", "collections", "graph"],
             _ => panic!("declare dependencies for {path}"),
         };

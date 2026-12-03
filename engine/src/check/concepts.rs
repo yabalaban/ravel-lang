@@ -134,7 +134,13 @@ impl Cx<'_> {
                         .iter()
                         .map(|(_, t)| self.translate(t, Some(&types)))
                         .collect::<Result<_>>()?;
-                    let result = self.translate(result, Some(&types))?;
+                    // An omitted concrete result is an associated type inferred per witness.
+                    let result = if matches!(&result.kind, T::Named(n, a) if n == "_" && a.is_empty())
+                    {
+                        self.fresh()
+                    } else {
+                        self.translate(result, Some(&types))?
+                    };
                     let local = self.p.modules[&self.path].body.iter().any(|stmt| {
                         let kind = &stmt.unexported().kind;
                         matches!(kind, S::Fn { name, extension: true, .. } if name == method)
@@ -154,6 +160,17 @@ impl Cx<'_> {
                     let before = self.pending.len();
                     self.storage_bounds(&signature, member.span);
                     let mut required = self.pending.split_off(before);
+                    // A zero-argument output requirement promises the complete
+                    // capability, including the results of nested projections.
+                    if op.labels.is_empty() {
+                        if let Some(mode) = Output::for_method(&op.name) {
+                            required.push(self.obligation(
+                                Check::Output(mode),
+                                vec![Y::Var(receiver)],
+                                member.span,
+                            ));
+                        }
+                    }
                     required.push(self.obligation(
                         Check::Required(op),
                         vec![Y::Var(receiver), signature],

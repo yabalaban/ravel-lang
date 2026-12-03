@@ -1,6 +1,6 @@
 # Ravel standard library
 
-Start at [the prelude](prelude.rl) to find a public name. It only re-exports declarations. Every library module imports its own dependencies. Projects get the prelude automatically and can choose extra operations with selective imports.
+Start at [the prelude](prelude.rl) to find a public name. It only re-exports declarations. Every library module imports its own dependencies. Declarations are public by default. Mark private helpers `local` and use `export import` to forward selected names. Projects get the prelude automatically and can choose extra operations with selective imports.
 
 ## Dependency rules
 
@@ -13,7 +13,7 @@ Each directory may import its own modules. The last column lists all other direc
 | `text/` | [Join, trim, split, prefix and suffix checks](text/operations.rl) | Core |
 | `ordering/` | [Order expressions](ordering/order.rl), [binary heaps](ordering/heap.rl), [stable sorting and ranking](ordering/sort.rl) | Core |
 | `collections/` | [Set](collections/set.rl), [Counter](collections/counter.rl), [transformations](collections/transform.rl), [selection](collections/selection.rl), [traversal](collections/traversal.rl) and [reductions](collections/reduce.rl) | Core, ordering |
-| `grid/` | [Rectangular grids](grid/grid.rl) and [four-way movement](grid/direction.rl) | Core |
+| `grid/` | [Rectangular grids](grid/grid.rl) and [four-way movement](grid/direction.rl) | Core, text |
 | `graph/` | [Graph literals and queries](graph/graph.rl), [BFS](graph/bfs.rl) and [Dijkstra](graph/dijkstra.rl) | Core, collections, ordering |
 
 For example, Counter uses ranking, ranking uses a heap, and Dijkstra uses the same heap with a different comparator. Keeping the heap in ordering lets ranking work without importing collections. Equal keys retain input order in a sort. Equal costs retain discovery order in a search.
@@ -25,6 +25,7 @@ Only [intrinsics](core/intrinsics.rl) binds raw runtime operations. Its 13 bindi
 - [Array](core/array.rl) and [map](core/map.rl) name the storage types and expose their operations. [Access](core/access.rl) supplies the defaults imported by [structural concepts](core/concepts.rl).
 - [Option](core/option.rl), [Result](core/result.rl), [Range](core/range.rl) and [fail](core/failure.rl) define the common vocabulary for absence, recoverable errors, traversal and fatal errors.
 - [Text](core/text.rl) owns Unicode scalar storage. [Slice](core/slice.rl) preserves resource coordinates. The higher text layer builds operations on these primitives.
+- [Output](core/output.rl) defines `Encode`, `Display` and `Debug`. The modules that own Set, Grid and Range choose their representations with ordinary Ravel methods. The host receives lists, nested lists and records respectively.
 - [Match](core/match.rl) dispatches on values. [Pattern](core/pattern.rl) owns the recognizer representation, `parse`, `scan` and checked operations for composing recognizers. The patterns layer decides how to interpret separators, whitespace and line endings.
 
 ## Import a module
@@ -45,10 +46,10 @@ The answer is `2`. This example also works with an empty prelude. Use absolute `
 A method declared on a nominal type in its defining module travels with that type. An extension on an imported type, native storage, an alias or a concept is visible where declared or imported by name. Neither form opens another module's opaque fields. Put the full signature first when supplying shorter call forms.
 
 ```rl
-export extension fn total(self: Iterable<Int>, _ initial: Int) {
+extension fn total(self: Iterable<Int>, _ initial: Int) {
     self.fold(initial, { (n, x) => n + x })
 }
-export extension fn total(self: Iterable<Int>) { self.total(0) }
+extension fn total(self: Iterable<Int>) { self.total(0) }
 part 1 = ([2, 3].total(), [2, 3].total(10))
 ```
 

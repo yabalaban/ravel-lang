@@ -11,6 +11,7 @@ mod effects;
 use effects::{CallbackContract, Effect, Invocation};
 mod expressions;
 mod inference;
+mod output;
 mod patterns;
 mod statements;
 
@@ -84,7 +85,7 @@ enum Check {
     Eq,
     Ord(Option<Id>),
     Key,
-    Print,
+    Output(Output),
     Add,
     Iter(Id),
     StorageIter,
@@ -185,6 +186,7 @@ struct DeferredFunction {
 
 struct Cx<'a> {
     witnesses: crate::Witnesses,
+    output: crate::OutputMethods,
     witness_effects: Map<String, Id>,
     rigid: Map<Id, Vec<Req>>,
     implementations: Map<(String, String), Binding>,
@@ -213,6 +215,7 @@ struct Cx<'a> {
 pub(crate) fn check(program: &mut Program) -> Result<()> {
     let mut cx = Cx {
         witnesses: Map::new(),
+        output: Map::new(),
         witness_effects: Map::new(),
         rigid: Map::new(),
         implementations: Map::new(),
@@ -290,11 +293,15 @@ pub(crate) fn check(program: &mut Program) -> Result<()> {
         .cloned()
         .collect();
     let Cx {
-        layouts, witnesses, ..
+        layouts,
+        witnesses,
+        output,
+        ..
     } = cx;
     program.prelude = prelude;
     program.layouts = layouts;
     program.witnesses = witnesses;
+    program.output = output;
     program.private_records = private_records;
     Ok(())
 }

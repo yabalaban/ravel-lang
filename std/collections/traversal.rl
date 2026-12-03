@@ -6,9 +6,9 @@ import { len } from "std/core/access.rl"
 import { push } from "std/core/array.rl"
 import { map } from "std/core/map.rl"
 
-export extension fn indices(self: IndexedSequence<_>) { 0..self.len() }
+extension fn indices(self: IndexedSequence<_>) { 0..self.len() }
 
-export extension fn enumerate(self: Iterable<_>) {
+extension fn enumerate(self: Iterable<_>) {
     var index = 0
     collect {
         for item in self {
@@ -18,7 +18,7 @@ export extension fn enumerate(self: Iterable<_>) {
     }
 }
 
-export extension fn zip(self: Iterable<_>, _ other: Iterable<_>) {
+extension fn zip(self: Iterable<_>, _ other: Iterable<_>) {
     let left = self.iter()
     let right = other.iter()
     collect {
@@ -28,7 +28,7 @@ export extension fn zip(self: Iterable<_>, _ other: Iterable<_>) {
     }
 }
 
-export extension fn adjacent_pairs(self: Iterable<_>) {
+extension fn adjacent_pairs(self: Iterable<_>) {
     collect {
         var previous = None
         for item in self {
@@ -38,7 +38,7 @@ export extension fn adjacent_pairs(self: Iterable<_>) {
     }
 }
 
-export extension fn pairs(self: Iterable<_>, by key) {
+extension fn pairs(self: Iterable<_>, by key) {
     { iter: { () =>
         let pull = self.iter()
         var groups = map()
@@ -66,9 +66,9 @@ export extension fn pairs(self: Iterable<_>, by key) {
         }
     } }
 }
-export extension fn pairs(self: Iterable<_>) { self.pairs(by: { _ => 0 }) }
+extension fn pairs(self: Iterable<_>) { self.pairs(by: { _ => 0 }) }
 
-fn window_snapshot(_ buffer, _ oldest, _ k) {
+local fn window_snapshot(_ buffer, _ oldest, _ k) {
     if oldest == 0 { return buffer }
     collect {
         for i in oldest..k { yield buffer[i] }
@@ -76,7 +76,7 @@ fn window_snapshot(_ buffer, _ oldest, _ k) {
     }
 }
 
-export extension fn windows(self: Iterable<_>, _ k: Int) {
+extension fn windows(self: Iterable<_>, _ k: Int) {
     if k <= 0 { fail("windows requires a positive size") }
     var buffer = []
     var oldest = 0
@@ -94,7 +94,7 @@ export extension fn windows(self: Iterable<_>, _ k: Int) {
     }
 }
 
-export extension fn windows_view(self: Iterable<_>, _ k: Int) {
+extension fn windows_view(self: Iterable<_>, _ k: Int) {
     if k <= 0 { fail("windows requires a positive size") }
     { iter: { () =>
         let pull = self.iter()
@@ -126,7 +126,7 @@ export extension fn windows_view(self: Iterable<_>, _ k: Int) {
     } }
 }
 
-export extension fn reversed(self: Array<_>) {
+extension fn reversed(self: Array<_>) {
     var i = self.len()
     collect {
         while i > 0 {

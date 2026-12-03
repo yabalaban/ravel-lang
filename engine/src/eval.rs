@@ -92,7 +92,9 @@ impl Env {
         debug_assert!(self.0.fixed.get());
         let mut values = self.0.names.borrow_mut();
         for name in names {
-            values.insert(name.clone(), source.lookup(name).expect("checked value binding"));
+            let mut binding = source.lookup(name).expect("checked value binding");
+            binding.mutable = false;
+            values.insert(name.clone(), binding);
         }
     }
 }
@@ -238,6 +240,7 @@ pub struct Context<'a> {
     pub path: String,
     resource: &'a dyn Fn(&str) -> Option<String>,
     pub(crate) pattern_input: Option<Rc<crate::grammar::Cursor>>,
+    formatting: Vec<(usize, Value)>,
     observer: Option<Observer<'a>>,
     heap: Rc<lifetime::ScopeHeap>,
     code: IndexMap<*const (), FunctionBody<'a>>,
@@ -277,6 +280,7 @@ fn run_inner<'a>(
         path: program.entry.clone(),
         resource,
         pattern_input: None,
+        formatting: vec![],
         heap: heap.clone(),
         code: IndexMap::new(),
         extensions: vec![
@@ -362,15 +366,11 @@ impl<'a> Context<'a> {
         // A module's bindings have stable identities, even before their
         // initializers execute. In a local block only function names are hoisted.
         let module = env.0.fixed.get();
-        if !module
-            && !stmts
-                .iter()
-                .any(|s| matches!(s.unexported().kind, S::Fn { .. }))
-        {
+        if !module && !stmts.iter().any(|s| matches!(s.kind, S::Fn { .. })) {
             return;
         }
         for stmt in stmts {
-            match &stmt.unexported().kind {
+            match &stmt.kind {
                 S::Fn {
                     name,
                     extension: false,
@@ -396,7 +396,7 @@ impl<'a> Context<'a> {
             env.snapshot().child()
         };
         for stmt in stmts {
-            match &stmt.unexported().kind {
+            match &stmt.kind {
                 S::Let(p, ..) | S::Expect(p, _) => {
                     p.visit_bindings(false, &mut |n, _| env.reserve(n, false, &visible));
                 }
@@ -449,7 +449,7 @@ impl<'a> Context<'a> {
     fn stmt(&mut self, s: &'a Stmt, env: &Env) -> EvalResult<Value> {
         self.observe(s, env)?;
         match &s.kind {
-            S::Export(s) => return self.stmt(s, env),
+            S::Export(_) => unreachable!("visibility is erased after checking"),
             S::Concept(..) | S::Type(..) => {}
             S::Fn {
                 name,
@@ -488,9 +488,7 @@ impl<'a> Context<'a> {
             }
             S::Part(label, expr) => {
                 let v = self.eval(expr, env)?;
-                let val = v.encode().ok_or_else(|| {
-                    self.error(expr.span, "type", "part result must be printable")
-                })?;
+                let val = self.encode(&v, expr.span)?;
                 self.parts.push(json!({"label":label,"value":val}));
             }
             S::Assign(lhs, op, rhs) => self.assign(lhs, op, rhs, env)?,
@@ -812,6 +810,16 @@ impl<'a> Context<'a> {
         let site = e.span;
         Ok(match &e.kind {
             E::Lit(l) => self.literal(l),
+            E::Interpolate(parts, tail) => {
+                let mut output = String::new();
+                for (prefix, mode, expr) in parts {
+                    output.push_str(prefix);
+                    let value = self.eval(expr, env)?;
+                    self.interpolate(&value, *mode, expr.span, &mut output)?;
+                }
+                output.push_str(tail);
+                self.text(output.into(), None)
+            }
             E::Name(n) => self.name(n, env, site)?,
             E::Tuple(xs) => Value::Tuple(self.eval_many(xs, env)?),
             E::List(xs) => Value::array(self.eval_many(xs, env)?),

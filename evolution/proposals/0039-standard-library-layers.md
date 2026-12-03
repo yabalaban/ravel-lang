@@ -52,3 +52,7 @@ This revises [RE-0011](0011-type-owned-methods.md), [RE-0024](0024-namespaced-so
 ## Decision and delivery
 
 Implemented on the development branch. [Layer tests](../../engine/src/layers.rs) check the resolved import graph, core bootstrap, heap operations and execution of all higher modules as ordinary project files. [Conformance cases](../../scripts/conformance/projects.mjs) cover import scope, privacy, callbacks, nested inputs, Unicode offsets and runtime isolation. Release pending.
+
+[RE-0040](0040-output-protocols.md) revises structured output and specifies how the type owner selects a representation.
+
+[RE-0041](0041-default-module-visibility.md) makes declarations public by default and keeps selective re-exports explicit.

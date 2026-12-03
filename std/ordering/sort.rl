@@ -6,7 +6,7 @@ import { match } from "std/core/match.rl"
 import { Option } from "std/core/option.rl"
 import { fail } from "std/core/failure.rl"
 
-fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
+local fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
     let key = ordering.key
     let before = ordering.before
     fn worse(_ a, _ b) {
@@ -39,14 +39,14 @@ fn ordered(_ xs: Iterable<_>, _ ordering, _ limit: Option<Int>) {
     collect { for entry in heap { yield entry.item } }
 }
 
-export extension fn rank(self: Iterable<_>, _ ordering, first: Int) {
+extension fn rank(self: Iterable<_>, _ ordering, first: Int) {
     ordered(self, ordering, Some(first))
 }
-export extension fn rank(self: Iterable<_>, _ ordering) {
+extension fn rank(self: Iterable<_>, _ ordering) {
     ordered(self, ordering, None)
 }
 
-export extension fn sort(self: Iterable<_>, key, first: Int) { ordered(self, order { ascending key }, Some(first)) }
-export extension fn sort(self: Iterable<_>, key) { ordered(self, order { ascending key }, None) }
-export extension fn sort(self: Iterable<_>, first: Int) { ordered(self, order { ascending { x => x } }, Some(first)) }
-export extension fn sort(self: Iterable<_>) { ordered(self, order { ascending { x => x } }, None) }
+extension fn sort(self: Iterable<_>, key, first: Int) { ordered(self, order { ascending key }, Some(first)) }
+extension fn sort(self: Iterable<_>, key) { ordered(self, order { ascending key }, None) }
+extension fn sort(self: Iterable<_>, first: Int) { ordered(self, order { ascending { x => x } }, Some(first)) }
+extension fn sort(self: Iterable<_>) { ordered(self, order { ascending { x => x } }, None) }

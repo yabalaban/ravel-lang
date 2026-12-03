@@ -225,6 +225,22 @@ impl Parser {
             *arity = (*arity).max(index + 1);
             self.at += 1;
             E::Name(format!("@argument/{index}"))
+        } else if matches!(self.token().kind, Kind::Segment(_)) {
+            let mut parts = Vec::new();
+            while let Kind::Segment(prefix) = self.token().kind.clone() {
+                self.at += 1;
+                self.need("(")?;
+                let mode = if self.word() == "debug" && self.word_at(self.at + 1) == ":" {
+                    self.at += 2;
+                    Output::Debug
+                } else {
+                    Output::Display
+                };
+                let expr = self.expr()?;
+                self.need(")")?;
+                parts.push((prefix, mode, expr));
+            }
+            E::Interpolate(parts, self.string()?)
         } else if let Some(lit) = self.literal() {
             E::Lit(lit)
         } else {

@@ -10,25 +10,26 @@ impl Env {
         let mut bindings = BTreeMap::new();
         let mut cursor = Some(self.clone());
         while let Some(env) = cursor {
+            if env.0.prelude_exports.get() {
+                break;
+            }
             for (name, binding) in env.0.names.borrow().iter() {
                 if name.starts_with('@') {
                     continue;
                 }
+                if bindings.len() == 64 {
+                    return bindings;
+                }
                 bindings.entry(name.clone()).or_insert_with(|| {
                     let cell = binding.cell.borrow();
                     let value = binding.projected(&cell);
-                    let repr = value.encode().unwrap_or_else(|| {
-                        let kind = match value {
-                            Value::Fn(..)
-                            | Value::Method(..)
-                            | Value::Cursor(..)
-                            | Value::Primitive(..)
-                            | Value::Ctor(..) => "function",
-                            v if v.pattern_driver().is_some() => "pattern",
-                            _ => "opaque",
-                        };
-                        json!({"opaque":kind})
-                    });
+                    let repr = match value {
+                        Value::Int(n) if n.bits() <= 256 => json!({"Int": n.to_string()}),
+                        Value::Bool(b) => json!({"Bool":b}),
+                        Value::Char(c) => json!({"Char":c}),
+                        Value::Unit => json!({"Unit":null}),
+                        _ => json!({"preview":clipped(&preview(value, None, 0), 180)}),
+                    };
                     json!({"mutable":binding.mutable,"value":repr})
                 });
             }
@@ -123,7 +124,7 @@ impl<'a> Cursor<'a> {
 
     pub(super) fn before_statement(&mut self, path: &str, stmt: &Stmt, env: &Env) -> Option<Json> {
         if path.starts_with("std/")
-            || matches!(stmt.kind, S::Export(_) | S::Type(..) | S::Fn { .. })
+            || matches!(stmt.kind, S::Type(..) | S::Fn { .. })
         {
             return None;
         }
@@ -144,7 +145,7 @@ impl<'a> Cursor<'a> {
             Mode::Continue => return None,
         };
         let span = crate::Span::new(path, &self.program.sources[path], stmt.span);
-        let (locals, truncated) = env.preview_locals();
+        let (locals, truncated) = env.preview_locals(self.program);
         Some(
             json!({"index":self.index, "reason":reason, "source":span, "locals":locals, "localsTruncated":truncated}),
         )
@@ -152,7 +153,7 @@ impl<'a> Cursor<'a> {
 }
 
 impl Env {
-    fn preview_locals(&self) -> (Vec<Json>, bool) {
+    fn preview_locals(&self, program: &Program) -> (Vec<Json>, bool) {
         let mut locals = Vec::new();
         let mut names = BTreeSet::new();
         let mut scope = Some(self);
@@ -172,7 +173,7 @@ impl Env {
                 if locals.len() == 64 {
                     return (locals, true);
                 }
-                locals.push(json!({"name":name, "mutable":binding.mutable, "value":clipped(&preview(value, 0), 180)}));
+                locals.push(json!({"name":name, "mutable":binding.mutable, "value":clipped(&preview(value, Some(program), 0), 180)}));
             }
             scope = env.0.parent.as_ref();
         }
@@ -208,45 +209,57 @@ fn sample(items: impl Iterator<Item = String>, len: usize, depth: usize) -> Stri
     values.join(", ")
 }
 
-fn preview(value: &Value, depth: usize) -> String {
+pub(super) fn preview(value: &Value, program: Option<&Program>, depth: usize) -> String {
     use Value::*;
-    if let Some((lo, hi)) = value.range_bounds() {
-        return format!("{}..{}", integer(lo), integer(hi));
+    if let Some(text) = value.text_prefix(81) {
+        return format!("{:?}", clipped(&text, 80));
     }
-    if let Some((text, _)) = value.as_text() {
-        return format!("{:?}", clipped(text, 80));
-    }
-    if let Some(entries) = value.set_members() {
-        return format!(
-            "Set {{{}}}",
-            sample(
-                entries.keys().map(|k| preview(k, depth + 1)),
-                entries.len(),
-                depth
-            )
-        );
+    if let Record(Some(id), _) = value {
+        if program.is_none_or(|p| p.private_records.contains_key(id)) {
+            return format!("<{}>", id.rsplit("::").next().unwrap());
+        }
     }
     match value {
         Unit => "()".into(),
         Bool(x) => x.to_string(),
         Int(n) => integer(n),
         Char(c) => format!("{c:?}"),
-        v if v.pattern_driver().is_some() => "<pattern>".into(),
+        Array(_) if value.packed_sequence().is_some() => {
+            let bytes = &value.packed_sequence().unwrap().bytes;
+            let mut chars = bytes.chars();
+            let mut values = chars
+                .by_ref()
+                .take(4)
+                .map(|c| format!("{c:?}"))
+                .collect::<Vec<_>>();
+            if chars.next().is_some() {
+                values.push("…".into());
+            }
+            format!("[{}]", values.join(", "))
+        }
         Array(xs) => format!(
             "[{}]",
-            sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
+            sample(
+                xs.iter().map(|v| preview(v, program, depth + 1)),
+                xs.len(),
+                depth
+            )
         ),
         Tuple(xs) => format!(
             "({})",
-            sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
+            sample(
+                xs.iter().map(|v| preview(v, program, depth + 1)),
+                xs.len(),
+                depth
+            )
         ),
         OrderedMap(xs) => format!(
             "Map {{{}}}",
             sample(
                 xs.iter().map(|(k, v)| format!(
                     "{}: {}",
-                    preview(k, depth + 1),
-                    preview(v, depth + 1)
+                    preview(k, program, depth + 1),
+                    preview(v, program, depth + 1)
                 )),
                 xs.len(),
                 depth
@@ -260,7 +273,7 @@ fn preview(value: &Value, depth: usize) -> String {
             sample(
                 fields
                     .iter()
-                    .map(|(k, v)| format!("{k}: {}", preview(v, depth + 1))),
+                    .map(|(k, v)| format!("{k}: {}", preview(v, program, depth + 1))),
                 fields.len(),
                 depth
             )
@@ -268,7 +281,11 @@ fn preview(value: &Value, depth: usize) -> String {
         Variant(_, tag, xs) if xs.is_empty() => tag.clone(),
         Variant(_, tag, xs) => format!(
             "{tag}({})",
-            sample(xs.iter().map(|v| preview(v, depth + 1)), xs.len(), depth)
+            sample(
+                xs.iter().map(|v| preview(v, program, depth + 1)),
+                xs.len(),
+                depth
+            )
         ),
         Fn(_) | Cursor(_) | Method(..) | Mutator(_) | Primitive(_) | Ctor(..) => {
             "<function>".into()

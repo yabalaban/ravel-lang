@@ -7,6 +7,7 @@ pub(super) enum Kind {
     Int(String),
     Argument(usize),
     Text(String),
+    Segment(String),
     Char(char),
     Symbol(&'static str),
     Newline,
@@ -28,10 +29,14 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token>> {
     let mut tokens = Vec::new();
     let mut pos = if source.starts_with('\u{feff}') { 3 } else { 0 };
     let mut delimiters = Vec::new();
+    let mut resume_text = false;
     while pos < source.len() {
         let start = pos;
-        let c = source[pos..].chars().next().unwrap();
-        pos += c.len_utf8();
+        let c = if std::mem::take(&mut resume_text) {
+            '"'
+        } else {
+            next(source, &mut pos).unwrap()
+        };
         let kind = match c {
             ' ' | '\t' => continue,
             '\r' | '\n' => {
@@ -41,7 +46,7 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token>> {
                     }
                     pos += 1;
                 }
-                if matches!(delimiters.last(), Some('(' | '[')) {
+                if matches!(delimiters.last(), Some('(' | '[' | '\\')) {
                     continue;
                 }
                 Kind::Newline
@@ -103,8 +108,21 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token>> {
                 })
             }
             '\'' | '"' => {
-                let value = quoted(source, &mut pos, start, c)?;
-                if c == '"' {
+                let (value, segment) = quoted(source, &mut pos, start, c)?;
+                if segment {
+                    tokens.push(Token {
+                        kind: Kind::Segment(value),
+                        span: [start, pos - 2],
+                    });
+                    // Use a distinct opening delimiter so nested calls, strings
+                    // and closures use the normal expression lexer and spans.
+                    delimiters.push('\\');
+                    tokens.push(Token {
+                        kind: Kind::Symbol("("),
+                        span: [pos - 2, pos],
+                    });
+                    continue;
+                } else if c == '"' {
                     Kind::Text(value)
                 } else {
                     let mut scalars = value.chars();
@@ -125,7 +143,15 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token>> {
                 match *op {
                     "(" | "[" | "{" => delimiters.push(c),
                     ")" | "]" | "}" => {
-                        delimiters.pop();
+                        if delimiters.pop() == Some('\\') {
+                            if c != ')' {
+                                return Err(Error::new(
+                                    [start, pos],
+                                    "expected ')' in interpolation",
+                                ));
+                            }
+                            resume_text = true;
+                        }
                     }
                     _ => {}
                 }
@@ -137,6 +163,12 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token>> {
             span: [start, pos],
         });
     }
+    if resume_text || delimiters.contains(&'\\') {
+        return Err(Error::new(
+            [pos, pos],
+            "unterminated interpolation or string",
+        ));
+    }
     tokens.push(Token {
         kind: Kind::End,
         span: [pos, pos],
@@ -144,13 +176,13 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
-fn quoted(source: &str, pos: &mut usize, start: usize, quote: char) -> Result<String> {
+fn quoted(source: &str, pos: &mut usize, start: usize, quote: char) -> Result<(String, bool)> {
     let mut value = String::new();
     while *pos < source.len() {
         let current = *pos;
         let c = next(source, pos).unwrap();
         if c == quote {
-            return Ok(value);
+            return Ok((value, false));
         }
         if matches!(c, '\r' | '\n') {
             return Err(Error::new([current, *pos], "newline in literal"));
@@ -160,6 +192,7 @@ fn quoted(source: &str, pos: &mut usize, start: usize, quote: char) -> Result<St
             continue;
         }
         let escaped = match next(source, pos) {
+            Some('(') if quote == '"' => return Ok((value, true)),
             Some(c) if c == quote => quote,
             Some('\\') => '\\',
             Some('n') => '\n',

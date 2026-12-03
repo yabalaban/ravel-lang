@@ -3,12 +3,12 @@ import { Pattern, make_pattern, pattern, split } from "std/core/pattern.rl"
 import { text_pattern } from "std/core/fragments.rl"
 import { line_bounds } from "./regions.rl"
 
-export let chars = pattern { t=rest => scalars(t); }
-let spaces = " \t"
-let empty = ""
+let chars = pattern { t=rest => scalars(t); }
+local let spaces = " \t"
+local let empty = ""
 
 // A project syntax form can reuse the bounded, origin-preserving tokenizer.
-export fn words_by(_ delimiters: Text, _ rule: Pattern<_>) {
+fn words_by(_ delimiters: Text, _ rule: Pattern<_>) {
     make_pattern({ (input, start, end) =>
         let (_, body, next) = line_bounds(input, start, end)
         var pos = start
@@ -24,4 +24,4 @@ export fn words_by(_ delimiters: Text, _ rule: Pattern<_>) {
     })
 }
 
-export syntax words { rule=text_pattern => words_by(spaces, rule); }
+syntax words { rule=text_pattern => words_by(spaces, rule); }

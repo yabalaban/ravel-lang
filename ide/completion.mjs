@@ -1,13 +1,13 @@
+import {tokens as scan} from './tokens.mjs';
 // Lightweight completion for half-written source. The compiler remains authoritative for types.
-const keywords = '#resource import from export type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default true false'.split(' ');
+const keywords = '#resource import from export local type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default true false'.split(' ');
 export const coreTypes = ['Unit', 'Bool', 'Int', 'Char', 'Array', 'OrderedMap'];
 const patternNames = 'int ident hspace rest chars'.split(' ');
 const word = /^[A-Za-z_]\w*$/;
-const tokenPattern = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|\$\d+|#?\w+|=>|->|==|!=|<=|>=|\.\.|[^\s]/g;
 const entry = (name, kind, params) => ({name, kind, params});
 
 function lex(source) {
-    return [...source.matchAll(tokenPattern)].map(m => ({text: m[0], at: m.index}));
+    return [...scan(source)];
 }
 
 // Returns top-level pieces of a balanced comma-separated parameter or name list.
@@ -182,18 +182,18 @@ export function libraryCompletions(library, entryPath = 'std/prelude.rl') {
         const items = [];
         modules.set(path, items);
         const source = library[path] ?? '';
-        const methods = new Map(), localFragments = [], localForms = [];
+        const methods = new Map(), owners = new Set(), localFragments = [], localForms = [];
         const tokens = lex(source).filter(t => !t.text.startsWith('//'));
         let depth = 0;
         for (let i = 0; i < tokens.length; i++) {
-            if (tokens[i].text === '{') depth++;
-            if (tokens[i].text === '}') depth--;
+            if (['{', '(', '['].includes(tokens[i].text)) depth++;
+            if (['}', ')', ']'].includes(tokens[i].text)) depth--;
             if (depth === 0 && tokens[i].text === 'syntax' && tokens[i + 1]?.text === 'fragment') {
                 const declaration = syntaxItem(tokens, i);
                 if (declaration.kind === 'fragment') localFragments.push(declaration);
             }
-            if (depth !== 0 || tokens[i].text !== 'export') continue;
-            if (tokens[i + 1]?.text === 'import') {
+            if (depth !== 0) continue;
+            if (tokens[i].text === 'export' && tokens[i + 1]?.text === 'import') {
                 const names = group(tokens, i + 2);
                 const target = names && tokens[names.end + 2]?.text;
                 const file = importPath(target);
@@ -204,13 +204,18 @@ export function libraryCompletions(library, entryPath = 'std/prelude.rl') {
                 items.push(...published(resolved).filter(item => selected.has(item.name) || selected.has(item.owner)));
                 continue;
             }
-            const ext = tokens[i + 1]?.text === 'extension';
-            const k = i + (ext ? 2 : 1);
+            if (tokens[i - 1]?.text === 'local' || tokens[i - 1]?.text === 'extension') continue;
+            const ext = tokens[i].text === 'extension';
+            const k = i + (ext ? 1 : 0);
             if (tokens[k]?.text === 'fn') {
                 const declaration = functionAt(tokens, k, ext ? 'method' : 'function');
                 if (!declaration) continue;
                 const item = declaration.item;
-                const canonical = ext && methods.get(item.name);
+                const receiver = ext && group(tokens, k + 2)?.pieces[0];
+                const annotation = receiver ? receiver.findIndex(t => t.text === ':') : -1;
+                const owner = annotation >= 0 ? receiver[annotation + 1]?.text : undefined;
+                const key = (owner ?? '') + '/' + item.name;
+                const canonical = ext && methods.get(key);
                 if (canonical) {
                     canonical.signatures.push(item.params);
                     for (const param of canonical.params) {
@@ -220,7 +225,8 @@ export function libraryCompletions(library, entryPath = 'std/prelude.rl') {
                     if (ext) {
                         item.optional = new Set();
                         item.signatures = [item.params];
-                        methods.set(item.name, item);
+                        if (owner) item.owner = owner;
+                        methods.set(key, item);
                     }
                     items.push(item);
                 }
@@ -228,14 +234,26 @@ export function libraryCompletions(library, entryPath = 'std/prelude.rl') {
                 const item = syntaxItem(tokens, k);
                 items.push(item);
                 localForms.push(item);
-            } else if (['type', 'concept', 'let'].includes(tokens[k]?.text) && tokens[k + 1]) {
+            } else if (['let', 'var'].includes(tokens[k]?.text)) {
+                const first = tokens[k + 1]?.text;
+                const open = /^[A-Z]/.test(first ?? '') ? k + 2 : k + 1;
+                const pattern = ['(', '{', '['].includes(tokens[open]?.text) ? group(tokens, open) : null;
+                const names = pattern ? pattern.pieces.flat().map(t => t.text) : [first];
+                for (const name of names) {
+                    if (/^[a-z_]\w*$/.test(name ?? '') && name !== '_' && !keywords.includes(name)) items.push(entry(name, 'binding'));
+                }
+            } else if (['type', 'concept'].includes(tokens[k]?.text) && tokens[k + 1]) {
                 const name = tokens[k + 1].text;
-                items.push({...entry(name, tokens[k].text === 'let' ? 'binding' : 'type'), concept: tokens[k].text === 'concept'});
+                items.push({...entry(name, 'type'), concept: tokens[k].text === 'concept'});
                 if (tokens[k].text === 'type') {
-                    items.push(...variantConstructors(tokens, typeHeader(tokens, k), name));
+                    const header = typeHeader(tokens, k);
+                    if (header && tokens[header.equals + 1]?.text !== 'alias') owners.add(name);
+                    items.push(...variantConstructors(tokens, header, name));
                 }
             }
         }
+        // Only a nominal type declared in this module carries its own methods.
+        for (const item of methods.values()) if (!owners.has(item.owner)) delete item.owner;
         // An exported form can use private or imported fragment aliases. Resolve them
         // in its defining module, even if the prelude re-exports only the form.
         if (localForms.length) {
@@ -609,8 +627,8 @@ export function completions({source, caret, path, resources, sources = {}, modul
     const last = tokens.at(-1);
     if (last && last.at + last.text.length === caret) {
         if (last.text.startsWith('//')) return null;
-        if (/^["']/.test(last.text)) {
-            const closed = /^"(?:\\.|[^"\\])*"$|^'(?:\\.|[^'\\])*'$/.test(last.text);
+        if (last.quoted || /^["']/.test(last.text)) {
+            const closed = last.closed ?? /^"(?:\\.|[^"\\])*"$|^'(?:\\.|[^'\\])*'$/.test(last.text);
             if (!closed && last.text[0] === '"' && tokens.at(-2)?.text === '(' && tokens.at(-3)?.text === '#resource') {
                 return pathOptions(source, caret, last, path, Object.keys(resources), 'resource');
             }

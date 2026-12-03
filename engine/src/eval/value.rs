@@ -30,7 +30,6 @@ impl Value {
             _ => None,
         }
     }
-
 }
 impl PartialEq for Value {
     fn eq(&self, b: &Self) -> bool {
@@ -87,20 +86,6 @@ impl Hash for Value {
 }
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some((text, _)) = self.as_text() {
-            return write!(f, "{text:?}");
-        }
-        match self {
-            Self::Int(n) => write!(f, "{n}"),
-            Self::Char(c) => write!(f, "{c:?}"),
-            Self::Bool(b) => write!(f, "{b}"),
-            Self::Unit => write!(f, "()"),
-            Self::Tuple(xs) => write!(f, "({xs:?})"),
-            Self::Variant(_, t, xs) => write!(f, "{t}{xs:?}"),
-            _ => match self.encode() {
-                Some(v) => write!(f, "{v}"),
-                None => write!(f, "<runtime value>"),
-            },
-        }
+        f.write_str(&super::debug::preview(self, None, 0))
     }
 }

@@ -103,11 +103,11 @@ part 7 = (erase(8), erase(8), nested[0])"#;
         eval::run(&p, &Files::new()).unwrap()["parts"],
         json!([
             {"label":"1","value":{"Bool":true}},
-            {"label":"2","value":{"Set":[{"Int":"3"},{"Int":"1"}]}},
-            {"label":"3","value":{"Set":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}},
+            {"label":"2","value":{"List":[{"Int":"3"},{"Int":"1"}]}},
+            {"label":"3","value":{"List":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}},
             {"label":"4","value":{"Bool":true}}, {"label":"5","value":{"Bool":true}},
             {"label":"6","value":{"List":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}},
-            {"label":"7","value":{"Tuple":[{"Bool":true},{"Bool":false},{"Set":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}]}}
+            {"label":"7","value":{"Tuple":[{"Bool":true},{"Bool":false},{"List":[{"Int":"1"},{"Int":"2"},{"Int":"3"}]}]}}
         ])
     );
     for source in [
