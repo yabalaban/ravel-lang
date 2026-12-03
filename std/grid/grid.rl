@@ -39,6 +39,20 @@ export extension fn contains_pos(self: Grid<_>, _ position) {
     let (width, height) = shape(self.rows)
     0 <= x and x < width and 0 <= y and y < height
 }
+export extension fn enumerate(self: Grid<_>, _ keep) {
+    let (width, height) = shape(self.rows)
+    collect {
+        for y in 0..height {
+            let row = self.rows[y]
+            for x in 0..width {
+                let tile = row[x]
+                if keep(tile) { yield ((x, y), tile) }
+            }
+        }
+    }
+}
+export extension fn enumerate(self: Grid<_>) { self.enumerate(_ => true) }
+
 export extension fn only_position(self: Grid<_>, _ value) {
     let (width, height) = shape(self.rows)
     var found = None

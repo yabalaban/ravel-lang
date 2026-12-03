@@ -574,6 +574,37 @@ part 2 = (g.only_position(4), g.only_position(3), empty.contains_pos((0,0)))`,
         project('Grid02', 'only_position requires a match', 'part 1 = [[1]].grid().only_position(2)', run(errRun('requirement'))),
         project('Grid03', 'only_position rejects duplicate matches across rows', 'part 1 = [[1],[1]].grid().only_position(1)', run(errRun('requirement'))),
         project('Grid04', 'grid construction checks row widths', 'part 1 = [[1],[]].grid()', run(errRun('requirement'))),
+        project('Pairs01', 'distinct input positions and stable ordering within interleaved groups', `part 1 = [4,4,8].pairs().take(10)
+part 2 = (0..5).pairs(by: n => n % 2).take(10)
+part 3 = [1].pairs().take(1)
+part 4 = (0..0).pairs().take(1)`, run(answers(
+            intPairs([4,4],[4,8],[4,8]), intPairs([0,2],[1,3],[0,4],[2,4]), list(), list()))),
+        project('Pairs02', 'pull on demand, key once per item, fresh cursors and stable exhaustion', `var calls = []
+fn parity(_ n) { calls.push(n); n % 2 }
+let view = [0,1,2,3].pairs(by: parity)
+part 1 = view.take(0)
+part 2 = view.take(1)
+part 3 = calls
+let pull = view.iter()
+part 4 = (pull()!, pull()!, pull() == None, pull() == None)
+part 5 = calls`, run(answers(list(), intPairs([0,2]), ints(0,1,2),
+            tuple(tuple(int(0),int(2)),tuple(int(1),int(3)),bool(true),bool(true)), ints(0,1,2,0,1,2,3)))),
+        project('Grid05', 'grid enumeration uses coordinates and tests every tile once in row-major order', `let g = [[4,2,4],[1,4,3]].grid()
+var visited = []
+let keep = tile => { visited.push(tile); tile == 4 }
+part 1 = g.enumerate().map { (pos, _) => pos }
+part 2 = g.enumerate(keep)
+part 3 = visited
+part 4 = [7,8].enumerate()`, run(answers(
+            intPairs([0,0],[1,0],[2,0],[0,1],[1,1],[2,1]),
+            list(tuple(tuple(int(0),int(0)),int(4)),tuple(tuple(int(2),int(0)),int(4)),tuple(tuple(int(1),int(1)),int(4))),
+            ints(4,2,4,1,4,3), intPairs([0,7],[1,8])))),
+        project('Grid06', 'empty grids and filters with no matches yield empty lists', `let empty: Grid<Int> = [].grid()
+let narrow: Grid<Int> = [[],[]].grid()
+part 1 = empty.enumerate()
+part 2 = narrow.enumerate { tile => fail("unexpected tile") }
+part 3 = [[1]].grid().enumerate { tile => tile == 2 }`, run(answers(list(),list(),list()))),
+        staticCase('Grid07', 'grid enumeration requires a Boolean predicate', 'part 1 = [[1]].grid().enumerate(tile => 1)', 'type'),
         project('Rank01', 'reusable descending text order and stable bounded ties', `let rows = [("az",1),("λ",2),("az",3),("az",4)]
 let by_name = order { descending match { (name, _) => name; } }
 part 1 = rows.rank(by_name, first: 3).map { (_, i) => i }

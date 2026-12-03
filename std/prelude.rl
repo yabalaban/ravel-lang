@@ -13,7 +13,7 @@ export import { Map, map, lookup, keys, values, remove } from "./collections/map
 export import { Set, set, to_set, add, union, intersection } from "./collections/set.rl"
 export import { map, filter, filter_map, flat_map } from "./collections/transform.rl"
 export import { matching, select, find, take } from "./collections/selection.rl"
-export import { enumerate, zip, adjacent_pairs, windows } from "./collections/traversal.rl"
+export import { enumerate, zip, adjacent_pairs, pairs, windows } from "./collections/traversal.rl"
 export import { fold, sum, min, max, count_distinct_by } from "./collections/reduce.rl"
 export import { order } from "./ordering/order.rl"
 export import { sort, rank } from "./ordering/sort.rl"

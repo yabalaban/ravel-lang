@@ -36,6 +36,8 @@ The [implementation plan](implementation-plan.md) tracks dependencies and accept
 | RE-0024 | [Library-defined pattern and match, and nested standard modules](proposals/0024-namespaced-source-syntax.md) | Accepted | On main, pending a tag |
 | RE-0025 | [Structural concepts and standard-library domains](proposals/0025-structural-concepts.md) | Accepted | On main, pending a tag |
 | RE-0026 | [Standard library layout and traversal review](proposals/0026-standard-library-review.md) | Accepted | On main, pending a tag |
+| RE-0028 | [Grid enumeration](proposals/0028-grid-enumeration.md) | Draft with implementation | Pending |
+| RE-0029 | [Pair combinations over iterables](proposals/0029-pair-combinations.md) | Draft with implementation | Pending |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

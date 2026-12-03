@@ -4,6 +4,7 @@ import { Range } from "../range.rl"
 import { fail } from "../failure.rl"
 import { len } from "./access.rl"
 import { push } from "./array.rl"
+import { map } from "./map.rl"
 
 export extension fn enumerate(self: Iterable<_>) {
     var index = 0
@@ -34,6 +35,36 @@ export extension fn adjacent_pairs(self: Iterable<_>) {
         }
     }
 }
+
+export extension fn pairs(self: Iterable<_>, by key) {
+    { iter: () => {
+        let pull = self.iter()
+        var groups = map()
+        var group = []
+        var left = 0
+        var done = false
+        () => {
+            if done { return None }
+            while left + 1 >= group.len() {
+                if case Some(item) = pull() {
+                    let k = key(item)
+                    // Release the finished group snapshot before growing its list.
+                    group = []
+                    groups[k, default: []].push(item)
+                    group = groups[k]
+                    left = 0
+                } else {
+                    done = true
+                    return None
+                }
+            }
+            let pair = (group[left], group[group.len() - 1])
+            left += 1
+            Some(pair)
+        }
+    } }
+}
+export extension fn pairs(self: Iterable<_>) { self.pairs(by: _ => 0) }
 
 export extension fn windows(self: Iterable<_>, _ k: Int) {
     if k <= 0 { fail("windows requires a positive size") }
