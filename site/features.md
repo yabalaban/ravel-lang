@@ -53,7 +53,7 @@ The result is **(3, 9)**. A closure captures a binding, so it sees subsequent as
 
 When a closure omits its parameter list, `$0`, `$1`, and later placeholders refer to its arguments. For instance, `{ $0[1] }` extracts the second entry from the tuple supplied as its first argument.
 
-A direct call can pass positionals, spell parameter names in any order, and omit parameters with defaults. Tuple unpacking supplies positionals and record unpacking binds by name. A record with extra fields can be unpacked when it covers every required parameter still unbound.
+Each parameter name doubles as its call label. For example, `difference(5)` and `difference(a: 5)` pass the same value to `a`. Direct calls accept positional arguments followed by named arguments in any order. You can omit parameters with defaults. A wildcard or destructuring pattern takes a positional argument. Tuple unpacking supplies positionals and record unpacking binds by name. A record with extra fields can be unpacked when it covers every required parameter still unbound.
 
 ```rl
 fn difference(a: Int, b: Int = 1) { a - b }
@@ -71,8 +71,8 @@ A method that updates its receiver declares `var self`. The caller must supply a
 
 ```rl
 type Score = { points: Int }
-extension fn add(var self: Score, by amount: Int) {
-    self.points += amount
+extension fn add(var self: Score, by: Int) {
+    self.points += by
 }
 
 var scores = [Score { points: 5 }]
@@ -91,7 +91,7 @@ A `concept` gives a name to the operations a caller may rely on. A type satisfie
 
 ```rl
 concept Readings { Countable; Iterable<Int> }
-fn summary(_ xs: Readings) { (xs.len(), sum(xs)) }
+fn summary(xs: Readings) { (xs.len(), sum(xs)) }
 part 1 = summary(5..8)
 ```
 
@@ -205,7 +205,7 @@ Declarations are public by default. In a module containing the following code, c
 
 ```rl
 local let step = 2
-fn next(_ n: Int) { n + step }
+fn next(n: Int) { n + step }
 
 part 1 = next(40)
 ```

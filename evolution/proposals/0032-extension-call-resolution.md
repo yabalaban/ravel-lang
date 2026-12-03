@@ -5,13 +5,14 @@
 | Status | Draft with implementation |
 | Decision | Pending |
 | First release | Pending |
+| Parameter syntax | Revised by [RE-0042](0042-simple-parameters.md) |
 
 ## Motivation
 
 A direct counter call can select the unlimited form of `most_common()`. A structural wrapper previously resolved only the full signature, so the same call failed.
 
 ```rl
-fn top(_ counter) { (counter.most_common(), counter.most_common(1)) }
+fn top(counter) { (counter.most_common(), counter.most_common(1)) }
 part 1 = top(counter([1, 2, 1]))
 ```
 

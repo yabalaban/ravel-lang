@@ -144,7 +144,7 @@ part 3 = inside.len()
 
     let empty = Files::from([(PRELUDE_PATH.into(), String::new())]);
     for ty in ["Grid", "Graph"] {
-        let sources = Files::from([("main.rl".into(), format!("fn test(_ x:{ty}<Int>) {{ 1 }}"))]);
+        let sources = Files::from([("main.rl".into(), format!("fn test(x:{ty}<Int>) {{ 1 }}"))]);
         let err = compile_bundle("main.rl", &sources, &empty).unwrap_err();
         assert_eq!((err.phase, err.code), ("compile", "type"));
         let local = Files::from([(

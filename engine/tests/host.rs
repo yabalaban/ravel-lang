@@ -36,7 +36,7 @@ fn debug_stop_inspects_captures_and_parameters() {
         "main.rl",
         &files(&[(
             "main.rl",
-            "var total = 2\nfn bump(_ n: Int) {\n    total + n\n}\npart 1 = bump(3)",
+            "var total = 2\nfn bump(n: Int) {\n    total + n\n}\npart 1 = bump(3)",
         )]),
         &files(&[(PRELUDE_PATH, "")]),
     )
@@ -66,7 +66,7 @@ fn debug_stop_inspects_captures_and_parameters() {
 fn replay_stops_in_imports_and_repeated_lines_with_live_values() {
     let project = files(&[
         ("main.rl", "import { add } from \"./math.rl\"\nvar total = 0\nfor n in [1, 2] {\n    total += add(n)\n}\npart 1 = total"),
-        ("math.rl", "let base = 4\nexport fn add(_ n: Int) {\n    base + n\n}"),
+        ("math.rl", "let base = 4\nexport fn add(n: Int) {\n    base + n\n}"),
     ]);
     let program = compile_bundle(
         "main.rl",
@@ -164,14 +164,14 @@ fn compiled_image_preserves_structural_calls_and_traversal() {
 type Batch = { values: List<Int> }
 extension fn iter(self: Batch) { self.values.iter() }
 extension fn len(self: Batch) { self.values.len() }
-extension fn at(self: Batch, _ key: Int) { self.values[key] }
-extension fn updated(self: Batch, _ key: Int, _ item: Int) {
+extension fn at(self: Batch, key: Int) { self.values[key] }
+extension fn updated(self: Batch, key: Int, item: Int) {
     var copy = self.values
     copy[key] = item
     Batch{values:copy}
 }
 concept Sortable { Iterable<Comparable> }
-fn ordered(_ xs:Sortable) { xs.sort() }
+fn ordered(xs:Sortable) { xs.sort() }
 let size = { (x: Countable) => x.len() }
 var xs = Batch{values:[2,4]}
 part 1 = size(xs) + sum(xs)

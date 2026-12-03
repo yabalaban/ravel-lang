@@ -182,7 +182,7 @@ fn every_argument_permutation_preserves_source_effects_defaults_and_slot_order()
                 let body = "a*100 + b*10 + c";
                 let call = match style {
                     "witness" => {
-                        src += &format!("type Box = {{v:Int}}\nextension fn pack(self:Box,a:Int,b:Int=tick(8),c:Int=tick(9)) {{ {body} }}\nfn use(_ x) {{ x.pack({args}) }}\n");
+                        src += &format!("type Box = {{v:Int}}\nextension fn pack(self:Box,a:Int,b:Int=tick(8),c:Int=tick(9)) {{ {body} }}\nfn use(x) {{ x.pack({args}) }}\n");
                         "use(Box{v:0})".to_owned()
                     }
                     _ => {
@@ -363,14 +363,14 @@ fn forwarding_a_concept_preserves_private_field_visibility_at_each_use() {
             let util = format!(
                 "export type Box = opaque {{ read: fn(Int) -> {ty} }}
 export fn box() {{ Box {{ read: {{ x => {value} }} }} }}
-export extension fn read(self: Box, _ x: Int) {{ 42 }}
+export extension fn read(self: Box, x: Int) {{ 42 }}
 export concept Reader {{ read(Int) -> Int }}
-export fn inspect(_ x: Reader) {{ x.read(1) }}"
+export fn inspect(x: Reader) {{ x.read(1) }}"
             );
             let mut main = "import { Reader, inspect, Box, box } from \"util.rl\"\n".to_owned();
             let mut previous = "inspect".to_owned();
             for i in 0..=depth {
-                main += &format!("fn relay{i}(_ x: Reader) {{ {previous}(x) }}\n");
+                main += &format!("fn relay{i}(x: Reader) {{ {previous}(x) }}\n");
                 previous = format!("relay{i}");
             }
             main += &format!("part 1 = box().read(1)\npart 2 = {previous}(box())");
@@ -402,7 +402,7 @@ fn reordered_witness_arguments_check_the_effect_of_the_invoked_callback() {
                 let src = format!(
                     "type Runner = {{value:Int}}
 extension fn visit(self:Runner,run:fn(Int)->Int,ignored:fn(Int)->Int) {{ run(self.value) }}
-fn use(_ r,_ a,_ b) {{ r.visit({args}) }}
+fn use(r,a,b) {{ r.visit({args}) }}
 var count=0
 let dirty = {{ x => count+=1; x }}
 let clean = {{ x => x+1 }}
@@ -908,7 +908,7 @@ fn extension_slots_follow_the_defining_module_across_reexports_and_fresh_runs() 
 var count = {base}
 fn seed() {{ count += 1; count }}
 export extension fn adjust(self:{ty}, x:Int, scale:Int=seed()) {{ self.n+x*scale }}
-export extension fn push(self:{ty}, _ x:Int) {{ self.n+x+count }}
+export extension fn push(self:{ty}, x:Int) {{ self.n+x+count }}
 export fn count{ty}() {{ count }}"#
         );
         files.insert(format!("{ty}.rl"), src);
@@ -922,7 +922,7 @@ export fn count{ty}() {{ count }}"#
             let main = format!(
                 r#"import {{ {left}, count{left} }} from "{relay}{left}.rl"
 import {{ {right}, count{right} }} from "{relay}{right}.rl"
-fn apply(_ v) {{ v.adjust(x:2) }}
+fn apply(v) {{ v.adjust(x:2) }}
 let a = A {{ n:1 }}
 let b = B {{ n:2 }}
 let saved = b.adjust
@@ -965,7 +965,7 @@ fn renamed_storage_wrappers_keep_the_original_place_and_snapshot() {
                 "std/core/ops.rl".into(),
                 format!(
                     r#"import {{ {alias} }} from "std/core/intrinsics.rl"
-export extension fn push(var self:Array<Int>, _ v:Int) {{ {alias}(self,v) }}"#
+export extension fn push(var self:Array<Int>, v:Int) {{ {alias}(self,v) }}"#
                 ),
             ),
         ]);
@@ -1034,7 +1034,7 @@ fn closure_factories_share_code_but_keep_distinct_defaults_and_cells() {
     for (a, b) in [(1, 2), (2, 1), (-5, 7), (0, 3), (8, 8)] {
         let src = format!(
             r#"
-fn make(_ seed:Int) {{
+fn make(seed:Int) {{
     var value = seed
     fn advance(step:Int=seed) {{ value += step; value }}
     fn read() {{ value }}
@@ -1072,7 +1072,7 @@ fn repeated_nominal_bodies_still_check_each_represented_argument() {
                     let use_site = if operation == "key" {
                         format!("type Table = alias OrderedMap<{pair}, Int>")
                     } else {
-                        format!("fn equal(_ x:{pair}) {{ x == x }}")
+                        format!("fn equal(x:{pair}) {{ x == x }}")
                     };
                     let src = format!("{graph}{use_site}");
                     let result = compile(&src, &core());
@@ -1120,7 +1120,7 @@ fn match_and_pattern_factories_keep_each_iterations_capture() {
     for n in [1, 2, 7, 32] {
         let src = format!(
             r#"
-fn make(_ base:Int) {{
+fn make(base:Int) {{
     let select = match {{ 0 => base; _ => base + 1; }}
     let parse = pattern {{ x=int => base + x; }}
     {{ () => select(0) + "3".parse {{ parse }} + select(1) }}
@@ -1156,7 +1156,7 @@ fn writable_extensions_execute_the_declared_body_and_its_effects() {
                 "std/core/ops.rl".into(),
                 format!(
                     r#"import {{ append }} from "std/core/intrinsics.rl"
-export extension fn {name}(var self: Array<Int>, _ v:Int) {{ {body} }}"#
+export extension fn {name}(var self: Array<Int>, v:Int) {{ {body} }}"#
                 ),
             );
             for call in [
@@ -1332,7 +1332,7 @@ fn option_consumers_check_the_shape_before_running_user_code() {
         );
         for (method, call) in [
             (
-                "extension fn lookup(self:Box, _ key:Int) { self.v }",
+                "extension fn lookup(self:Box, key:Int) { self.v }",
                 "b[0, default:0]",
             ),
             (
@@ -1341,7 +1341,7 @@ fn option_consumers_check_the_shape_before_running_user_code() {
             ),
         ] {
             let src =
-                format!("type Box={{v:Option<Int>}}\n{method}\nfn test(_ b:Box) {{ {call} }}");
+                format!("type Box={{v:Option<Int>}}\n{method}\nfn test(b:Box) {{ {call} }}");
             let e = compile(&src, &lib).expect_err("malformed optional result");
             assert!(e.message.contains("Option<T>"), "{src} {e:?}");
         }
@@ -1352,9 +1352,9 @@ fn option_consumers_check_the_shape_before_running_user_code() {
 fn readonly_parameters_follow_aliases_and_reject_mutating_receivers() {
     let lib = core();
     let head = r#"type Acc={n:Int}
-extension fn add(var self:Acc, _ v:Int) { self.n += v; self.n }
-fn guard(_ f:readonly fn(Int) -> Int) { f(2) }
-fn pass(_ f) { guard(f) }
+extension fn add(var self:Acc, v:Int) { self.n += v; self.n }
+fn guard(f:readonly fn(Int) -> Int) { f(2) }
+fn pass(f) { guard(f) }
 let alias=guard
 var a=Acc{n:1}
 let saved=a.add"#;
@@ -1415,8 +1415,8 @@ fn readonly_callbacks_are_checked_across_closures_and_forwarding() {
         ] {
             let src = format!(
                 r#"var total=0
-fn transform(_ f:{qualifier}fn(Int) -> Int) {{ pattern {{ x=int => f(x); }} }}
-fn forward(_ f) {{ transform(f) }}
+fn transform(f:{qualifier}fn(Int) -> Int) {{ pattern {{ x=int => f(x); }} }}
+fn forward(f) {{ transform(f) }}
 let p=forward({callback})
 part 1="5".parse {{ p }}"#
             );

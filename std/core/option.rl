@@ -8,18 +8,18 @@ extension fn unwrap(self: Option<_>) {
 }
 
 
-extension fn map(self: Option<_>, _ transform) {
+extension fn map(self: Option<_>, transform) {
     match self { Some(value) => Some(transform(value)); None => None; }
 }
 
-extension fn and_then(self: Option<_>, _ transform) {
+extension fn and_then(self: Option<_>, transform) {
     match self { Some(value) => transform(value); None => None; }
 }
 
-extension fn unwrap_or(self: Option<_>, _ fallback) {
+extension fn unwrap_or(self: Option<_>, fallback) {
     match self { Some(value) => value; None => fallback; }
 }
 
-extension fn unwrap_or_else(self: Option<_>, _ fallback) {
+extension fn unwrap_or_else(self: Option<_>, fallback) {
     match self { Some(value) => value; None => fallback(); }
 }

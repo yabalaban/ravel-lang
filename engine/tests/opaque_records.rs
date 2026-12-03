@@ -5,9 +5,9 @@ use serde_json::json;
 
 const OWNER: &str = r#"
 export type Vault = opaque { secret: Int, view: Int }
-export fn create(_ secret:Int) { Vault { secret:secret,view:100 } }
+export fn create(secret:Int) { Vault { secret:secret,view:100 } }
 export extension fn view(self:Vault) { self.secret + 1 }
-export fn read(_ record) { record.secret }
+export fn read(record) { record.secret }
 "#;
 fn files(src: &str) -> Files {
     Files::from([
@@ -40,7 +40,7 @@ fn other_modules_cannot_build_read_write_or_destructure_a_private_record() {
         "part 1 = v.secret",
         "v.secret = 3",
         "let {secret} = v",
-        "fn expose(_ x) {x.secret}\npart 1 = expose(v)",
+        "fn expose(x) {x.secret}\npart 1 = expose(v)",
     ] {
         let src =
             format!("import {{ Vault, create }} from \"./vault.rl\"\nvar v = create(4)\n{access}");
@@ -58,7 +58,7 @@ fn an_external_generic_does_not_gain_access_when_called_by_the_owner() {
     let mut files = files("import {leak} from \"./vault.rl\"\npart 1 = leak()");
     files.insert(
         "outside.rl".into(),
-        "export fn expose(_ value) {value.secret}".into(),
+        "export fn expose(value) {value.secret}".into(),
     );
     files.insert("vault.rl".into(),format!("import {{expose}} from \"./outside.rl\"\n{OWNER}\nexport fn leak() {{ expose(create(8)) }}"));
     let err = compile_bundle("main.rl", &files, &library()).unwrap_err();
@@ -73,7 +73,7 @@ export concept Readable { reveal() -> Int }
 export fn create() { Token { reveal: { () => 3 } } }
 "#;
     let client = r#"import { Readable, create } from "./vault.rl"
-fn access(_ value: Readable) { value.reveal() }
+fn access(value: Readable) { value.reveal() }
 part 1 = access(create())"#;
     let mut project = files(client);
     project.insert("vault.rl".into(), owner.into());

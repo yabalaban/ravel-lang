@@ -39,7 +39,7 @@ assert.equal((await debug(compiler, entry, 'part 1 = missing', prelude)).error.p
 assert.deepEqual(await debug(compiler, entry, '', prelude), {parts:[]});
 const calls = {
     'main.rl': 'import { twice } from "./math.rl"\nlet repeat = { x => twice(x) + twice(x) }\npart 1 = repeat(3)',
-    'math.rl': 'fn twice(_ x) {\n  x + x\n}',
+    'math.rl': 'fn twice(x) {\n  x + x\n}',
 };
 const breaks = [
     {path:'main.rl', line:1}, // An import has no execution site.

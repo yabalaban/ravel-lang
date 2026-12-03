@@ -36,18 +36,21 @@ function functionAt(tokens, i, kind) {
     const args = group(tokens, i + 2);
     if (!args) return null;
     const bindings = [];
-    const params = args.pieces.map(piece => {
-        const annotation = piece.findIndex(t => t.text === ':');
-        const pattern = annotation < 0 ? piece : piece.slice(0, annotation);
-        const words = pattern.map(t => t.text);
-        if (words.length === 2 && words.every(t => word.test(t))) {
-            const [label, local] = words;
-            bindings.push(local);
-            return label === '_' ? local : label + ':';
+    const params = args.pieces.map((piece, index) => {
+        const receiver = kind === 'method' && index === 0;
+        const words = [];
+        let depth = 0;
+        for (const {text} of piece) {
+            if (!depth && (text === ':' || text === '=')) break;
+            if (receiver && !words.length && text === 'var') continue;
+            if (['(', '[', '{'].includes(text)) depth++;
+            if ([')', ']', '}'].includes(text)) depth--;
+            words.push(text);
         }
-        bindings.push(...words.filter(t => /^[a-z_]\w*$/.test(t)));
-        if (words.length === 1 && /^[a-z_]\w*$/.test(words[0]) && !['_', 'true', 'false'].includes(words[0])) return words[0] + ':';
-        return words.join('');
+        const names = words.filter((t, i) => /^[a-z_]\w*$/.test(t) &&
+            !['_', 'true', 'false'].includes(t) && words[i + 1] !== ':');
+        bindings.push(...names);
+        return words.length === 1 && names.length ? names[0] + ':' : words.join('');
     });
     return {item: entry(name, kind, kind === 'method' ? params.slice(1) : params), end: args.end, bindings};
 }

@@ -1,7 +1,7 @@
 import { expr } from "std/core/fragments.rl"
 
-local fn ascending(_ a, _ b) { a < b }
-local fn descending(_ a, _ b) { b < a }
+local fn ascending(a, b) { a < b }
+local fn descending(a, b) { b < a }
 
 syntax order {
     "ascending" key=expr => { key: key, before: ascending };

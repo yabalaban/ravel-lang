@@ -11,6 +11,6 @@ extension fn encode(self) { self }
 extension fn display(self) { "\(self)" }
 extension fn debug(self) { "\(debug: self)" }
 
-fn encode(_ value: Encode) { value.encode() }
-fn display(_ value) { "\(value)" }
-fn debug(_ value) { "\(debug: value)" }
+fn encode(value: Encode) { value.encode() }
+fn display(value) { "\(value)" }
+fn debug(value) { "\(debug: value)" }

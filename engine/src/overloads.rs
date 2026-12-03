@@ -1,7 +1,7 @@
 //! Extensions may omit canonical parameters by defining
 //! additional source bodies. Selectors are internal method names; '/' cannot
 //! appear in a Ravel identifier.
-use crate::ast::{Arg, ArgumentKind, Module, Param, Range, Ty, TypeDef, P, S, T};
+use crate::ast::{Module, Param, Range, Ty, TypeDef, S, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn selector(name: &str, labels: &[&str]) -> String {
@@ -13,26 +13,36 @@ pub(crate) fn selector(name: &str, labels: &[&str]) -> String {
     }
 }
 
-pub(crate) fn call_selector(name: &str, arity: usize, args: &[Arg]) -> Option<String> {
-    if args
-        .iter()
-        .any(|(kind, _)| matches!(kind, ArgumentKind::Unpack))
-    {
-        return None;
-    }
-    reduced_selector(name, arity, args.iter().map(|(kind, _)| kind.label()))
-}
-
-pub(crate) fn reduced_selector<'a>(
+/// Resolve positional slots and named arguments against the full declaration.
+/// Selector order follows the declaration even when evaluation order differs.
+pub(crate) fn reduced_selector<'a, 'b>(
     name: &str,
-    arity: usize,
-    labels: impl ExactSizeIterator<Item = Option<&'a str>>,
+    parameters: impl ExactSizeIterator<Item = Option<&'a str>>,
+    labels: impl ExactSizeIterator<Item = Option<&'b str>>,
 ) -> Option<String> {
-    if labels.len() >= arity {
+    if labels.len() >= parameters.len() {
         return None;
     }
-    let selected = labels.map(|label| label.unwrap_or("_")).collect::<Vec<_>>();
-    Some(selector(name, &selected))
+    let mut positional = 0;
+    let mut named = BTreeSet::new();
+    for label in labels {
+        match label {
+            None if named.is_empty() => positional += 1,
+            Some(n) if named.insert(n) => {}
+            _ => return None,
+        }
+    }
+    let mut selected = Vec::new();
+    for (i, parameter) in parameters.enumerate() {
+        if i < positional {
+            selected.push(parameter?);
+        } else if let Some(n) = parameter {
+            if named.remove(n) {
+                selected.push(n);
+            }
+        }
+    }
+    named.is_empty().then(|| selector(name, &selected))
 }
 
 pub(crate) fn member_of(method: &str, name: &str) -> bool {
@@ -96,14 +106,6 @@ pub(crate) fn qualify_methods(module: &mut Module, path: &str) {
     }
 }
 
-fn label(param: &Param) -> Option<&str> {
-    if let P::Name(n) = &param.pattern.kind {
-        Some(n.as_str())
-    } else {
-        None
-    }
-}
-
 // Source positions and record field order are not part of a type annotation.
 fn same_type(a: &Ty, b: &Ty) -> bool {
     fn same_list(a: &[Ty], b: &[Ty]) -> bool {
@@ -164,9 +166,9 @@ pub(crate) fn normalize(module: &mut Module) -> Result<(), (Range, String)> {
         else {
             return Err(error("overloads require a named receiver"));
         };
-        if label(receiver).is_none()
+        if receiver.name().is_none()
             || receiver.mutable != canonical.mutable
-            || label(receiver) != label(canonical)
+            || receiver.name() != canonical.name()
             || !match (&receiver.annotation, &canonical.annotation) {
                 (None, None) => true,
                 (Some(a), Some(b)) => same_type(a, b),
@@ -185,16 +187,15 @@ pub(crate) fn normalize(module: &mut Module) -> Result<(), (Range, String)> {
         let mut remaining = full.iter();
         let mut names = Vec::new();
         for param in short {
-            let n = label(param).ok_or_else(|| error("overload parameters must be names"))?;
-            if !remaining.any(|canonical| {
-                canonical.label == param.label
-                    && (param.label.is_some() || label(canonical) == Some(n))
-            }) {
+            let n = param
+                .name()
+                .ok_or_else(|| error("overload parameters must be names"))?;
+            if !remaining.any(|canonical| canonical.name() == Some(n)) {
                 return Err(error(
                     "overload parameters must be an ordered subset of the first declaration",
                 ));
             }
-            names.push(param.label.as_deref().unwrap_or("_"));
+            names.push(n);
         }
         let internal = selector(name, &names);
         if !family.variants.insert(internal.clone()) {
@@ -258,27 +259,25 @@ export extension fn demo(self: List<Int>) { 3 }
     }
 
     fn apply(arity: usize, actual: &[Option<&str>]) -> Option<String> {
-        let args = actual
-            .iter()
-            .map(|arg| {
-                (
-                    arg.map_or(ArgumentKind::Positional, |label| {
-                        ArgumentKind::Named(label.into())
-                    }),
-                    crate::ast::Node::new(0, 1, crate::ast::E::Lit(crate::ast::Lit::Unit)),
-                )
-            })
-            .collect::<Vec<_>>();
-        call_selector("f", arity, &args)
+        reduced_selector(
+            "f",
+            ["a", "b", "c"].into_iter().take(arity).map(Some),
+            actual.iter().copied(),
+        )
     }
+
     #[test]
     fn shortened_calls_select_positionals_and_explicit_named_slots() {
         assert_eq!(apply(3, &[]), Some("f/".into()));
-        assert_eq!(apply(3, &[None, Some("c")]), Some("f/_,c".into()));
+        assert_eq!(apply(3, &[None, Some("c")]), Some("f/a,c".into()));
         assert_eq!(apply(3, &[Some("c")]), Some("f/c".into()));
-        assert_eq!(apply(3, &[Some("d")]), Some("f/d".into()));
+        assert_eq!(apply(3, &[Some("d")]), None);
+        assert_eq!(apply(3, &[Some("c"), Some("a")]), Some("f/a,c".into()));
+        assert_eq!(apply(3, &[None, Some("a")]), None);
+        assert_eq!(apply(3, &[Some("b"), Some("b")]), None);
+        assert_eq!(apply(3, &[Some("b"), None]), None);
         assert_eq!(apply(3, &[None, None, None]), None);
-        assert_eq!(apply(2, &[None]), Some("f/_".into()));
+        assert_eq!(apply(2, &[None]), Some("f/a".into()));
     }
 
     #[test]
@@ -389,7 +388,7 @@ part 1 = (left(),right(),20.left(),bound(2),20.right())"#;
 
     #[test]
     fn lexical_overloads_work_in_a_project_without_the_prelude() {
-        let src = "extension fn f(self, _ a) {a}\nextension fn f(self) {self}\npart 1 = (3.f(5), 3.f())";
+        let src = "extension fn f(self, a) {a}\nextension fn f(self) {self}\npart 1 = (3.f(5), 3.f())";
         let program = compile_bundle(
             "main.rl",
             &Files::from([("main.rl".into(), src.into())]),

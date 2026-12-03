@@ -191,8 +191,6 @@ impl Parser {
                 .map(|i| Param {
                     pattern: Node::new(start, start + 1, P::Name(format!("@argument/{i}"))),
                     annotation: None,
-                    label: None,
-                    keyword_only: false,
                     default: None,
                     mutable: false,
                     readonly: false,
