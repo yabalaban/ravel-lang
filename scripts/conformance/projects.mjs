@@ -49,20 +49,20 @@ async function example(id, name, ...runs) {
 // A complete replacement library with different public names. Imports and
 // re-exports exercise both the parser environment and ordinary module loading.
 const alternateSyntax = {
-    'std/text/text.rl': 'export type Text = opaque { scalars: Array<Char> }',
-    'std/runtime/intrinsics.rl': 'export type PatternInput = opaque',
-    'std/syntax/pattern.rl': 'import { PatternInput } from "../runtime/intrinsics.rl"\nexport type Pattern<T> = opaque { run: fn(PatternInput,Int,Int) -> (Int,T) }',
-    'std/syntax/fragments.rl': `export syntax fragment expression = __expr
+    'std/core/text.rl': 'export type Text = opaque { scalars: Array<Char> }',
+    'std/core/intrinsics.rl': 'export type PatternInput = opaque',
+    'std/core/pattern.rl': 'import { PatternInput } from "./intrinsics.rl"\nexport type Pattern<T> = opaque { run: fn(PatternInput,Int,Int) -> (Int,T) }',
+    'std/core/fragments.rl': `export syntax fragment expression = __expr
 export syntax fragment sequence = __pattern
 export syntax fragment arm = __arm`,
-    'std/dialect/clauses.rl': `import { sequence, arm } from "../syntax/fragments.rl"
+    'std/dialect/clauses.rl': `import { sequence, arm } from "../core/fragments.rl"
 export syntax fragment rules = clauses(sequence)
 export syntax fragment cases = clauses(arm)`,
-    'std/dialect/forms.rl': `import { expression } from "../syntax/fragments.rl"
+    'std/dialect/forms.rl': `import { expression } from "../core/fragments.rl"
 import { rules, cases } from "./clauses.rl"
 export syntax recognize { result=rules => result; }
 export syntax choose [expression] { select=cases => select; }`,
-    'std/prelude.rl': 'export import { Text } from "std/text/text.rl"\nexport import { Pattern } from "std/syntax/pattern.rl"',
+    'std/prelude.rl': 'export import { Text } from "std/core/text.rl"\nexport import { Pattern } from "std/core/pattern.rl"',
 };
 
 export async function projects() {
@@ -161,7 +161,7 @@ part 1 = (routes.best_cost(), routes.best_goals(), routes.best_path())`,
             library:{...await readLibrary(), 'std/prelude.rl':''},
             files:{'main.rl':`import { digraph, neighbors } from "std/graph/graph.rl"
 import { bfs, distance_to } from "std/graph/bfs.rl"
-import { unwrap } from "std/option.rl"
+import { unwrap } from "std/core/option.rl"
 let routes = digraph { "oak" -> "elm"; "elm" -> "ash"; }
 part 1 = bfs("oak", routes.neighbors).distance_to("ash")!`},
             runs:[run(answers(int(2)))],
@@ -374,7 +374,7 @@ part 3 = '🙂'`, run({parts: [{label:'9',value:int(1002)},{label:'3',value:{Cha
         project('E22', 'zero-cost graph edge fails', `let moves = { n => [edge(n + 1, cost: 0)] }
 let result = dijkstra(0, moves, goal: { n => n == 1 })
 part 1 = result.cost`, run(errRun('requirement'))),
-        staticCase('E23', 'project cannot attach an extension to Int', 'extension fn add_one(self: Int) { self + 1 }', 'type'),
+        project('E23', 'projects can define lexical extensions on primitive receivers', 'extension fn add_one(self: Int) { self + 1 }\npart 1=41.add_one()', run(answers(int(42)))),
         project('E24', 'all portable result encodings', `type Point = { x: Int }
 type Choice = Nothing | Item(Text)
 var m: Map<Text, Int> = {}
@@ -388,9 +388,9 @@ part 4 = [[1,2]].grid()
 part 5 = Point { x: 3 }
 part 6 = Item("ok")
 part 7 = 1..3`, run(answers(
-            {Unit:null}, {Set:[int(2),int(1)]}, {Map:[[text('b'),int(1)],[text('a'),int(4)]]},
-            {Grid:[[int(1),int(2)]]}, {Record:{type:'main.rl::Point',fields:{x:int(3)}}},
-            {Variant:{type:'main.rl::Choice',tag:'Item',args:[text('ok')]}},{Range:['1','3']}))),
+            {Unit:null}, {List:[int(2),int(1)]}, {Map:[[text('b'),int(1)],[text('a'),int(4)]]},
+            list(ints(1,2)), {Record:{type:'main.rl::Point',fields:{x:int(3)}}},
+            {Variant:{type:'main.rl::Choice',tag:'Item',args:[text('ok')]}},record({start:int(1),end:int(3)})))),
         {
             id: 'E25', title: 'caller-supplied multi-file library source',
             files: {'main.rl':'part 1 = 20.double()'},
@@ -433,11 +433,19 @@ part 3 = ({wrapped: [batch]}).wrapped[0].head()`,
         },
         staticCase('Methods02', 'private receiver methods stay local',
             'import { Box } from "./types.rl"\npart 1 = Box{n:3}.secret()', 'type', at(2), {
-                'types.rl': 'export type Box = { n:Int }\nextension fn secret(self: Box) { self.n }',
+                'types.rl': 'export type Box = { n:Int }\nlocal extension fn secret(self: Box) { self.n }',
             }),
-        staticCase('Methods03', 'a module cannot attach a method to an imported type',
-            'import { Box } from "./types.rl"\nextension fn size(self: Box) { self.n }', 'type', at(2),
-            {'types.rl': 'export type Box = { n:Int }'}),
+        {
+            id:'Methods03', title:'an imported receiver can have a lexical extension family',
+            files:{
+                'types.rl':'export type Box = { n:Int }',
+                'extra.rl':'import { Box } from "./types.rl"\nexport extension fn size(self: Box, by: Int) { self.n * by }\nexport extension fn size(self: Box) { self.size(by:2) }',
+                'main.rl':'import { Box } from "./types.rl"\nimport { size } from "./extra.rl"\nlet b=Box{n:3}\npart 1=(b.size(),b.size(by:3))',
+            },runs:[run(answers(tuple(int(6),int(9))))],
+        },
+        staticCase('Methods03b', 'a lexical extension stays in its import scope',
+            'import { Box } from "./types.rl"\nimport { use } from "./extra.rl"\npart 1=Box{n:1}.size()', 'type', at(3),
+            {'types.rl':'export type Box={n:Int}','extra.rl':'import { Box } from "./types.rl"\nexport extension fn size(self:Box){self.n}\nexport fn use(_ b:Box){b.size()}'}),
         staticCase('Methods04', 'a project receiver cannot call storage primitives',
             'type Box = { xs: List<Int> }\nextension fn size(self: Box) { __len(self.xs) }', 'type', at(2)),
         staticCase('Methods05', 'duplicate method on the same type is an error',
@@ -487,7 +495,7 @@ part 1 = [None, Some(0)].filter_map(f)`, run(errRun('arithmetic', at(1)))),
             'syntax dup { "by" a=expr => a;\n "by" b=ident => b; }', 'syntax', at(2)),
         staticCase('Syntax07', 'a private form cannot be imported',
             'import { keep } from "./forms.rl"', 'module', at(1),
-            {'forms.rl': 'syntax keep { x=expr => x; }'}),
+            {'forms.rl': 'local syntax keep { x=expr => x; }'}),
         staticCase('Syntax08', 'unknown clause keyword is diagnosed at the invocation',
             'syntax pick { "from" x=expr => x; }\npart 1 = pick { other 2 }', 'syntax', at(2)),
         project('Syntax09', 'grammar separators bound expressions outside nested delimiters',
@@ -713,6 +721,49 @@ part 2 = (get(xs,"a"), xs["b"], seen, "b" in xs)
 `,
             },runs:[run(answers(tuple(int(2),int(-1),int(7),bool(false)),tuple(int(5),int(6),int(1),bool(true))))],
         },
+        project('UserTerms01', 'a project defines a delimited term over the shared bounded tokenizer',
+            String.raw`import { words_by } from "std/patterns/tokens.rl"
+syntax cells { rule=text_pattern => words_by(",🦀", rule); }
+part 1 = "1,🦀2,,3\r\n,4🦀5,".parse { lines { cells { int } } }`,
+            run(answers(list(ints(1,2,3),ints(4,5))))),
+        project('UserTerms02', 'a nested projection can invoke an explicitly read-only callback',
+            `fn transform(_ f: readonly fn(Int) -> Int) { pattern { x=int => f(x); } }
+let doubled = transform({ x => x*2 })
+part 1 = "21".parse { doubled }`,run(answers(int(42)))),
+        staticCase('UserTerms03', 'a nested projection cannot hide an effectful actual callback',
+            `fn transform(_ f: readonly fn(Int) -> Int) { pattern { x=int => f(x); } }
+var n=0
+let bad = transform({ x => n += x; n })`,'effect',at(3)),
+        project('Receiver01', 'a mutating project method supports defaults, saved references and snapshots',
+            `type Acc = { n:Int }
+extension fn add(var self:Acc, amount:Int, scale:Int=2) {
+    self.n += amount * scale
+    if self.n > 5 { return self.n }
+    0
+}
+var a=[Acc{n:1}]
+let original=a
+let saved=a[0].add
+part 1=a[0].add(amount:2)
+part 2=saved(3,4)
+part 3=(a[0].n, original[0].n)`, run(answers(int(0),int(17),tuple(int(17),int(1))))),
+        {id:'Receiver02', title:'a saved subscript receiver retains its declaring module witnesses',
+            files:{'main.rl':`import { bump, read } from "./store.rl"
+part 1=bump()
+part 2=bump()
+part 3=read()`,
+            'store.rl':`type Box = { n:Int }
+extension fn bump(var self:Box) { self.n += 1; return self.n }
+type Store = { item:Box }
+extension fn at(self:Store, _ k:Int) { self.item }
+extension fn updated(self:Store, _ k:Int, _ item:Box) { Store{item:item} }
+var store=Store{item:Box{n:1}}
+export let bump=store[0].bump
+export fn read() { store.item.n }`}, runs:[run(answers(int(2),int(3),int(3)))]},
+        staticCase('Receiver03', 'an immutable value cannot supply a writable receiver',
+            'type Box={n:Int}\nextension fn bump(var self:Box){self.n += 1}\nlet b=Box{n:1}\nb.bump()', 'type', at(4)),
+        project('Receiver04', 'ranges use structural hashing in maps and sets',
+            'var m:Map<Range,Int>={}\nm[2..5]=7\npart 1=m[Range{start:2,end:5}]\npart 2=set([2..5,2..5]).len()', run(answers(int(7),int(1)))),
         project('Index02', 'nested value updates evaluate keys once and keep bound mutators live',
             `type Cells<T> = { data: List<T> }
 var reads = 0
@@ -824,16 +875,18 @@ fn tally(_ n) { calls += 1
 let invoke = apply
 part 1 = invoke({ x => x+1 }, 4, tally)
 part 2 = calls`, run(answers(int(5),int(1)))),
-        staticCase('Contract02', 'project functions cannot declare trusted callback restrictions',
-            'fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }', 'syntax', at(1)),
+        project('Contract02', 'project functions can require read-only callbacks',
+            'fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }\npart 1 = guarded({ x => x + 1 })', run(answers(int(2)))),
+        staticCase('Contract02b', 'project callback restrictions reject captured writes',
+            'fn guarded(_ f: readonly fn(Int) -> Int) { f(1) }\nvar n=0\npart 1=guarded({ x => n += x; n })', 'effect', at(3)),
         staticCase('Contract03', 'private module handles cannot escape inside a part',
             'import { make } from "./mod.rl"\npart 1 = [make()]', 'type', at(2),
-            {'mod.rl':'type Tree = { root: Int }\nexport fn make() { Tree{root:2} }'}),
+            {'mod.rl':'local type Tree = { root: Int }\nexport fn make() { Tree{root:2} }'}),
         project('Contract04', 'a private handle can expose a printable value',
             'part 1 = bfs(0, { x => [x] }).distance_to(0)!', run(answers(int(0)))),
         staticCase('Contract05', 'nested instances of a public wrapper preserve private payload checks',
             'import { make } from "./mod.rl"\ntype Box<T> = { value:T }\npart 1 = Box{value:Box{value:make()}}', 'type', at(3),
-            {'mod.rl':'type Hidden = H\nexport fn make() { H }'}),
+            {'mod.rl':'local type Hidden = H\nexport fn make() { H }'}),
         project('Contract06', 'phantom type parameters do not escape into the host value',
             'type Marker<T> = Mark\nlet m: Marker<fn(Int) -> Int> = Mark\npart 1 = m',
             run(answers({Variant:{type:'main.rl::Marker',tag:'Mark',args:[]}}))),
@@ -1004,7 +1057,7 @@ part 1 = (m.keys(), m.lookup(3) == Some(None), m.lookup(5) == None, m.len())
 part 2 = m.values() == [Some(7), None]
 let a=set([8,2,4])
 let b=set([4,8,7])
-part 3 = (a.union(b), a.intersection(b), a)`, run(answers(tuple(ints(8,3),bool(true),bool(true),int(2)),bool(true),tuple({Set:[8,2,4,7].map(int)},{Set:[8,4].map(int)},{Set:[8,2,4].map(int)})))),
+part 3 = (a.union(b), a.intersection(b), a)`, run(answers(tuple(ints(8,3),bool(true),bool(true),int(2)),bool(true),tuple({List:[8,2,4,7].map(int)},{List:[8,4].map(int)},{List:[8,2,4].map(int)})))),
         project('Graph04', 'literal and runtime graph builders preserve order, direction and isolated vertices',
             `let pairs = [(3,1),(1,1),(3,1),(1,4)]
 let d = digraph(vertices: 8..10, edges:pairs)
@@ -1019,18 +1072,18 @@ part 4 = bfs(3, d.neighbors).path_to(4)!`, run(answers(tuple(ints(8,9,3,1,4),int
         {
             id:'Library01', title:'domain imports work together with an empty prelude and preserve host encodings',
             library:{...await readLibrary(), 'std/prelude.rl':''},
-            files:{'main.rl':`import { Text } from "std/text/text.rl"
+            files:{'main.rl':`import { Text } from "std/core/text.rl"
 import { Graph, digraph } from "std/graph/graph.rl"
 import { bfs, distance_to } from "std/graph/bfs.rl"
 import { Grid, grid } from "std/grid/grid.rl"
 import { Direction } from "std/grid/direction.rl"
-import { unwrap } from "std/option.rl"
+import { unwrap } from "std/core/option.rl"
 let cells: Grid<Int> = [[1,2]].grid()
 let direction: Direction = East
 let arcs: Graph<Text> = digraph { "a" -> "b"; }
 part 1 = (bfs("a", arcs.neighbors).distance_to("b")!, cells, "λ")
 part 2 = (direction.left(), direction.step())`},
-            runs:[run(answers(tuple(int(1),{Grid:[[int(1),int(2)]]},text('λ')),
+            runs:[run(answers(tuple(int(1),list(ints(1,2)),text('λ')),
                 tuple({Variant:{type:'std/grid/direction.rl::Direction',tag:'North',args:[]}},tuple(int(1),int(0)))))],
         },
         project('Library02', 'full windows are independent across ring wraps and nested writes',
@@ -1075,8 +1128,8 @@ part 1=(a(), b())`, run(answers(tuple(int(9),{Unit:null})))),
             id:'Boundary03', title:'a host supplies its capture vocabulary in Ravel source',
             files:{'main.rl':'import { saved } from "./helpers.rl"\nsyntax identity { x=saved => x; }\npart 1=identity { 42 }',
                 'helpers.rl':'export import { saved } from "std/prelude.rl"'},
-            library:{'std/syntax/fragments.rl':'export syntax fragment expression = __expr',
-                     'std/prelude.rl':'import { expression } from "./syntax/fragments.rl"\nexport syntax fragment saved = expression'},
+            library:{'std/core/fragments.rl':'export syntax fragment expression = __expr',
+                     'std/prelude.rl':'import { expression } from "./core/fragments.rl"\nexport syntax fragment saved = expression'},
             runs:[run(answers(int(42)))],
         },
         {
@@ -1120,8 +1173,8 @@ part 2 = (edges.has_edge(2,1), keys.len())`,
             library:{...await readLibrary(), 'std/prelude.rl':''},
             files:{
                 'main.rl':'import { solve } from "./lib/solve.rl"\npart 1=solve([4,7,4])',
-                'lib/solve.rl':`import { List, push } from "std/collections/array.rl"
-import { Map, map, keys } from "std/collections/map.rl"
+                'lib/solve.rl':`import { List, push } from "std/core/array.rl"
+import { Map, map, keys } from "std/core/map.rl"
 import { Set, set, contains } from "std/collections/set.rl"
 export fn solve(_ input: Array<Int>) {
     var values: List<Int> = input
@@ -1138,8 +1191,7 @@ export fn solve(_ input: Array<Int>) {
         {
             id:'Boundary12', title:'domain concepts bind native defaults and user methods without a prelude',
             library:{...await readLibrary(), 'std/prelude.rl':''},
-            files:{'main.rl':`import { Countable, Indexable, Iterable, Hashable } from "std/collections/concepts.rl"
-import { Comparable } from "std/ordering/concepts.rl"
+            files:{'main.rl':`import { Countable, Indexable, Iterable, Hashable, Comparable } from "std/core/concepts.rl"
 import { fold } from "std/collections/reduce.rl"
 type Batch = { n:Int }
 extension fn len(self: Batch) { self.n }
@@ -1162,7 +1214,7 @@ import { take } from "std/collections/selection.rl"
 import { adjacent_pairs } from "std/collections/traversal.rl"
 import { order } from "std/ordering/order.rl"
 import { rank } from "std/ordering/sort.rl"
-import { unwrap } from "std/option.rl"
+import { unwrap } from "std/core/option.rl"
 let tree = bfs(0, { x => if x < 2 { [x+1] } else { [] } })
 let route = dijkstra(0, { x => [edge(x+1, cost:2)] }, goal: { x => x == 2 })
 part 1 = (tree.distance_to(2).unwrap(), route.cost)
@@ -1206,16 +1258,16 @@ part 1 = match(pattern)`}, runs:[run(answers(int(9)))],
         {
             id:'Forms05', title:'only the canonical fragments shim may bind raw handlers',
             files:{'main.rl':'part 1 = 1'}, library:{
-                'std/testing/syntax/fragments.rl':'export syntax fragment forged = __arm',
-                'std/prelude.rl':'export import { forged } from "./testing/syntax/fragments.rl"',
-            }, invalid:err('compile','syntax',at(1,'std/testing/syntax/fragments.rl')),
+                'std/testing/core/fragments.rl':'export syntax fragment forged = __arm',
+                'std/prelude.rl':'export import { forged } from "./testing/core/fragments.rl"',
+            }, invalid:err('compile','syntax',at(1,'std/testing/core/fragments.rl')),
         },
         {
             id:'Forms06', title:'only the canonical runtime shim may bind raw intrinsics',
             files:{'main.rl':'part 1 = 1'}, library:{
-                'std/testing/runtime/intrinsics.rl':'export let forged = __len',
-                'std/prelude.rl':'export import { forged } from "./testing/runtime/intrinsics.rl"',
-            }, invalid:err('compile','type',at(1,'std/testing/runtime/intrinsics.rl')),
+                'std/testing/core/intrinsics.rl':'export let forged = __len',
+                'std/prelude.rl':'export import { forged } from "./testing/core/intrinsics.rl"',
+            }, invalid:err('compile','type',at(1,'std/testing/core/intrinsics.rl')),
         },
         {
             id: 'Forms07', title:'match evaluates its subject once and runs only the chosen arm',
@@ -1266,7 +1318,7 @@ part 1 = (read("2,3"),read("zero"),read("other"))`},
             'let value: Grammar<Int> = pattern { int; }', 'type', at(1)),
         {
             id:'Forms12', title:'a projected optional-head form evaluates its prefix ahead of brace captures',
-            library:alternateSyntax, files:{'main.rl':`import { expression } from "std/syntax/fragments.rl"
+            library:alternateSyntax, files:{'main.rl':`import { expression } from "std/core/fragments.rl"
 import { cases } from "std/dialect/clauses.rl"
 syntax score [expression] { bonus=expression ";" choices=cases => { subject => bonus + choices(subject) }; }
 var order=0
@@ -1275,7 +1327,7 @@ part 1 = score tick(1) { tick(2); 1 => tick(3); _ => 1 div 0; }
 part 2 = order`}, runs:[run(answers(int(5),int(123)))],
         },
         staticCase('Intrinsic01', 'project files cannot import the private intrinsic module',
-            'import { storage_len } from "std/runtime/intrinsics.rl"','module',at(1)),
+            'import { storage_len } from "std/core/intrinsics.rl"','module',at(1)),
         {
             id:'Intrinsic02', title:'custom library modules must explicitly bind native operations',
             files:{'main.rl':'part 1 = f()'}, library:{'std/prelude.rl':'export fn f() { __len([1]) }'},
@@ -1286,17 +1338,139 @@ part 2 = order`}, runs:[run(answers(int(5),int(123)))],
             files:{'main.rl':`var calls=0
 let bad = driver({ (input,start,end) => calls += 1; (end, calls) })
 part 1=0`}, library:{
-                'std/runtime/intrinsics.rl':'export type PatternInput = opaque',
-                'std/syntax/pattern.rl':`import { PatternInput } from "../runtime/intrinsics.rl"
+                'std/core/intrinsics.rl':'export type PatternInput = opaque',
+                'std/core/pattern.rl':`import { PatternInput } from "./intrinsics.rl"
 export type Pattern<T> = opaque { run: fn(PatternInput,Int,Int) -> (Int,T) }
 export fn driver(_ step: readonly fn(PatternInput,Int,Int) -> (Int,Int)) { Pattern {run: step} }`,
-                'std/prelude.rl':'export import {driver} from "./syntax/pattern.rl"',
+                'std/prelude.rl':'export import {driver} from "./core/pattern.rl"',
             }, invalid:err('compile','effect',at(2)),
         },
+        {
+            id:'Layer01', title:'higher library modules cannot call the raw runtime',
+            files:{'main.rl':'part 1 = size([1])'},
+            library:{
+                'std/core/intrinsics.rl':'export let raw = __len',
+                'std/collections/bad.rl':'import { raw } from "../core/intrinsics.rl"\nexport fn size(_ xs) { raw(xs) }',
+                'std/prelude.rl':'export import { size } from "./collections/bad.rl"',
+            }, invalid:err('compile','module',at(1,'std/collections/bad.rl')),
+        },
+        {
+            id:'Layer02', title:'core wrappers cannot re-export a raw binding',
+            files:{'main.rl':'import { raw } from "std/core/leak.rl"'},
+            library:{
+                'std/core/intrinsics.rl':'export let raw = __len',
+                'std/core/leak.rl':'export import { raw } from "./intrinsics.rl"',
+                'std/prelude.rl':'',
+            }, invalid:err('compile','module',at(1,'std/core/leak.rl')),
+        },
+        staticCase('Layer03', 'a lexical extension cannot read an opaque representation',
+            'extension fn inspect(self: Text) { self.scalars }', 'type', at(1)),
+        project('Layer04', 'a project recognizer uses the same bounded operations as the library',
+            `import { make_pattern, after, reject } from "std/core/pattern.rl"
+let bang = make_pattern({ (input, start, end) =>
+    let next = input.after(start, end, "!")
+    if next == start { input.reject(start, "!") }
+    (next, next - start)
+})
+part 1 = "!!!".parse { many { bang } }`, run(answers(ints(1,1,1)))),
+        staticCase('Layer05', 'the public recognizer factory rejects captured writes',
+            `import { make_pattern } from "std/core/pattern.rl"
+var hits = 0
+let bad = make_pattern({ (input, start, end) => hits += 1; (end, hits) })`, 'effect', at(3)),
+        project('Layer06', 'a project recognizer cannot split a Unicode scalar',
+            `import { make_pattern } from "std/core/pattern.rl"
+let bad = make_pattern({ (input, start, end) => (start + 1, 0) })
+part 1 = "🦀".parse { bad }`, run(errRun('bounds'))),
+        {
+            id:'Layer07', title:'higher modules must supply an opaque record representation',
+            files:{'main.rl':'part 1 = 0'},
+            library:{
+                'std/collections/bad.rl':'export type Handle = opaque',
+                'std/prelude.rl':'export import { Handle } from "./collections/bad.rl"',
+            }, invalid:err('compile','type',at(1,'std/collections/bad.rl')),
+        },
+        project('Layer08', 'a cursor captured by a project cannot outlive its recognition callback',
+            `import { make_pattern, after } from "std/core/pattern.rl"
+let capture = make_pattern({ (input, start, end) => (end, input) })
+let old = "abc".parse { capture }
+part 1 = old.after(0, 3, "a")`, run(errRun('grammar'))),
+        project('Layer09', 'nested recognition restores the parent cursor',
+            `import { make_pattern, after } from "std/core/pattern.rl"
+let nested = make_pattern({ (input, start, end) =>
+    let n = "7".parse { int }
+    (input.after(start, end, "a"), n)
+})
+part 1 = "a".parse { nested }`, run(answers(int(7)))),
+        project('Layer10', 'a nested recognizer cannot report a mismatch on its parent input',
+            `import { make_pattern, reject } from "std/core/pattern.rl"
+let nested = make_pattern({ (outer, start, end) =>
+    let inner = make_pattern({ (_, lo, hi) => outer.reject(end, "wrong input"); (hi, 1) })
+    let n = "x".parse { inner }
+    (end, n)
+})
+part 1 = "abc".parse { nested }`, run(errRun('grammar'))),
+        {
+            id: 'Visibility01', title: 'module declarations are public and imports read the owning cell',
+            files: {
+                'lib.rl': `local let step = 2
+var ticks = 0
+fn advance() { ticks += step }
+type Clock = { start: Int }
+local extension fn offset(self: Clock) { self.start + ticks }
+extension fn read(self: Clock) { self.offset() }
+concept Readable { read() -> Int }
+let initial = Clock {start: 10}
+syntax keep { x=expr => x; }`,
+                'main.rl': `import { Clock, initial, ticks, advance, Readable, keep } from "./lib.rl"
+fn read(_ item: Readable) { item.read() }
+part 1 = keep { read(initial) }
+advance()
+part 2 = (ticks, initial.read())`,
+            }, runs: [run(answers(int(10), tuple(int(2), int(12))))],
+        },
+        staticCase('Visibility02', 'a local helper is hidden',
+            'import { helper } from "lib.rl"', 'module', at(1), {'lib.rl': 'local fn helper() { 42 }'}),
+        staticCase('Visibility03', 'an imported variable cannot be assigned',
+            'import { n } from "lib.rl"\nn += 1', 'type', at(2), {'lib.rl': 'var n = 0'}),
+        staticCase('Visibility04', 'local requires a declaration', 'local part 1 = 1', 'syntax', at(1)),
+        staticCase('Visibility05', 'local is only for module declarations', 'fn f() { local let x = 1 }', 'syntax', at(1)),
+        staticCase('Visibility06', 'a local type is hidden with its constructors',
+            'import { State } from "lib.rl"', 'module', at(1), {'lib.rl': 'local type State = Ready | Done'}),
+        {
+            id: 'Output01', title: 'owner projections travel with values and work inside generic calls',
+            files: {
+                'lib.rl': String.raw`type Ticket = opaque { n:Int }
+fn ticket(_ n) { Ticket { n:n } }
+extension fn encode(self: Ticket) { { id:self.n } }
+extension fn display(self: Ticket) { "#\(self.n)" }
+extension fn debug(self: Ticket) { "Ticket(\(self.n))" }`,
+                'main.rl': String.raw`import { ticket } from "lib.rl"
+fn render(_ x: Display) { "id=\(x)" }
+let item = ticket(7)
+part 1 = [item]
+part 2 = "\(render(item)) \(debug: item)"`,
+            }, runs: [run(answers(list(record({id:int(7)})), text('id=#7 Ticket(7)')))],
+        },
+        project('Output02', 'library encodings compose in containers', String.raw`part 1 = (set([3,2,3]), [[4,5]].grid(), 0..2)
+part 2 = "\(set([3,2,3])) \([[4,5]].grid()) \(0..2)"`,
+            run(answers(tuple(ints(3,2), list(ints(4,5)), record({start:int(0), end:int(2)})), text('Set[3, 2] 4 5 0..2')))),
+        project('Output03', 'nested interpolations evaluate once from left to right', String.raw`var n = 0
+fn tick() { n += 1; n }
+part 1 = "🐈 \(tick()) \("nested \(tick())") \\(literal)"
+part 2 = n`, run(answers(text('🐈 1 nested 2 \\(literal)'), int(2)))),
+        staticCase('Output04', 'projection cycles through storage are rejected',
+            'type Bad = Loop\nextension fn encode(self: Bad) { [self] }\npart 1 = Loop', 'type', at(3)),
+        staticCase('Output05', 'opaque data requires an explicit representation',
+            'type Secret = opaque { n:Int }\npart 1 = Secret { n:42 }', 'type', at(2)),
+        staticCase('Output06', 'a formatter cannot mutate captured state', String.raw`var n = 0
+type T = One
+extension fn display(self: T) { n += 1; "one" }
+part 1 = "\(One)"`, 'effect', at(3)),
+        staticCase('Output07', 'interpolation needs an expression', String.raw`part 1 = "\()"`, 'syntax', at(1)),
         project('Order20', 'plain sort keeps provably read-only callbacks in pattern projections',
             'let g=pattern { n=int => [n,0].sort(); }\npart 1="3".parse { g }',run(answers(ints(0,3)))),
         project('List01', 'array imports and the prelude retain mutating places',
-            'import { push, pop_last } from "std/collections/array.rl"\nvar xs=[[1]]\nlet append=xs[0].push\nappend(2)\npart 1=(xs[0].pop_last(),xs[0])\npart 2=([2,7,3].reversed(), (0..0).enumerate().reversed())',run(answers(tuple(int(2),ints(1)),tuple(ints(3,7,2),list())))),
+            'import { push, pop_last } from "std/core/array.rl"\nvar xs=[[1]]\nlet append=xs[0].push\nappend(2)\npart 1=(xs[0].pop_last(),xs[0])\npart 2=([2,7,3].reversed(), (0..0).enumerate().reversed())',run(answers(tuple(int(2),ints(1)),tuple(ints(3,7,2),list())))),
         project('Review01', 'read-only ranking preserves key and comparison evidence',
             `let by_value=order { descending { x => x } }
 let g=pattern { n=int => ([n,0].rank(by_value), counter([n,n]).least_common()); }
@@ -1344,7 +1518,7 @@ part 1=(drop(1),drop(1))
 m[1]=3
 part 2=(m.keys(),snapshot.keys(),m[1]>=2)
 var sets=[set([2,1,3])]
-part 3=(sets[0].remove(1),sets[0].remove(9),sets[0])`,run(answers(tuple(bool(true),bool(false)),tuple(ints(2,1),ints(1,2),bool(true)),tuple(bool(true),bool(false),{Set:[int(2),int(3)]})))),
+part 3=(sets[0].remove(1),sets[0].remove(9),sets[0])`,run(answers(tuple(bool(true),bool(false)),tuple(ints(2,1),ints(1,2),bool(true)),tuple(bool(true),bool(false),{List:[int(2),int(3)]})))),
         staticCase('Review12','key removal needs a mutable place','let xs=set([1])\npart 1=xs.remove(1)','type',at(2)),
         staticCase('Review13','key removal checks the key type','var xs=set([1])\npart 1=xs.remove("a")','type',at(2)),
         project('Review14','text subscripts use Unicode scalar positions',
@@ -1496,6 +1670,18 @@ part 1 = (demand(Box{value:4}),demand(Some("ok")))
 part 2 = if true { Some(6)! } else { 0 }`, run(answers(tuple(int(4),text('ok')),int(6)))),
         project('Core02', 'a failed standard unwrap points to the postfix expression',
             'let missing: Option<Int> = None\npart 1 = missing!', run(errRun('requirement', at(2)))),
+        project('Sequence01', 'a project-defined indexed sequence receives the library indices method',
+            `type Batch<T> = { values:Array<T> }
+extension fn len(self:Batch<_>) { self.values.len() }
+extension fn at(self:Batch<_>, _ i:Int) { self.values[i] }
+extension fn iter(self:Batch<_>) { self.values.iter() }
+let batch = Batch{values:[5,8,13]}
+part 1=collect { for i in batch.indices() { yield batch[i] } }
+part 2=collect { for i in "🦀λ".indices() { yield i } }
+part 3=collect { for i in [1].indices() { yield i } }`,
+            run(answers(ints(5,8,13),ints(0,1),ints(0)))),
+        staticCase('Sequence02', 'integer-keyed maps iterate entries and index values',
+            'let m:Map<Int,Int>={}\npart 1=m.indices()', 'type', at(2)),
         staticCase('Core03', 'dense indices exclude maps', 'let m: Map<Text,Int> = {}\npart 1=m.indices()', 'type', at(2)),
         project('Pattern01', 'the pattern form and former keyword as a binding',
             'let grammar: Pattern<Int> = pattern { int; }\npart 1 = "42".parse { grammar }',

@@ -6,7 +6,7 @@ case "$target" in /*) ;; *) target="$PWD/$target" ;; esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$root"/editors/vscode/* "$stage/"
-cp "$root/ide/completion.mjs" "$stage/"
+cp "$root/ide/completion.mjs" "$root/ide/tokens.mjs" "$stage/"
 cd "$root"
 node scripts/stdlib.mjs "$stage/stdlib.json"
 node scripts/vscode-grammar.mjs "$stage/ravel.tmLanguage.json"

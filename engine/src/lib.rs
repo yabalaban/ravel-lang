@@ -1,9 +1,12 @@
 //! Source-bundle compiler and target-independent program semantics.
 pub mod ast;
 mod builtins;
+pub use builtins::Intrinsic;
 mod check;
 pub mod eval;
 mod grammar;
+#[cfg(test)]
+mod layers;
 mod overloads;
 pub mod syntax;
 
@@ -11,15 +14,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Files = BTreeMap<String, String>;
-pub(crate) fn runtime_module(path: &str) -> bool {
-    path == "std/runtime/intrinsics.rl"
+pub(crate) fn core_module(path: &str) -> bool {
+    path.starts_with("std/core/")
 }
-pub(crate) const SET_TYPE: &str = "std/collections/set.rl::Set";
-pub(crate) const RANGE_TYPE: &str = "std/range.rl::Range";
+pub(crate) fn runtime_module(path: &str) -> bool {
+    path == "std/core/intrinsics.rl"
+}
+pub(crate) const RANGE_TYPE: &str = "std/core/range.rl::Range";
 pub const PRELUDE_PATH: &str = "std/prelude.rl";
-pub(crate) const TEXT_TYPE: &str = "std/text/text.rl::Text";
-pub(crate) const PATTERN_INPUT: &str = "std/runtime/intrinsics.rl::PatternInput";
-pub(crate) const PATTERN_TYPE: &str = "std/syntax/pattern.rl::Pattern";
+pub(crate) const TEXT_TYPE: &str = "std/core/text.rl::Text";
+pub(crate) const PATTERN_INPUT: &str = "std/core/intrinsics.rl::PatternInput";
+pub(crate) const PATTERN_TYPE: &str = "std/core/pattern.rl::Pattern";
 
 pub fn standard_library() -> Files {
     include!(concat!(env!("OUT_DIR"), "/stdlib.rs"))
@@ -97,38 +102,40 @@ pub struct Program {
     pub modules: BTreeMap<String, ast::Module>,
     pub order: Vec<String>,
     #[serde(default)]
-    pub(crate) method_sites: MethodSites,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) argument_orders: ArgumentOrders,
-    #[serde(default)]
     pub(crate) witnesses: Witnesses,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) type_aliases: TypeAliases,
+    pub(crate) output: OutputMethods,
     pub(crate) layouts: BTreeMap<String, ModuleLayout>,
-    pub(crate) private_records: BTreeMap<String, String>,
+    pub(crate) prelude: BTreeSet<String>,
+    pub(crate) private_records: BTreeMap<String, PrivateRecord>,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(crate) struct RuntimeNames {
-    values: BTreeSet<String>,
-    methods: BTreeSet<String>,
-    types: BTreeMap<String, String>,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct PrivateRecord {
+    owner: String,
+    // Compiler-created wrappers use the actual field from the checked declaration.
+    single_field: Option<String>,
 }
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct ModuleLayout {
-    imports: Vec<(String, RuntimeNames)>,
-    exports: RuntimeNames,
+    imports: Vec<(String, BTreeSet<String>)>,
+    // Record construction uses the checked nominal identity, including through
+    // transparent aliases. A structural record has no runtime name.
+    records: BTreeMap<String, Option<String>>,
+    // Only the declaring module installs functions. Importers use their slots.
+    extensions: BTreeMap<String, usize>,
+    intrinsics: BTreeMap<usize, Intrinsic>,
+    methods: BTreeMap<usize, MethodSite>,
+    calls: BTreeMap<usize, BTreeMap<usize, Vec<ArgumentSource>>>,
 }
 
-/// The nominal identity underneath a source alias. Structural types have no name.
-pub(crate) type TypeAliases = BTreeMap<String, Option<String>>;
-
-/// Field-ending byte offset in each module maps to the checked receiver operation.
-pub(crate) type MethodSites = BTreeMap<String, BTreeMap<usize, String>>;
-
-/// Module and full call span map declaration slots to evaluated source arguments.
-pub(crate) type ArgumentOrders =
-    BTreeMap<String, BTreeMap<usize, BTreeMap<usize, Vec<ArgumentSource>>>>;
+/// Ordinary methods allow a callable field to shadow the extension. A
+/// derived operation is selected lexically through a declared concept.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum MethodSite {
+    Extension(usize),
+    Derived(usize),
+    Witness(String),
+    Mutator(usize),
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum ArgumentSource {
@@ -138,16 +145,9 @@ pub(crate) enum ArgumentSource {
     Default(usize),
 }
 
-impl ArgumentSource {
-    pub(crate) fn argument(&self) -> Option<usize> {
-        match self {
-            Self::Direct(index) | Self::TupleItem(index, _) | Self::RecordField(index, _) => {
-                Some(*index)
-            }
-            Self::Default(_) => None,
-        }
-    }
-}
+/// Only the checker chooses a projection. Runtime dispatch uses its slot
+/// and the canonical type identity, including for nested generic values.
+pub(crate) type OutputMethods = BTreeMap<ast::Output, BTreeMap<String, usize>>;
 
 /// Requirement, access module, then receiver identity.
 pub(crate) type Witnesses =
@@ -159,9 +159,8 @@ pub(crate) const ANONYMOUS_FIELD_WITNESS: &str = "@anonymous-field";
 pub(crate) enum MethodWitness {
     Field,
     Extension {
-        path: String,
-        method: String,
-        arguments: Option<Vec<ArgumentSource>>,
+        slot: usize,
+        arguments: Option<std::sync::Arc<[ArgumentSource]>>,
     },
 }
 
@@ -243,8 +242,8 @@ fn bundle_error(path: &str, message: impl Into<String>) -> Diagnostic {
     }
 }
 
-fn normalize(files: &Files, library: bool) -> Result<Files, Diagnostic> {
-    let mut result = Files::new();
+fn normalize(files: &Files, library: bool) -> Result<BTreeMap<String, &str>, Diagnostic> {
+    let mut result = BTreeMap::new();
     for (raw, source) in files {
         let path = canonical(raw).map_err(|e| bundle_error(raw, e))?;
         if library != path.starts_with("std/") {
@@ -253,7 +252,7 @@ fn normalize(files: &Files, library: bool) -> Result<Files, Diagnostic> {
                 "standard library sources must come from the library bundle",
             ));
         }
-        if result.insert(path.clone(), source.clone()).is_some() {
+        if result.insert(path.clone(), source.as_str()).is_some() {
             return Err(bundle_error(
                 raw,
                 format!("duplicate canonical path {path}"),
@@ -274,7 +273,8 @@ pub fn compile_bundle(
         project
             .get(path)
             .or_else(|| library.get(path))
-            .cloned()
+            .copied()
+            .map(str::to_owned)
             .ok_or_else(|| format!("missing module {path}"))
     })
 }
@@ -293,17 +293,19 @@ pub fn compile_with(
     let mut forms = BTreeMap::new();
     parse_module(&mut p, PRELUDE_PATH, &mut active, &mut forms, &mut load)?;
     parse_module(&mut p, &entry, &mut active, &mut forms, &mut load)?;
-    (
-        p.method_sites,
-        p.argument_orders,
-        p.witnesses,
-        p.type_aliases,
-        p.layouts,
-        p.private_records,
-    ) = check::check(&p)?;
+    check::check(&mut p)?;
     for module in p.modules.values_mut() {
         module.imports.clear();
-        module.body.retain(|stmt| !matches!(stmt.unexported().kind, ast::S::Concept(..)));
+        module.body = std::mem::take(&mut module.body)
+            .into_iter()
+            .filter_map(|stmt| {
+                let stmt = match stmt.kind {
+                    ast::S::Export(inner) => *inner,
+                    _ => stmt,
+                };
+                (!matches!(stmt.kind, ast::S::Concept(..))).then_some(stmt)
+            })
+            .collect();
     }
     Ok(p)
 }
@@ -314,11 +316,10 @@ fn empty_program(entry: String) -> Program {
         sources: Files::new(),
         modules: BTreeMap::new(),
         order: Vec::new(),
-        method_sites: BTreeMap::new(),
-        argument_orders: BTreeMap::new(),
         witnesses: BTreeMap::new(),
-        type_aliases: BTreeMap::new(),
+        output: BTreeMap::new(),
         layouts: BTreeMap::new(),
+        prelude: BTreeSet::new(),
         private_records: BTreeMap::new(),
     }
 }
@@ -338,8 +339,7 @@ fn parse_module(
     p.sources.insert(path.into(), source);
     let mut parser = syntax::Parser::new(&p.sources[path])
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
-    parser.syntax_kernel = path == "std/syntax/fragments.rl";
-    parser.trusted_library = path.starts_with("std/");
+    parser.syntax_kernel = path == "std/core/fragments.rl";
     let mut imports = parser
         .imports()
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
@@ -357,13 +357,13 @@ fn parse_module(
     for import in &mut imports {
         let next = resolve(path, &import.kind.path)
             .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
-        if runtime_module(&next) && !path.starts_with("std/") {
+        if runtime_module(&next) && !core_module(path) {
             return Err(p.error(
                 path,
                 import.span,
                 "compile",
                 "module",
-                "intrinsic bindings are private to the standard library",
+                "intrinsic bindings are private to std/core",
             ));
         }
         if path.starts_with("std/") && !next.starts_with("std/") {
@@ -425,12 +425,9 @@ fn parse_module(
         .module(imports, forms, published)
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
     syntax_exports.insert(path.into(), published);
-    overloads::qualify_methods(&mut module, path)
+    overloads::qualify_methods(&mut module, path);
+    overloads::normalize(&mut module)
         .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
-    if path.starts_with("std/") {
-        overloads::normalize(&mut module)
-            .map_err(|(site, msg)| p.error(path, site, "compile", "type", msg))?;
-    }
     active.remove(path);
     p.modules.insert(path.into(), module);
     p.order.push(path.into());

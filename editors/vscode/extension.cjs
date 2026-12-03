@@ -4,7 +4,7 @@ const {join, posix} = require('node:path');
 
 const kinds = vscode.CompletionItemKind;
 const itemKind = {
-    binding: kinds.Variable, import: kinds.Reference, keyword: kinds.Keyword,
+    snippet: kinds.Snippet, binding: kinds.Variable, import: kinds.Reference, keyword: kinds.Keyword,
     type: kinds.Class, constructor: kinds.Constructor, field: kinds.Field,
     function: kinds.Function, method: kinds.Method, pattern: kinds.Function,
     fragment: kinds.TypeParameter, syntax: kinds.Keyword, receiverSyntax: kinds.Method, label: kinds.Field, resource: kinds.File, module: kinds.Module,
@@ -95,7 +95,7 @@ async function activate(context) {
             const range = new vscode.Range(document.positionAt(result.from), document.positionAt(result.to));
             return result.items.map(option => asItem(option, range));
         },
-    }, '.', '#', '"', '/');
+    }, '.', '#', '"', '/', '\\');
     context.subscriptions.push(provider);
 }
 

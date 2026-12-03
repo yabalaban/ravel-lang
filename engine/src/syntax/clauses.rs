@@ -70,6 +70,7 @@ fn positional(pattern: Pat) -> Param {
         label: None,
         keyword_only: false,
         default: None,
+        mutable: false,
         readonly: false,
     }
 }
@@ -506,45 +507,14 @@ impl Parser {
         })
     }
 
-    fn delimited_row<'c>(&self, clauses: &'c [Clause]) -> Option<&'c Clause> {
+    // Search only at the current nesting depth. An enclosing capture may
+    // have masked its own delimiter with End.
+    fn delimiter(&self, accepts: impl Fn(&str) -> bool) -> Option<usize> {
         let mut depth = 0;
         for i in self.at..self.tokens.len() {
             let word = self.word_at(i);
-            if depth == 0 {
-                if let Some(clause) = clauses.iter().find(|clause| {
-                    matches!(clause.terms.as_slice(), [Terminal::Capture(Capture::Expr), Terminal::Token(t), ..] if t == word)
-                }) { return Some(clause); }
-            }
-            match word {
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" if depth == 0 => break,
-                ")" | "]" | "}" => depth -= 1,
-                _ => {}
-            }
-        }
-        None
-    }
-
-    fn capture_expr(&mut self, next: Option<&Terminal>) -> Result<Expr> {
-        let Some(Terminal::Token(stop)) = next else {
-            return self.expr();
-        };
-        // A clause may use an infix operator as a separator. Mask the first
-        // occurrence outside balanced delimiters while parsing the capture.
-        let mut depth = 0;
-        for i in self.at..self.tokens.len() {
-            let word = self.word_at(i);
-            if depth == 0 && word == stop {
-                let boundary = self.tokens[i].span[0];
-                let saved = std::mem::replace(&mut self.tokens[i].kind, Kind::End);
-                let expr = self.expr();
-                // A nested type initializer may split a >= token. The
-                // delimiter's source offset stays stable across that split.
-                let stop = self
-                    .tokens
-                    .partition_point(|token| token.span[0] < boundary);
-                self.tokens[stop].kind = saved;
-                return expr;
+            if depth == 0 && accepts(word) {
+                return Some(i);
             }
             match word {
                 "(" | "[" | "{" => depth += 1,
@@ -552,6 +522,38 @@ impl Parser {
                 ")" | "]" | "}" => depth -= 1,
                 _ if self.tokens[i].kind == Kind::End => break,
                 _ => {}
+            }
+        }
+        None
+    }
+
+    fn delimited_row<'c>(&self, clauses: &'c [Clause]) -> Option<&'c Clause> {
+        let find = |word: &str| {
+            clauses.iter().find(|clause| {
+                matches!(clause.terms.as_slice(),
+                    [Terminal::Capture(Capture::Expr), Terminal::Token(t), ..] if t == word)
+            })
+        };
+        let i = self.delimiter(|word| find(word).is_some())?;
+        find(self.word_at(i))
+    }
+
+    pub(super) fn expr_before(&mut self, i: usize) -> Result<Expr> {
+        // A nested type initializer may split >=. Restore by byte position.
+        let boundary = self.tokens[i].span[0];
+        let saved = std::mem::replace(&mut self.tokens[i].kind, Kind::End);
+        let expr = self.expr();
+        let stop = self
+            .tokens
+            .partition_point(|token| token.span[0] < boundary);
+        self.tokens[stop].kind = saved;
+        expr
+    }
+
+    fn capture_expr(&mut self, next: Option<&Terminal>) -> Result<Expr> {
+        if let Some(Terminal::Token(stop)) = next {
+            if let Some(i) = self.delimiter(|word| word == stop) {
+                return self.expr_before(i);
             }
         }
         self.expr()

@@ -166,7 +166,7 @@ fn recognizer_type_is_source_owned_and_syntax_captures_are_hygienic() {
         (
             "numbers.rl".into(),
             r#"
-import { Pattern } from "std/syntax/pattern.rl"
+import { Pattern } from "std/core/pattern.rl"
 export let number: Pattern<Int> = pattern { int; }
 "#
             .into(),
@@ -176,9 +176,9 @@ export let number: Pattern<Int> = pattern { int; }
             r#"
 import { number } from "./numbers.rl"
 type Pattern<T> = Local(T)
-let local: Pattern<Int> = Local(9)
+let custom: Pattern<Int> = Local(9)
 syntax row { item=text_pattern => pattern { sep(",") { item }; }; }
-part 1 = ("01,2".parse { row { number } }, match "03" { number(v) => v; _ => -1; }, local)
+part 1 = ("01,2".parse { row { number } }, match "03" { number(v) => v; _ => -1; }, custom)
 "#
             .into(),
         ),
@@ -221,7 +221,7 @@ fn pattern_annotation_requires_lexical_type_visibility() {
     let mut library = ravel_engine::standard_library();
     library.insert(
         "std/prelude.rl".into(),
-        "export import { pattern } from \"std/syntax/pattern.rl\"".into(),
+        "export import { pattern } from \"std/core/pattern.rl\"".into(),
     );
     let hidden = compile_bundle("main.rl", &project, &library).unwrap_err();
     assert_eq!(hidden.code, "type");
@@ -231,7 +231,7 @@ fn pattern_annotation_requires_lexical_type_visibility() {
     );
     library.insert(
         "std/prelude.rl".into(),
-        "export import { Pattern, pattern } from \"std/syntax/pattern.rl\"".into(),
+        "export import { Pattern, pattern } from \"std/core/pattern.rl\"".into(),
     );
     let program = compile_bundle("main.rl", &project, &library).unwrap();
     let result = run(&program, &Files::new()).unwrap();
@@ -244,7 +244,7 @@ fn named_pattern_rules_can_be_imported_and_project_caller_captures() {
         (
             "forms.rl".into(),
             r#"
-import { pattern_rules } from "std/syntax/fragments.rl"
+import { pattern_rules } from "std/core/fragments.rl"
 export syntax recognize { rules=pattern_rules => rules; }
 let offset = 200
 export syntax evaluate { rule=pattern_rules => "03".parse { rule } + offset; }
@@ -272,7 +272,7 @@ part 1 = ("key".parse { r }, "key2".parse { r }, "04:6".parse { r }, evaluate { 
     let mut library = ravel_engine::standard_library();
     library.insert(
         "std/prelude.rl".into(),
-        "export import { parse } from \"std/syntax/pattern.rl\"".into(),
+        "export import { parse } from \"std/core/pattern.rl\"".into(),
     );
     let program = compile_bundle("main.rl", &project, &library).unwrap();
     let answer = run(&program, &Files::new()).unwrap();
@@ -306,17 +306,17 @@ fn optional_source_form_allows_the_identifier_pattern() {
 fn parser_fixture(project: &str, additions: &str) -> (Files, Files) {
     let mut library = ravel_engine::standard_library();
     library
-        .get_mut("std/syntax/pattern.rl")
+        .get_mut("std/core/pattern.rl")
         .unwrap()
         .push_str(additions);
     library.insert("std/prelude.rl".into(),
-        "export import { Pattern, pattern, parse, scan } from \"./syntax/pattern.rl\"\nexport import { match } from \"./syntax/match.rl\"".into());
+        "export import { Pattern, pattern, parse, scan } from \"./core/pattern.rl\"\nexport import { match } from \"./core/match.rl\"".into());
     (Files::from([("main.rl".into(), project.into())]), library)
 }
 
 #[test]
 fn source_pattern_driver_composes_with_lexical_rules() {
-    let source = r#"import { arrow } from "std/syntax/pattern.rl"
+    let source = r#"import { arrow } from "std/core/pattern.rl"
 let sum = pattern { n=int ":" v=arrow => n + v; }
 part 1 = "05:→".parse { sum }
 part 2 = match "→" { arrow(v) => v; _ => -1; }
@@ -346,7 +346,7 @@ export let arrow = forward(read_arrow)
 
 #[test]
 fn source_pattern_driver_must_respect_scalar_boundaries() {
-    let source = r#"import { middle } from "std/syntax/pattern.rl"
+    let source = r#"import { middle } from "std/core/pattern.rl"
 part 1 = "→".parse { middle }"#;
     let (sources, library) = parser_fixture(
         source,
@@ -360,7 +360,7 @@ part 1 = "→".parse { middle }"#;
 #[test]
 fn replacement_pattern_requires_canonical_driver_shape() {
     let declared =
-        "export type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }";
+        "type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }";
     for malformed in [
         "export type Pattern<T> = { run: fn(PatternInput, Int, Int) -> (Int, T) }",
         "export type Pattern<T> = opaque { run: fn(PatternInput, Int, Int) -> (Int, Int) }",
@@ -368,18 +368,18 @@ fn replacement_pattern_requires_canonical_driver_shape() {
         "export type Pattern<T,U> = opaque { run: fn(PatternInput, Int, Int) -> (Int, T) }",
     ] {
         let (sources, mut library) = parser_fixture("part 1 = 7", "");
-        let parser = library.get_mut("std/syntax/pattern.rl").unwrap();
+        let parser = library.get_mut("std/core/pattern.rl").unwrap();
         assert!(parser.contains(declared));
         *parser = parser.replace(declared, malformed);
         let error = compile_bundle("main.rl", &sources, &library).unwrap_err();
         assert_eq!((error.phase, error.code), ("compile", "type"), "{error:?}");
-        assert_eq!(error.source.path, "std/syntax/pattern.rl");
+        assert_eq!(error.source.path, "std/core/pattern.rl");
     }
 }
 
 #[test]
 fn a_source_driver_cannot_mutate_preexisting_state() {
-    let source = r#"import { dirty } from "std/syntax/pattern.rl"
+    let source = r#"import { dirty } from "std/core/pattern.rl"
 part 1 = match "x" { dirty(v) => v; }"#;
     let additions = r#"
 var calls = 0
@@ -423,7 +423,7 @@ fn a_sibling_can_declare_rules_before_the_canonical_pattern_module() {
     let (sources, mut library) = parser_fixture("part 1 = \"03\".parse { number }", "");
     library.insert(
         "std/numbers.rl".into(),
-        r#"import { pattern_rules } from "./syntax/fragments.rl"
+        r#"import { pattern_rules } from "./core/fragments.rl"
 syntax rule { value=pattern_rules => value; }
 export let number = rule { int; }"#
             .into(),

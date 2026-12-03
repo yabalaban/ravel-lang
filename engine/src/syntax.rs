@@ -35,12 +35,12 @@ pub(crate) struct Parser {
     published: Forms,
     shorthand: Vec<Option<usize>>,
     pub(crate) syntax_kernel: bool,
-    pub(crate) trusted_library: bool,
 }
 const RESERVED: &[&str] = &[
     "import",
     "from",
     "export",
+    "local",
     "type",
     "let",
     "var",
@@ -223,7 +223,6 @@ impl Parser {
             forms: Forms::default(),
             published: Forms::default(),
             syntax_kernel: false,
-            trusted_library: false,
             shorthand: Vec::new(),
         })
     }
@@ -277,14 +276,25 @@ impl Parser {
         self.published = published;
         let mut body = vec![];
         while !self.eof() {
-            let exported = self.word() == "export";
-            if self.word_at(self.at + usize::from(exported)) == "syntax" {
-                self.at += usize::from(exported);
-                self.syntax_decl(exported, &mut body)?;
+            let start = self.start();
+            let local = self.eat("local");
+            let explicit = !local && self.eat("export");
+            if self.word() == "syntax" {
+                self.syntax_decl(!local, &mut body)?;
                 self.separator()?;
                 continue;
             }
-            let stmt = self.statement(true)?;
+            let declaration = matches!(
+                self.word(),
+                "let" | "var" | "type" | "concept" | "extension" | "fn"
+            );
+            if (local || explicit) && !declaration {
+                return Err(self.error("expected a module declaration after visibility modifier"));
+            }
+            let mut stmt = self.statement(true)?;
+            if declaration && !local {
+                stmt = Node::new(start, self.end(), S::Export(Box::new(stmt)));
+            }
             body.push(self.finish_statement(stmt)?);
         }
         // Some syntax forms expand directly to caller AST and have no
@@ -325,16 +335,6 @@ impl Parser {
         let start = self.start();
         let kind = match self.word() {
             "import" => return Err(self.error("imports must precede all module declarations")),
-            "export" if top => {
-                self.at += 1;
-                if !matches!(
-                    self.word(),
-                    "let" | "type" | "concept" | "extension" | "fn"
-                ) {
-                    return Err(self.error("expected an exportable declaration"));
-                }
-                S::Export(Box::new(self.statement(true)?))
-            }
             "concept" if top => {
                 self.at += 1;
                 self.concept_decl()?
@@ -355,7 +355,16 @@ impl Parser {
                 let mut labels = std::collections::BTreeSet::new();
                 let params = self.many_csv(")", |parser| {
                     if std::mem::take(&mut receiver) {
-                        return parser.param();
+                        let mutable = parser.eat("var");
+                        let mut param = parser.param()?;
+                        if mutable && !matches!(param.pattern.kind, P::Name(_)) {
+                            return Err(Error::new(
+                                param.pattern.span,
+                                "a mutable receiver requires a name",
+                            ));
+                        }
+                        param.mutable = mutable;
+                        return Ok(param);
                     }
                     let span = parser.token().span;
                     let param = parser.decl_param()?;
@@ -528,10 +537,14 @@ impl Parser {
             label: None,
             keyword_only: false,
             default: None,
+            mutable: false,
             readonly: false,
         })
     }
     fn decl_param(&mut self) -> Result<Param> {
+        if self.word() == "var" {
+            return Err(self.error("var is only valid on an extension receiver"));
+        }
         // A leading name followed by another name separates the label from the binding.
         let explicit = matches!(self.token().kind, Kind::Name(_))
             && matches!(
@@ -547,11 +560,6 @@ impl Parser {
         let typed = self.eat(":");
         let readonly = typed && self.eat("readonly");
         let annotation = if typed { Some(self.ty()?) } else { None };
-        if readonly && !self.trusted_library {
-            return Err(
-                self.error("readonly callback annotations are internal to the standard library")
-            );
-        }
         if readonly && !matches!(annotation.as_ref().map(|t| &t.kind), Some(T::Fn(..))) {
             return Err(self.error("readonly requires a function type"));
         }
@@ -566,6 +574,7 @@ impl Parser {
             label: None,
             keyword_only: explicit && label.is_some(),
             default,
+            mutable: false,
             readonly,
         };
         if explicit && !matches!(param.pattern.kind, P::Name(_)) {

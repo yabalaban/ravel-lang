@@ -126,8 +126,8 @@ fn stepping_stops_before_failure_and_limits_long_runs_and_previews() {
             "main.rl",
             &files(&[("main.rl", source)]),
             &files(&[
-                (PRELUDE_PATH, "export import {Text} from \"std/text/text.rl\""),
-                ("std/text/text.rl", include_str!("../../std/text/text.rl")),
+                (PRELUDE_PATH, "export import {Text} from \"std/core/text.rl\""),
+                ("std/core/text.rl", include_str!("../../std/core/text.rl")),
             ]),
         )
         .unwrap()
@@ -199,28 +199,28 @@ part 3 = collect { while case Some(n) = next() { yield n } }
 fn raw_storage_intrinsics_require_the_exact_runtime_module() {
     let library = files(&[
         (PRELUDE_PATH, ""),
-        ("std/runtime/intrinsics.rl", "export let size = __len"),
-        ("std/runtime/neighbor.rl", "export let forged = __len"),
+        ("std/core/intrinsics.rl", "export let size = __len"),
+        ("std/core/neighbor.rl", "export let forged = __len"),
         (
             "std/reexport.rl",
-            "export import { size } from \"runtime/intrinsics.rl\"",
+            "export import { size } from \"core/intrinsics.rl\"",
         ),
     ]);
     for (path, source, code) in [
         (
             "main.rl",
-            "import { size } from \"std/runtime/intrinsics.rl\"",
+            "import { size } from \"std/core/intrinsics.rl\"",
             "module",
         ),
         (
-            "std/runtime/neighbor.rl",
-            "import { forged } from \"std/runtime/neighbor.rl\"",
+            "std/core/neighbor.rl",
+            "import { forged } from \"std/core/neighbor.rl\"",
             "type",
         ),
         (
-            "main.rl",
+            "std/reexport.rl",
             "import { size } from \"std/reexport.rl\"\npart 1 = size([1])",
-            "type",
+            "module",
         ),
     ] {
         let program = files(&[("main.rl", source)]);
@@ -251,4 +251,36 @@ fn grouped_infix_errors_cover_the_entire_expression() {
     let program = ravel_engine::compile_bundle("main.rl", &sources, &library).unwrap();
     let error = ravel_engine::eval::run(&program, &Files::new()).unwrap_err();
     assert_eq!((error.source.start, error.source.end), ([1, 10], [1, 22]));
+}
+
+#[test]
+fn observed_functions_cannot_alias_a_later_runs_code_slot() {
+    let lib = files(&[(PRELUDE_PATH, "")]);
+    let program = |body: &str| {
+        let src = format!("let f = {{ x => {body} }}\npart 1 = f(7)");
+        compile_bundle("main.rl", &files(&[("main.rl", &src)]), &lib).unwrap()
+    };
+    let saved = RefCell::new(None);
+    eval::run_observed(
+        &program("x + 1"),
+        &|_| None,
+        Some(&|span, env| {
+            if span.path == "main.rl" && span.start[0] == 2 {
+                *saved.borrow_mut() = env.get("f");
+            }
+        }),
+    )
+    .unwrap();
+    let err = eval::run_observed(
+        &program("x + 2"),
+        &|_| None,
+        Some(&|span, env| {
+            if span.path == "main.rl" && span.start[0] == 2 {
+                env.bind("f", saved.borrow_mut().take().unwrap(), false);
+            }
+        }),
+    )
+    .unwrap_err();
+    assert_eq!((err.phase, err.code), ("run", "requirement"));
+    assert!(err.message.contains("another run"));
 }

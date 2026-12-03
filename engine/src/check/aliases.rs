@@ -4,17 +4,7 @@ impl Cx<'_> {
     /// Resolve local aliases before reading nominal fields or function signatures.
     /// A nominal type terminates expansion, allowing recursive record/variant
     /// definitions; a cycle through aliases alone has no finite representation.
-    pub(super) fn resolve_aliases(&mut self, module: &Module) -> Result<()> {
-        let mut aliases = Map::new();
-        for statement in &module.body {
-            let mut st = statement;
-            if let S::Export(inner) = &st.kind {
-                st = inner;
-            }
-            if let S::Type(name, params, TypeDef::Alias(rhs)) = &st.kind {
-                aliases.insert(name.as_str(), (params.as_slice(), rhs));
-            }
-        }
+    pub(super) fn resolve_aliases(&mut self, aliases: &Map<&str, (&[String], &Ty)>) -> Result<()> {
         fn visit<'a>(
             cx: &mut Cx<'_>,
             name: &'a str,
@@ -59,7 +49,7 @@ impl Cx<'_> {
             Ok(())
         }
         for name in aliases.keys() {
-            visit(self, name, &aliases, &mut Set::new())?;
+            visit(self, name, aliases, &mut Set::new())?;
         }
         Ok(())
     }

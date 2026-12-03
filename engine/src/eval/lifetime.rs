@@ -17,7 +17,6 @@ impl Drop for ScopeHeap {
         for weak in self.0.get_mut().values() {
             if let Some(frame) = weak.upgrade() {
                 frame.names.borrow_mut().clear();
-                frame.methods.borrow_mut().clear();
             }
         }
     }
@@ -38,33 +37,48 @@ impl Env {
         frame.fixed.set(true);
         Self(Rc::new(frame))
     }
-    pub(super) fn nested(&self) -> Self {
+    pub fn child(&self) -> Self {
         let mut frame = Frame::default();
         frame.lifetime.owner = self.0.lifetime.owner.clone();
         frame.parent = Some(self.clone());
         Self(Rc::new(frame))
     }
+    pub(super) fn belongs_to(&self, heap: &Rc<ScopeHeap>) -> bool {
+        self.0.lifetime.owner.as_ptr() == Rc::as_ptr(heap)
+    }
     pub(super) fn snapshot(&self) -> Self {
         if self.0.fixed.get() {
             return self.clone();
         }
+        let parent = self.0.parent.as_ref().map(Self::snapshot);
+        // Local installs invalidate this cache. A parent can change independently.
+        if let Some(old) = self.0.snapshot.borrow().upgrade() {
+            let identity = |env: &Env| Rc::as_ptr(&env.0);
+            if old.parent.as_ref().map(identity) == parent.as_ref().map(identity) {
+                return Self(old);
+            }
+        }
+        // Never let a yielded closure retain its own collection builder.
+        let names = self.0.names.borrow();
+        let visible = names
+            .iter()
+            .filter(|(k, _)| k.as_str() != COLLECTOR && !k.starts_with("@result/"));
+        let bindings = visible
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<BTreeMap<_, _>>();
+        if bindings.is_empty() {
+            if let Some(parent) = parent {
+                return parent;
+            }
+        }
         let mut frame = Frame::default();
         frame.fixed.set(true);
         frame.lifetime.owner = self.0.lifetime.owner.clone();
-        frame.parent = self.0.parent.as_ref().map(Self::snapshot);
-        // Generated loop and collection state belongs to its enclosing block.
-        // Capturing a builder from a yielded closure would retain the result list.
-        frame.names.get_mut().extend(
-            self.0
-                .names
-                .borrow()
-                .iter()
-                .filter(|(key, _)| key.as_str() != COLLECTOR && !key.starts_with("@result/"))
-                .map(|(key, binding)| (key.clone(), binding.clone())),
-        );
-        *frame.types.get_mut() = self.0.types.borrow().clone();
-        *frame.methods.get_mut() = self.0.methods.borrow().clone();
-        Self(Rc::new(frame))
+        frame.parent = parent;
+        *frame.names.get_mut() = bindings;
+        let frame = Rc::new(frame);
+        *self.0.snapshot.borrow_mut() = Rc::downgrade(&frame);
+        Self(frame)
     }
     pub(super) fn capture(&self) -> Self {
         let env = self.snapshot();
@@ -86,45 +100,66 @@ impl Env {
             }
         }
     }
-    // A closure used only by its own block does not need to survive to the end
-    // of a long-running loop. Count direct, exclusively owned backreferences.
-    // An escaped closure or cell makes the test conservative.
-    pub(super) fn release_local_cycle(&self) {
-        if !self.0.lifetime.registered.get() {
-            return;
-        }
-        let mut private = 0;
-        for binding in self.0.names.borrow().values() {
-            if Rc::strong_count(&binding.cell) != 1 {
-                continue;
-            }
-            let value = binding.cell.borrow();
-            if let Value::Fn(f) = value.pattern_driver().unwrap_or(&value) {
-                if Rc::ptr_eq(&f.env.0, &self.0) && Rc::strong_count(f) == 1 {
-                    private += 1;
-                }
-            }
-        }
-        if private != 0 && Rc::strong_count(&self.0) == 1 + private {
-            self.0.names.borrow_mut().clear();
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn snapshot_sharing_tracks_bindings_not_values() {
+        let heap = Rc::new(ScopeHeap::default());
+        let parent = Env::root(&heap).child();
+        parent.bind("x", Value::Bool(false), true);
+        let child = parent.child();
+        child.bind("y", Value::Unit, false);
+        let first = child.capture();
+        let cell = parent.lookup("x").unwrap().cell;
+        *cell.borrow_mut() = Value::Bool(true);
+        assert!(Rc::ptr_eq(&first.0, &child.capture().0));
+        assert!(matches!(first.get("x"), Some(Value::Bool(true))));
+        parent.bind("x", Value::Bool(false), false);
+        let second = child.capture();
+        assert!(matches!(first.get("x"), Some(Value::Bool(true))));
+        assert!(matches!(second.get("x"), Some(Value::Bool(false))));
+        child.bind("x", Value::Unit, false);
+        let third = child.capture();
+        assert!(matches!(third.get("x"), Some(Value::Unit)));
+        assert!(matches!(second.get("x"), Some(Value::Bool(false))));
+        let weak = Rc::downgrade(&third.0);
+        drop(third);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn generated_builders_do_not_escape_through_empty_capture_frames() {
+        let heap = Rc::new(ScopeHeap::default());
+        let root = Env::root(&heap);
+        let child = root.child();
+        child.bind(COLLECTOR, Value::Unit, true);
+        child.bind("@result/3", Value::Unit, true);
+        assert!(Rc::ptr_eq(&root.0, &child.capture().0));
+        child.bind("item", Value::Unit, false);
+        let captured = child.capture();
+        assert!(captured.get("item").is_some());
+        assert!(captured.get(COLLECTOR).is_none());
+        assert!(captured.get("@result/3").is_none());
+    }
+
+    #[test]
     fn parent_binding_cannot_keep_the_captured_child_alive_after_the_run() {
         let heap = Rc::new(ScopeHeap::default());
         let parent = Env::root(&heap).child();
-        let cell = parent.reserve("next", false, true);
-        let captured = parent.child().capture();
+        parent.reserve("next", false, &parent);
+        let cell = parent.lookup("next").unwrap();
+        let child = parent.child();
+        child.bind("local", Value::Unit, false);
+        let captured = child.capture();
+        drop(child);
         let leaf = Rc::downgrade(&captured.0);
         let outer = Rc::downgrade(&captured.0.parent.as_ref().unwrap().0);
         *cell.cell.borrow_mut() = Value::Fn(Rc::new(Function {
             env: captured,
-            body: FunctionBody::Lambda(vec![], vec![]),
+            code: 0,
             defaults: RefCell::new(BTreeMap::new()),
             path: "main.rl".into(),
         }));
@@ -143,7 +178,7 @@ mod tests {
         frame.bind(
             "recursive",
             Value::Fn(Rc::new(Function {
-                body: FunctionBody::Lambda(vec![], vec![]),
+                code: 0,
                 defaults: RefCell::new(BTreeMap::new()),
                 env: frame.capture(),
                 path: "module.rl".into(),

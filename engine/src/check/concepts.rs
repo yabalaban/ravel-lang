@@ -11,6 +11,16 @@ pub(super) struct Operation {
 }
 
 impl Operation {
+    fn params(&self) -> Parameters {
+        self.labels
+            .iter()
+            .map(|label| Parameter {
+                label: label.clone(),
+                ..Parameter::default()
+            })
+            .collect()
+    }
+
     fn key(&self) -> String {
         let base = match &self.fallback {
             Some((path, method)) => format!("@require/{}/{path}/{method}", path.len()),
@@ -124,13 +134,15 @@ impl Cx<'_> {
                         .iter()
                         .map(|(_, t)| self.translate(t, Some(&types)))
                         .collect::<Result<_>>()?;
-                    let result = self.translate(result, Some(&types))?;
+                    // An omitted concrete result is an associated type inferred per witness.
+                    let result = if matches!(&result.kind, T::Named(n, a) if n == "_" && a.is_empty())
+                    {
+                        self.fresh()
+                    } else {
+                        self.translate(result, Some(&types))?
+                    };
                     let local = self.p.modules[&self.path].body.iter().any(|stmt| {
-                        let kind = if let S::Export(inner) = &stmt.kind {
-                            &inner.kind
-                        } else {
-                            &stmt.kind
-                        };
+                        let kind = &stmt.unexported().kind;
                         matches!(kind, S::Fn { name, extension: true, .. } if name == method)
                     });
                     let fallback = if local {
@@ -148,6 +160,17 @@ impl Cx<'_> {
                     let before = self.pending.len();
                     self.storage_bounds(&signature, member.span);
                     let mut required = self.pending.split_off(before);
+                    // A zero-argument output requirement promises the complete
+                    // capability, including the results of nested projections.
+                    if op.labels.is_empty() {
+                        if let Some(mode) = Output::for_method(&op.name) {
+                            required.push(self.obligation(
+                                Check::Output(mode),
+                                vec![Y::Var(receiver)],
+                                member.span,
+                            ));
+                        }
+                    }
                     required.push(self.obligation(
                         Check::Required(op),
                         vec![Y::Var(receiver), signature],
@@ -278,7 +301,7 @@ impl Cx<'_> {
         args: &[Arg],
         fallback: Option<&Binding>,
         span: Range,
-    ) -> Result<(Y, Option<Binding>)> {
+    ) -> Result<(Y, Option<Parameters>)> {
         let labels = args
             .iter()
             .map(|(kind, _)| kind.label().map(str::to_owned))
@@ -293,7 +316,7 @@ impl Cx<'_> {
             fallback: fallback.and_then(|b| b.method_target.clone()),
             operator: false,
         };
-        let bound = self.operation_site(receiver, &ty, &op, signature.clone(), span)?;
+        let bound = self.operation_site(receiver, &ty, &op, span)?;
         self.require(span, Check::Required(op), vec![ty, signature.clone()]);
         Ok((signature, Some(bound)))
     }
@@ -303,19 +326,20 @@ impl Cx<'_> {
         receiver: &Expr,
         ty: &Y,
         op: &Operation,
-        signature: Y,
         span: Range,
-    ) -> Result<Binding> {
+    ) -> Result<Parameters> {
         let key = op.key();
-        self.method_sites
-            .entry(self.path.clone())
-            .or_default()
-            .insert(span[1], key.clone());
         let effect = self.witness_effect(&key);
-        self.bind_method_effect(receiver, ty, &key, Some(effect), op.labels.len(), span)?;
-        let mut bound = Binding::new(signature);
-        bound.labels = Some(op.labels.clone());
-        Ok(bound)
+        self.bind_method_effect(
+            receiver,
+            ty,
+            &key,
+            MethodSite::Witness(key.clone()),
+            Some(effect),
+            op.labels.len(),
+            span,
+        )?;
+        Ok(op.params())
     }
 
     pub(super) fn required_member(
@@ -326,7 +350,7 @@ impl Cx<'_> {
         args: Option<&[Arg]>,
         expanded_types: Option<&[Y]>,
         span: Range,
-    ) -> Result<(Y, Option<Binding>)> {
+    ) -> Result<(Y, Option<Parameters>)> {
         let candidates = self.rigid[&id]
             .iter()
             .filter(|r| matches!(&r.kind, Check::Required(op) if op.name == name))
@@ -337,10 +361,7 @@ impl Cx<'_> {
             let args = args.ok_or_else(|| {
                 self.error(span, "type", format!("ambiguous requirement for {name}"))
             })?;
-            let supplied = args
-                .iter()
-                .map(|(kind, expr)| (kind.clone(), expr.span))
-                .collect::<Vec<_>>();
+            let supplied = args.iter().map(|(kind, expr)| (kind, expr.span));
             let placeholders;
             let actual = match expanded_types {
                 Some(types) => types,
@@ -354,9 +375,7 @@ impl Cx<'_> {
                 let Check::Required(op) = &req.kind else {
                     unreachable!()
                 };
-                let mut binding = Binding::new(req.args[1].clone());
-                binding.labels = Some(op.labels.clone());
-                match self.bind_arguments(Some(&binding), &supplied, actual, span) {
+                match self.bind_arguments(Some(&op.params()), supplied.clone(), actual, span) {
                     Ok(Some(_)) => {}
                     Ok(None) if op.labels.len() == supplied.len() => {}
                     _ => continue,
@@ -377,7 +396,7 @@ impl Cx<'_> {
             unreachable!()
         };
         let ty = selected.args[1].clone();
-        let bound = self.operation_site(receiver, &Y::Var(id), op, ty.clone(), span)?;
+        let bound = self.operation_site(receiver, &Y::Var(id), op, span)?;
         Ok((ty, Some(bound)))
     }
 
@@ -400,32 +419,42 @@ impl Cx<'_> {
             };
             Some(name.clone())
         });
+        let option = self.option_type(req.span, declared_option, "iteration")?;
+        Ok(fun(
+            vec![],
+            fun(vec![], app(&option, vec![req.args[1].clone()])),
+        ))
+    }
+
+    fn option_type(
+        &self,
+        span: Range,
+        declared_option: Option<String>,
+        operation: &str,
+    ) -> Result<String> {
         let option = self
             .exports
             .get(crate::PRELUDE_PATH)
             .and_then(|s| s.types.get("Option").cloned())
             .or(declared_option)
             .or_else(|| self.typename("Option"))
-            .ok_or_else(|| self.error(req.span, "type", "iteration requires Option"))?;
+            .ok_or_else(|| self.error(span, "type", format!("{operation} requires Option")))?;
         let decl = self
             .decls
             .get(&option)
-            .ok_or_else(|| self.error(req.span, "type", "cursor must return Option"))?;
+            .ok_or_else(|| self.error(span, "type", format!("{operation} requires Option")))?;
         if decl.vars.len() != 1
             || decl.variants.get("None").is_none_or(|v| !v.is_empty())
             || decl.variants.get("Some") != Some(&vec![Y::Var(decl.vars[0])])
             || decl.variants.len() != 2
         {
             return Err(self.error(
-                req.span,
+                span,
                 "type",
-                "iteration requires Option<T> = None | Some(T)",
+                format!("{operation} requires Option<T> = None | Some(T)"),
             ));
         }
-        Ok(fun(
-            vec![],
-            fun(vec![], app(&option, vec![req.args[1].clone()])),
-        ))
+        Ok(option)
     }
 
     pub(super) fn check_ordering(&mut self, req: &Req, site_effect: Option<Id>) -> Result<bool> {
@@ -472,14 +501,7 @@ impl Cx<'_> {
                 fun(vec![req.args[1].clone()], req.args[2].clone()),
             ),
             Check::Index(true, effect, _) => {
-                let option = self
-                    .exports
-                    .get(crate::PRELUDE_PATH)
-                    .and_then(|s| s.types.get("Option").cloned())
-                    .or_else(|| self.typename("Option"))
-                    .ok_or_else(|| {
-                        self.error(req.span, "type", "defaulted lookup requires Option")
-                    })?;
+                let option = self.option_type(req.span, None, "defaulted lookup")?;
                 (
                     "lookup",
                     effect,
@@ -589,7 +611,7 @@ impl Cx<'_> {
                     "callable fields take positional arguments",
                 ));
             }
-            self.link_witness_effect(effect, None, op.labels.len() + 1, req.span);
+            self.link_witness_effect(effect, None, op.labels.len() + 1, None, req.span);
             self.unify(req.span, &field, required)?;
             let owner = if matches!(receiver, Y::Record(_)) { crate::ANONYMOUS_FIELD_WITNESS } else { owner };
             self.witnesses.entry(key).or_default().entry(req.access.clone()).or_default()
@@ -598,14 +620,7 @@ impl Cx<'_> {
         }
         let owned = owner.rsplit_once("::").and_then(|(path, _)| {
             let qualified = (path.to_owned(), crate::overloads::owned_name(&op.name, owner));
-            if self.implementations.contains_key(&qualified) { return Some(qualified); }
-            // Trusted extension families retain their source names. A receiver
-            // annotated with a nominal type in the same module also owns it.
-            let local = (path.to_owned(), op.name.clone());
-            let binding = self.implementations.get(&local)?;
-            if path.starts_with("std/") && matches!(&binding.ty, Y::Fn(args, _, _) if matches!(args.first(), Some(Y::Named(id, _)) if id == owner)) {
-                Some(local)
-            } else { None }
+            self.implementations.contains_key(&qualified).then_some(qualified)
         });
         if let Some((path, name)) = &owned {
             if *path != self.path
@@ -628,18 +643,11 @@ impl Cx<'_> {
                 format!("{receiver} does not supply {}()", op.name),
             )
         })?;
-        if target.0.starts_with("std/") && crate::builtins::writable_method(&target.1) {
-            return Err(self.error(
-                req.span,
-                "type",
-                "a writable method cannot satisfy a value-receiver requirement",
-            ));
-        }
         if let Some(arity) = self
             .implementations
             .get(&target)
-            .and_then(|b| b.labels.as_ref())
-            .map(|labels| labels.len() - 1)
+            .and_then(|b| b.params.as_ref())
+            .map(|params| params.len())
         {
             if let Some(name) = crate::overloads::reduced_selector(
                 &target.1,
@@ -659,29 +667,35 @@ impl Cx<'_> {
                 format!("missing implementation of {}", op.name),
             )
         })?;
+        if b.mutator {
+            return Err(self.error(
+                req.span,
+                "type",
+                "a writable method cannot satisfy a value-receiver requirement",
+            ));
+        }
         self.ready(b.effect)?;
-        let mut b = self.implementations[&target].clone();
-        b.bind_receiver();
+        let b = self.implementations[&target].clone();
         let Y::Fn(source, out, required_contract) = required else {
             unreachable!()
         };
         let supplied = op
             .labels
             .iter()
-            .map(|label| {
-                (
-                    label
-                        .clone()
-                        .map_or(ArgumentKind::Positional, ArgumentKind::Named),
-                    req.span,
-                )
-            })
+            .cloned()
+            .map(|label| label.map_or(ArgumentKind::Positional, ArgumentKind::Named))
             .collect::<Vec<_>>();
-        let plan = self.bind_arguments(Some(&b), &supplied, source, req.span)?;
-        let inputs_in_declaration_order = plan.as_ref().map_or_else(
-            || source.clone(),
-            |items| items.iter().map(|(_, ty)| ty.clone()).collect(),
-        );
+        let (arguments, inputs_in_declaration_order) = self
+            .bind_arguments(
+                b.params.as_deref(),
+                supplied.iter().map(|kind| (kind, req.span)),
+                source,
+                req.span,
+            )?
+            .map_or_else(
+                || (None, source.clone()),
+                |(plan, inputs)| (Some(plan), inputs),
+            );
         if req
             .evidence
             .iter()
@@ -713,27 +727,26 @@ impl Cx<'_> {
             ),
             &Y::Fn(inputs, result, contract.bound()),
         )?;
-        let arguments = plan.map(|items| {
-            items
-                .into_iter()
-                .map(|(source, _)| source)
-                .collect::<Vec<_>>()
-        });
-        self.link_method_witness_effect(
+        self.link_witness_effect(
             effect,
-            &b,
+            Some(&b),
             op.labels.len() + 1,
             arguments.as_deref(),
             req.span,
         );
-        self.witnesses.entry(key).or_default().entry(req.access.clone()).or_default().insert(
-            owner.into(),
-            crate::MethodWitness::Extension {
-                path: target.0,
-                method: target.1,
-                arguments,
-            },
-        );
+        let slot = self.extension(&target);
+        self.witnesses
+            .entry(key)
+            .or_default()
+            .entry(req.access.clone())
+            .or_default()
+            .insert(
+                owner.into(),
+                crate::MethodWitness::Extension {
+                    slot,
+                    arguments: arguments.map(Into::into),
+                },
+            );
         Ok(true)
     }
 }

@@ -44,3 +44,5 @@ The answers are 1 and 3. The compiler parses the statements once. Calling the cl
 Custom library bundles should use the new module names and explicitly import the types and fragments they depend on. Replace `std/intrinsic.rl` with `std/runtime.rl`, `std/patterns.rl` with `std/parser.rl`, and the old capture categories `arm` and `pattern` with the exported `match_arm` and `text_pattern` fragments.
 
 This review covers type ownership and the source-library foundation. Existing library operations are adapted to the new types. Bound mutators such as set insertion and removal still use Rust to update the original storage place. The host encoder recognizes the bundled Set, Grid and Range layouts to preserve their result tags. `match` remains a control construct; recognizer execution and value-pattern binding still use the compiler. Scope-exit registration, `defer`, and further method design are follow-up work. `#resource` remains the sole public `#` directive.
+
+[RE-0040](0040-output-protocols.md) revises structured output and specifies how the type owner selects a representation.

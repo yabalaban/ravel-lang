@@ -90,9 +90,13 @@ impl Cx<'_> {
     }
 
     pub(super) fn check_binding_coverage(&mut self, pattern: &Pat, subject: &Y) {
+        let pattern_shape = Pattern::from(pattern);
+        if matches!(pattern_shape, Pattern::Any) {
+            return;
+        }
         self.coverage.push(Coverage {
             subject: subject.clone(),
-            rows: vec![vec![Pattern::from(pattern)]],
+            rows: vec![vec![pattern_shape]],
             path: self.path.clone(),
             span: pattern.span,
             binding: true,

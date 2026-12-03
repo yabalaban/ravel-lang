@@ -46,6 +46,10 @@ The [implementation plan](implementation-plan.md) tracks dependencies and accept
 | RE-0035 | [Resolve brace ownership and row scope](proposals/0035-syntax-brace-and-row-scope.md) | Draft with implementation | Pending |
 | RE-0036 | [Library query and traversal APIs](proposals/0036-library-query-and-traversal-apis.md) | Draft with implementation | Pending |
 | RE-0037 | [Correct type preservation and source boundary handling](proposals/0037-compiler-invariant-corrections.md) | Draft with implementation | Pending |
+| RE-0038 | [Writable receivers and source-defined library behavior](proposals/0038-writable-receivers.md) | Draft with implementation | Pending |
+| RE-0039 | [Standard library layers and lexical extensions](proposals/0039-standard-library-layers.md) | Draft with implementation | Pending |
+| RE-0040 | [Structured output, display and diagnostic text](proposals/0040-output-protocols.md) | Draft with implementation | Pending |
+| RE-0041 | [Public module declarations by default](proposals/0041-default-module-visibility.md) | Draft with implementation | Pending |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

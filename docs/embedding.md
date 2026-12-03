@@ -2,13 +2,25 @@
 
 Ravel separates compilation from a run. Compilation takes an entry path and two source maps. The host supplies a fresh resource map for each execution. All three maps use case-sensitive UTF-8 paths with slash separators. Put user modules in the project map and the trusted, versioned standard library under `std/` in the library map.
 
-Use the complete bundled standard library for the normal language surface. The prelude re-exports syntax as well as functions and types. A custom library declares raw runtime bindings in `std/runtime/intrinsics.rl` and parser fragment bindings in `std/syntax/fragments.rl`. The native CLI and browser bundle include the same source files. Hosts providing a custom library choose which forms to expose, including pattern and match, graph literals, the parse and scan suffixes, and pattern terms such as `lines` and `sep`.
+Use the complete bundled standard library for the normal language surface. The prelude re-exports syntax as well as functions and types. A custom library declares raw runtime bindings in `std/core/intrinsics.rl` and parser fragment bindings in `std/core/fragments.rl`. Only core modules may import the intrinsic module. A core wrapper may publish its own function or an opaque type, but re-exporting a raw operation is a compile-time module error. The native CLI and browser bundle include the same source files. Hosts providing a custom library choose which forms to expose, including pattern and match, graph literals, the parse and scan suffixes, and pattern terms such as `lines` and `sep`.
 
 ## Supply the standard library
 
-Preserve each module’s full path when loading the library map. For example, the graph declaration is `std/graph/graph.rl`, and BFS lives in `std/graph/bfs.rl`. A replacement library that supports text literals supplies the opaque `Text` type in `std/text/text.rl`. Ship the compiler and `stdlib.json` from the same build.
+Preserve each module’s full path when loading the library map. For example, the graph declaration is `std/graph/graph.rl`, and BFS lives in `std/graph/bfs.rl`. A replacement library that supports text literals supplies the opaque `Text` type in `std/core/text.rl`. Ship the compiler and `stdlib.json` from the same build.
 
-The ABI encodes a text result as `{"Text":"oak"}`. For nominal variants the declaring path is part of the result. For example, `North` carries the type name `std/grid/direction.rl::Direction`. [Standard library source guide](../std/README.md)
+The ABI encodes a text result as `{"Text":"oak"}`. For nominal variants the declaring path is part of the result. Hosts matching qualified names should use `std/core/option.rl::Option` and `std/core/result.rl::Result`. For example, `North` carries the type name `std/grid/direction.rl::Direction`. [Standard library source guide](../std/README.md)
+
+### Migrating part results
+
+The Wasm entry points are unchanged. Update JSON consumers that read the former `Set`, `Grid` and `Range` tags. The same rules apply to nested values and to copies of the library in a project.
+
+| Expression | Encoded value |
+|---|---|
+| `set([2, 2, 1])` | `{"List":[{"Int":"2"},{"Int":"1"}]}` |
+| `[[3]].grid()` | `{"List":[{"List":[{"Int":"3"}]}]}` |
+| `1..3` | `{"Record":{"type":null,"fields":{"start":{"Int":"1"},"end":{"Int":"3"}}}}` |
+
+A type owner can provide a read-only `encode()` method in Ravel. The host receives its recursively encoded result. Return `display(value)` from a part to select a human-readable Text answer. Automatic debugger snapshots inspect bounded previews and never execute user formatting methods.
 
 ## JavaScript
 
@@ -22,7 +34,7 @@ const compiler = await WebAssembly.compile(
 );
 const library = await (await fetch('./stdlib.json')).json();
 const sources = {
-    'points.rl': 'export let point = pattern { x=int "," y=int; }',
+    'points.rl': 'let point = pattern { x=int "," y=int; }',
     'main.rl': 'import { point } from "./points.rl"\n' +
                'part 1 = #resource("point.txt").parse { point }.x'
 };

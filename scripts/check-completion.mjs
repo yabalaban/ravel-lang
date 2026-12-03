@@ -80,7 +80,13 @@ assert.equal(insert('export import { Grid } from "std/grid/g|rid.rl"', 'std/grid
 assert.equal(insert('import { x } from "./lo|', 'local.rl', imports), 'import { x } from "./local.rl"|');
 assert.equal(insert('import { x } from "../ma|', '../main.rl', imports), 'import { x } from "../main.rl"|');
 assert.deepEqual(names('import { x } from "./|', imports), ['local.rl']);
-assert.deepEqual(names('import { x } from "std/runtime/|', imports), []);
+assert.deepEqual(names('import { x } from "std/core/intr|', imports), []);
+assert.deepEqual(names('import { x } from "std/core/intr|', {...imports, path:'std/collections/set.rl'}), []);
+assert.ok(names('import { x } from "std/core/intr|', {...imports, path:'std/core/access.rl'}).includes('std/core/intrinsics.rl'));
+assert.ok(names('import { words_by } from "std/patterns/to|', imports).includes('std/patterns/tokens.rl'));
+assert.ok(names('import { PatternInput } from "std/core/pattern.rl"\nlet cursor: PatternI|',
+    {sources:standard}).includes('PatternInput'));
+assert.ok(names('import { Text } from "std/core/te|', imports).includes('std/core/text.rl'));
 assert.deepEqual(names('let text = "std/graph/|', imports), []);
 assert.deepEqual(names('// import { bfs } from "std/graph/|', imports), []);
 
@@ -192,7 +198,7 @@ assert.equal(query('type Single = Only\npart 1 = On|').items[0].kind, 'construct
 assert.deepEqual(names('type Point = alias { x: Int, y: Int }\ntype Coords = alias Point\nlet p: Coords = { x: 1, y: 2 }\np.|', {explicit:false}), ['x','y']);
 assert.ok(!names('let rule: Gra|').includes('Grammar'));
 assert.ok(!names('let cursor: PatternI|').includes('PatternInput'));
-assert.ok(!names('import { PatternInput } from "std/runtime/intrinsics.rl"\nlet cursor: PatternI|',
+assert.ok(!names('import { PatternInput } from "std/core/intrinsics.rl"\nlet cursor: PatternI|',
     {sources:standard}).includes('PatternInput'));
 const captureKinds = ['expr', 'ident', 'block', 'place', 'match_arm', 'text_pattern', 'match_arms', 'pattern_rules', 'many', 'statements'].sort();
 assert.deepEqual(names('syntax choose { capture=|').sort(), captureKinds);
@@ -297,4 +303,79 @@ assert.match(nestedColor('read { value=int; }'), /tok-builtin">int</);
 function availableForm(grammar, source) {
     return grammar.patterns.some(p => !p.name && p.beginCaptures?.[1]?.name === 'support.function.ravel' && new RegExp(p.begin).test(source));
 }
+const visible = libraryCompletions({
+    'api.rl': `import { internal } from "dep.rl"
+export import { forwarded } from "dep.rl"
+local let hidden = 0
+let answer = 42
+var ticks = 0
+local type Secret = Hush
+type Flag = Ready | Done
+local syntax fragment alias = expr
+local syntax hide { x=expr => x; }
+local extension fn secret(var self: Flag) { 1 }
+extension fn read(self: Flag) { 1 }
+local fn utility() { 2 }
+fn public_fn() { let inside = 0; utility() }`,
+    'dep.rl': 'let internal = 1\nlet forwarded = 2',
+}, 'api.rl').map(item => item.name).sort();
+assert.deepEqual(visible, ['Done','Flag','Ready','answer','forwarded','public_fn','read','ticks']);
+const forwarded = libraryCompletions({
+    'api.rl': 'export import { Box, a, b } from "./box.rl"',
+    'box.rl': `let (a, (_, b)) = (1, (2, 3))
+local let (secret, hidden) = (0, 1)
+extension fn read(self:Box) { self.value }
+local extension fn other(self:Box) { self.value }
+type Box = {value:Int}`,
+}, 'api.rl');
+assert.deepEqual(forwarded.map(item => item.name).sort(), ['Box','a','b','read']);
+assert.ok(names('loc|').includes('local'));
+assert.ok(names('let visible = 1\npart 1 = "value=\\(vis|)"').includes('visible'));
+assert.deepEqual(names('let visible = 1\npart 1 = "value=\\(f(2)) vis|"'), []);
+assert.deepEqual(names('let visible = 1\npart 1 = "value=\\\\(vis|)"'), []);
+assert.match(color('local let n = 1'), /tok-keyword">local</);
+assert.match(color(String.raw`"hello \(f(42)) world"`), /tok-function">f<.*tok-number">42<.*tok-string"> world"/);
+assert.doesNotMatch(color(String.raw`"hello \\(f(42)) world"`), /tok-function/);
+const interpolation = grammar.patterns.find(rule => rule.name === 'string.quoted.double.ravel').patterns[0];
+assert.ok(new RegExp(interpolation.begin).test('\\('));
+assert.ok(!new RegExp(interpolation.begin).test('('));
+const moduleScope = {sources: {
+    'distance.rl': `local let unit = "m"
+type Distance = { meters: Int }
+extension fn display(self:Distance) { "walk" }
+local extension fn hidden(self:Distance) { 0 }
+syntax walk { x=expr => x; }
+local fn helper() { 0 }
+fn meters(_ n:Int) { n }`,
+    'api.rl':'export import { Distance, walk } from "./distance.rl"',
+    'dep.rl':'import { Distance } from "./distance.rl"\nlet id = 1',
+}};
+assert.deepEqual(names('import { | } from "./distance.rl"', moduleScope).sort(), ['Distance', 'display', 'meters', 'walk']);
+assert.deepEqual(names('export import { | } from "./api.rl"', moduleScope).sort(), ['Distance', 'display', 'walk']);
+assert.deepEqual(names('import { | } from "./dep.rl"', moduleScope), ['id']);
+assert.deepEqual(names('import { meters, |, Distance } from "./distance.rl"', moduleScope).sort(), ['display', 'walk']);
+assert.equal(insert('import { wa|lk } from "./distance.rl"', 'walk', moduleScope), 'import { walk| } from "./distance.rl"');
+assert.equal(insert('import { dis| } from "./distance.rl"', 'display', moduleScope), 'import { display| } from "./distance.rl"');
+assert.deepEqual(names('import { | } from "std/core/intrinsics.rl"', imports), []);
+assert.deepEqual(names('import { | } from "std/core/output.rl"', imports).sort(), ['Debug','Display','Encode','debug','display','encode']);
+assert.ok(!names('import { helper } from "./distance.rl"\nhel|', moduleScope).includes('helper'));
+assert.deepEqual(names('local |'), ['let', 'var', 'fn', 'extension', 'type', 'concept', 'syntax']);
+assert.deepEqual(names('local extension |'), ['fn']);
+assert.ok(!names('fn f() { loc|').includes('local'));
+assert.ok(names('extension fn bump(var self: T) { se|').includes('self'));
+assert.ok(!names('extension fn bump(var self: T) { 0 }\nse|').includes('self'));
+assert.equal(insert('part 1 = "walk \\|"', '\\(value)'), 'part 1 = "walk \\(|)"');
+assert.equal(insert('part 1 = "walk \\|"', '\\(debug: value)'), 'part 1 = "walk \\(debug: |)"');
+assert.deepEqual(names('part 1 = "walk \\\\|"'), []);
+assert.deepEqual(names('part 1 = "walk \\|(3)"'), []);
+assert.deepEqual(names('part 1 = #resource("input\\|")'), []);
+assert.equal(insert('part 1 = "\\(deb|)"', 'debug'), 'part 1 = "\\(debug: |)"');
+assert.equal(insert('part 1 = "\\(debug: x.dis|)"', 'display'), 'part 1 = "\\(debug: x.display()|)"');
+assert.equal(insert('part 1 = "\\(f(deb|))"', 'debug'), 'part 1 = "\\(f(debug|))"');
+assert.equal(color(String.raw`"\(f(1)) \("inner \(debug: 2)")"`).match(/tok-interpolation/g).length, 6);
+assert.match(color(String.raw`"\(debug: 3)"`), /tok-keyword">debug</);
+assert.doesNotMatch(color('let debug = 3\nfn f(debug: Int) { debug }'), /tok-keyword">debug</);
+assert.doesNotMatch(highlight(String.raw`interpolation = "\(" expr ")" ;`, 'ebnf'), /tok-interpolation/);
+assert.equal(new RegExp(interpolation.begin).exec('\\(debug: x)')[2], 'debug');
+assert.equal(new RegExp(interpolation.begin).exec('\\(debug(x))')[2], undefined);
 console.log('Completion, insertion, scope, resource path and highlighting checks passed.');

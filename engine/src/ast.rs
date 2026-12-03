@@ -67,6 +67,8 @@ pub type Seq = Vec<Term>;
 pub type Block = Vec<Stmt>;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Param {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mutable: bool,
     pub pattern: Pat,
     pub annotation: Option<Ty>,
     pub label: Option<String>,
@@ -183,9 +185,31 @@ pub enum Lit {
     Char(char),
     Text(String),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Output {
+    Encode,
+    Display,
+    Debug,
+}
+impl Output {
+    pub(crate) fn for_method(name: &str) -> Option<Self> {
+        [Self::Encode, Self::Display, Self::Debug]
+            .into_iter()
+            .find(|mode| mode.method() == name)
+    }
+    pub(crate) fn method(self) -> &'static str {
+        match self {
+            Self::Encode => "encode",
+            Self::Display => "display",
+            Self::Debug => "debug",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum E {
     Lit(Lit),
+    Interpolate(Vec<(String, Output, Expr)>, String),
     Name(String),
     Tuple(Vec<Expr>),
     List(Vec<Expr>),

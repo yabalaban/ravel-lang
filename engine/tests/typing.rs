@@ -7,12 +7,12 @@ fn project(source: &str, library: &str, more: &[(&str, &str)]) -> Result<(), Dia
     let mut std = ravel_engine::standard_library();
     // Keep this fixture's public scope narrow. The tested surface forms and
     // their transitive dependencies still come from the actual library.
-    let imports = r#"export import { Text } from "std/text/text.rl"
-export import { List } from "std/collections/array.rl"
-export import { Map } from "std/collections/map.rl"
+    let imports = r#"export import { Text } from "std/core/text.rl"
+export import { List } from "std/core/array.rl"
+export import { Map } from "std/core/map.rl"
 export import { Set } from "std/collections/set.rl"
-export import { match } from "std/syntax/match.rl"
-export import { pattern } from "std/syntax/pattern.rl""#;
+export import { match } from "std/core/match.rl"
+export import { pattern } from "std/core/pattern.rl""#;
     std.insert(PRELUDE_PATH.into(), format!("{imports}\n{library}"));
     compile_bundle("main.rl", &modules, &std).map(drop)
 }
@@ -58,7 +58,7 @@ fn static_rejections() {
 }
 #[test]
 fn imports_keep_origins_and_exports() {
-    let lib = "export type Item<T> = New(T)\nlet secret = 2\nexport fn id(_ x){x}";
+    let lib = "export type Item<T> = New(T)\nlocal let secret = 2\nexport fn id(_ x){x}";
     project(
         "import { Item, id } from \"a.rl\"\npart 1 = (id(New(1)),id(New(true)))",
         "",
@@ -88,8 +88,7 @@ fn forward_function_references_instantiate_independently() {
 }
 #[test]
 fn diverging_expressions_are_valid_in_any_result_context() {
-    let std = r#"import { raise_requirement } from "./runtime/intrinsics.rl"
-export fn fail(_ x: Text) { raise_requirement(x) }"#;
+    let std = r#"export import { fail } from "./core/failure.rl""#;
     for good in [
         "part 1 = fail(\"x\")",
         "part 1 = if false { fail(\"x\") } else { 2 }",

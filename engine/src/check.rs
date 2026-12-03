@@ -1,8 +1,8 @@
 //! Rank-one inference, module interfaces, operation constraints, and effects.
 use crate::ast::*;
-use crate::{Diagnostic, Program};
+use crate::{Diagnostic, MethodSite, Program};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
-use std::fmt;
+use std::{fmt, rc::Rc};
 mod aliases;
 mod concepts;
 mod coverage;
@@ -11,6 +11,7 @@ mod effects;
 use effects::{CallbackContract, Effect, Invocation};
 mod expressions;
 mod inference;
+mod output;
 mod patterns;
 mod statements;
 
@@ -84,7 +85,7 @@ enum Check {
     Eq,
     Ord(Option<Id>),
     Key,
-    Print,
+    Output(Output),
     Add,
     Iter(Id),
     StorageIter,
@@ -93,9 +94,7 @@ enum Check {
     Field(String),
     WritableField(String),
     Member(String, Box<Binding>),
-    KeyedStorage,
     Size,
-    Indices,
     WritableIndex(Id),
 }
 #[derive(Clone, Debug)]
@@ -109,6 +108,16 @@ struct Req {
     path: String,
     span: Range,
 }
+// Declaration metadata is shared by checker copies. A bound receiver is
+// never a caller-supplied slot, and function values have no declaration.
+#[derive(Clone, Debug, Default)]
+struct Parameter {
+    label: Option<String>,
+    keyword_only: bool,
+    default: Option<(Range, Option<Id>)>,
+}
+type Parameters = Rc<[Parameter]>;
+
 #[derive(Clone, Debug)]
 struct Binding {
     ty: Y,
@@ -117,26 +126,13 @@ struct Binding {
     mutable: bool,
     owner: Option<Id>,
     effect: Option<Id>,
-    labels: Option<Vec<Option<String>>>,
-    keyword_only: Vec<bool>,
-    defaults: Vec<Option<(Range, Option<Id>)>>,
+    params: Option<Parameters>,
     matcher: bool,
+    mutator: bool,
     method_target: Option<(String, String)>,
-    intrinsic: Option<String>,
+    intrinsic: Option<crate::Intrinsic>,
 }
 impl Binding {
-    fn bind_receiver(&mut self) {
-        if let Some(labels) = self.labels.as_mut() {
-            labels.remove(0);
-        }
-        if !self.keyword_only.is_empty() {
-            self.keyword_only.remove(0);
-        }
-        if !self.defaults.is_empty() {
-            self.defaults.remove(0);
-        }
-    }
-
     fn new(ty: Y) -> Self {
         Self {
             ty,
@@ -145,10 +141,9 @@ impl Binding {
             mutable: false,
             owner: None,
             effect: None,
-            labels: None,
-            keyword_only: vec![],
-            defaults: vec![],
+            params: None,
             matcher: false,
+            mutator: false,
             method_target: None,
             intrinsic: None,
         }
@@ -173,6 +168,13 @@ struct Decl {
     variants: Map<String, Vec<Y>>,
 }
 
+struct TypeDeclaration<'a> {
+    id: String,
+    span: Range,
+    params: &'a [String],
+    definition: &'a TypeDef,
+}
+
 struct DeferredFunction {
     statement: Stmt,
     depth: usize,
@@ -184,11 +186,10 @@ struct DeferredFunction {
 
 struct Cx<'a> {
     witnesses: crate::Witnesses,
+    output: crate::OutputMethods,
     witness_effects: Map<String, Id>,
     rigid: Map<Id, Vec<Req>>,
     implementations: Map<(String, String), Binding>,
-    method_sites: crate::MethodSites,
-    argument_orders: crate::ArgumentOrders,
     deferred: Map<Id, DeferredFunction>,
     p: &'a Program,
     path: String,
@@ -211,23 +212,13 @@ struct Cx<'a> {
     loops: usize,
     parts: Set<String>,
 }
-pub(crate) fn check(
-    program: &Program,
-) -> Result<(
-    crate::MethodSites,
-    crate::ArgumentOrders,
-    crate::Witnesses,
-    crate::TypeAliases,
-    Map<String, crate::ModuleLayout>,
-    Map<String, String>,
-)> {
+pub(crate) fn check(program: &mut Program) -> Result<()> {
     let mut cx = Cx {
         witnesses: Map::new(),
+        output: Map::new(),
         witness_effects: Map::new(),
         rigid: Map::new(),
         implementations: Map::new(),
-        method_sites: Map::new(),
-        argument_orders: Map::new(),
         deferred: Map::new(),
         p: program,
         path: String::new(),
@@ -277,25 +268,42 @@ pub(crate) fn check(
     }
     cx.verify_effects()?;
     cx.verify_coverage()?;
-    let private_records = cx.decls.iter().filter_map(|(id, decl)| {
-        decl.field_owner.as_ref().map(|owner| (id.clone(), owner.clone()))
-    }).collect();
-    let aliases = cx
+    let private_records = cx
         .decls
-        .into_iter()
+        .iter()
         .filter_map(|(id, decl)| {
-            decl.alias.map(|target| {
+            decl.field_owner.as_ref().map(|owner| {
                 (
-                    id,
-                    match target {
-                        Y::Named(name, _) => Some(name),
-                        _ => None,
+                    id.clone(),
+                    crate::PrivateRecord {
+                        owner: owner.clone(),
+                        single_field: decl
+                            .fields
+                            .as_ref()
+                            .filter(|fs| fs.len() == 1)
+                            .and_then(|fs| fs.keys().next().cloned()),
                     },
                 )
             })
         })
         .collect();
-    Ok((cx.method_sites, cx.argument_orders, cx.witnesses, aliases, cx.layouts, private_records))
+    let prelude = cx.exports[crate::PRELUDE_PATH]
+        .values
+        .keys()
+        .cloned()
+        .collect();
+    let Cx {
+        layouts,
+        witnesses,
+        output,
+        ..
+    } = cx;
+    program.prelude = prelude;
+    program.layouts = layouts;
+    program.witnesses = witnesses;
+    program.output = output;
+    program.private_records = private_records;
+    Ok(())
 }
 impl Cx<'_> {
     /// Compiler-produced values need a matching declaration somewhere in the
@@ -331,7 +339,7 @@ impl Cx<'_> {
                 if decl.host_visible
                     && decl.field_owner.is_some()
                     && fields.len() == 1
-                    && fields.get("run") == Some(&pattern_driver(Y::Var(*item)))
+                    && fields.values().next() == Some(&pattern_driver(Y::Var(*item)))
                 {
                     return Ok(());
                 }
@@ -343,13 +351,13 @@ impl Cx<'_> {
             // The defining module checks the field signature once its imports resolve.
             return Ok(());
         }
-        Err(self.error(site, "type", "expected exported Pattern<T> with a private run: fn(PatternInput, Int, Int) -> (Int, T) field"))
+        Err(self.error(site, "type", "expected exported Pattern<T> with a single private fn(PatternInput, Int, Int) -> (Int, T) field"))
     }
     fn text_type(&self, site: Range) -> Result<Y> {
         if let Some(decl) = self.decls.get(TEXT_TYPE) {
             if decl.host_visible && decl.field_owner.is_some() && decl.vars.is_empty() {
                 if let Some(fields) = &decl.fields {
-                    if fields.len() == 1 && fields.get("scalars") == Some(&list(atom("Char"))) {
+                    if fields.len() == 1 && fields.values().next() == Some(&list(atom("Char"))) {
                         return Ok(atom(TEXT_TYPE));
                     }
                 }
@@ -362,21 +370,26 @@ impl Cx<'_> {
         Err(self.error(
             site,
             "type",
-            "expected std/text/text.rl to export type Text = opaque { scalars: Array<Char> }",
+            "expected std/core/text.rl to export opaque Text with a single Array<Char> field",
         ))
     }
     fn error(&self, span: Range, code: &'static str, msg: impl Into<String>) -> Diagnostic {
         self.p.error(&self.path, span, "compile", code, msg)
     }
+    fn layout(&mut self) -> &mut crate::ModuleLayout {
+        self.layouts.get_mut(&self.path).unwrap()
+    }
+    fn extension(&self, (path, name): &(String, String)) -> usize {
+        self.layouts[path].extensions[name]
+    }
     fn scope(&mut self) -> &mut Scope {
         self.scopes.last_mut().unwrap()
     }
-    fn find(&self, n: &str) -> Option<Binding> {
+    fn find(&self, n: &str) -> Option<&Binding> {
         self.scopes
             .iter()
             .rev()
             .find_map(|s| s.values.get(n))
-            .cloned()
     }
     fn method(&self, n: &str) -> Option<Binding> {
         // An explicit import shadows the entire prelude extension family.
@@ -399,8 +412,5 @@ impl Cx<'_> {
             .rev()
             .find_map(|s| s.types.get(n))
             .cloned()
-    }
-    fn labels(ps: &[Param]) -> Vec<Option<String>> {
-        ps.iter().map(|p| p.label.clone()).collect()
     }
 }

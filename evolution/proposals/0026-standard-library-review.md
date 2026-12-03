@@ -4,6 +4,8 @@
 |---|---|
 | Accepted | Pending a tag |
 
+[RE-0039](0039-standard-library-layers.md) updates the module layout and direct import paths.
+
 ## Module ownership
 
 Put a domain's primary type alongside its related algorithms. A domain with one self-contained module can keep a single file. The prelude still exports the same 103 distinct names. See the [source guide](../../std/README.md) for the full library.

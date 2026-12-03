@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 fn dialect() -> Files {
     Files::from([
         (PRELUDE_PATH.into(), "export import { choose } from \"./dispatch.rl\"".into()),
-        ("std/syntax/fragments.rl".into(), "export syntax fragment argument = __expr\nexport syntax fragment arm = __arm\nexport syntax fragment branches = clauses(arm)".into()),
-        ("std/dispatch.rl".into(), "import { argument, branches } from \"./syntax/fragments.rl\"\nexport syntax choose [argument] { table=branches => table; }".into()),
+        ("std/core/fragments.rl".into(), "export syntax fragment argument = __expr\nexport syntax fragment arm = __arm\nexport syntax fragment branches = clauses(arm)".into()),
+        ("std/dispatch.rl".into(), "import { argument, branches } from \"./core/fragments.rl\"\nexport syntax choose [argument] { table=branches => table; }".into()),
     ])
 }
 fn run(source: &str, std: &Files) -> Result<Vec<Value>, Diagnostic> {
@@ -103,7 +103,7 @@ fn optional_prefix_applies_other_callable_projections_in_source_order() {
     let mut lib = dialect();
     lib.insert(
         PRELUDE_PATH.into(),
-        "export import { argument } from \"./syntax/fragments.rl\"".into(),
+        "export import { argument } from \"./core/fragments.rl\"".into(),
     );
     let program = r#"
 syntax combine [argument] { "with" b=argument => { a => (a,b) }; }

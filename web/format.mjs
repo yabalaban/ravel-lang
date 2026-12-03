@@ -3,13 +3,11 @@ export function display(value) {
     switch (type) {
         case 'Unit': return '()';
         case 'Int': case 'Bool': case 'Char': case 'Text': return String(item);
-        case 'List': case 'Set': return '[' + item.map(display).join(', ') + ']';
+        case 'List': return '[' + item.map(display).join(', ') + ']';
         case 'Tuple': return '(' + item.map(display).join(', ') + ')';
-        case 'Grid': return item.map(row => row.map(display).join(' ')).join('\n');
         case 'Record': return (item.type?.split('::').pop() ?? '') + '{' +
             Object.entries(item.fields).map(([k,v]) => k + ': ' + display(v)).join(', ') + '}';
         case 'Map': return '{' + item.map(([k,v]) => display(k) + ': ' + display(v)).join(', ') + '}';
-        case 'Range': return item.join('..');
         case 'Variant': return item.tag + (item.args.length ? '(' + item.args.map(display).join(', ') + ')' : '');
         default: return JSON.stringify(value);
     }

@@ -194,6 +194,7 @@ impl Parser {
                     label: None,
                     keyword_only: false,
                     default: None,
+                    mutable: false,
                     readonly: false,
                 })
                 .collect()
@@ -224,6 +225,22 @@ impl Parser {
             *arity = (*arity).max(index + 1);
             self.at += 1;
             E::Name(format!("@argument/{index}"))
+        } else if matches!(self.token().kind, Kind::Segment(_)) {
+            let mut parts = Vec::new();
+            while let Kind::Segment(prefix) = self.token().kind.clone() {
+                self.at += 1;
+                self.need("(")?;
+                let mode = if self.word() == "debug" && self.word_at(self.at + 1) == ":" {
+                    self.at += 2;
+                    Output::Debug
+                } else {
+                    Output::Display
+                };
+                let expr = self.expr()?;
+                self.need(")")?;
+                parts.push((prefix, mode, expr));
+            }
+            E::Interpolate(parts, self.string()?)
         } else if let Some(lit) = self.literal() {
             E::Lit(lit)
         } else {
@@ -530,12 +547,7 @@ impl Parser {
                 }
             }
         } else if let Some(delimiter) = (name == "sum").then(|| self.sum_query_ahead()).flatten() {
-            let boundary = self.tokens[delimiter].span[0];
-            let original = std::mem::replace(&mut self.tokens[delimiter].kind, Kind::End);
-            let term = self.expr();
-            let delimiter = self.tokens.partition_point(|token| token.span[0] < boundary);
-            self.tokens[delimiter].kind = original;
-            let term = term?;
+            let term = self.expr_before(delimiter)?;
             self.need("for")?;
             let pat = self.pattern()?;
             self.need("in")?;

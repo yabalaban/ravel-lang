@@ -137,7 +137,7 @@ part 3 = inside.len()
         output,
         vec![
             int(7),
-            json!({"Grid": [[int(4), int(5)], [int(6), int(12)]]}),
+            json!({"List": [{"List":[int(4), int(5)]}, {"List":[int(6), int(12)]}]}),
             int(4),
         ]
     );

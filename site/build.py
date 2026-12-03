@@ -19,18 +19,20 @@ def write_asset(name, text):
 
 
 css_url = write_asset("style.css", (SITE / "style.css").read_text())
-highlight_url = write_asset("highlight.mjs", (SITE / "highlight.mjs").read_text())
 
 def module_asset(path, dependencies):
     source = path.read_text()
     for name, asset_url in dependencies.items():
-        source = source.replace(f"'./{name}'", f"'{asset_url}'")
+        specifier = name if name.startswith(".") else f"./{name}"
+        source = source.replace(f"'{specifier}'", f"'{asset_url}'")
     return write_asset(path.name, source)
 
 
 shared = {name: write_asset(name, (ROOT / "web" / name).read_text())
           for name in ("format.mjs", "toolchain.mjs")}
-completion_url = write_asset("completion.mjs", (IDE / "completion.mjs").read_text())
+tokens_url = write_asset("tokens.mjs", (IDE / "tokens.mjs").read_text())
+highlight_url = module_asset(SITE / "highlight.mjs", {"../ide/tokens.mjs": tokens_url})
+completion_url = module_asset(IDE / "completion.mjs", {"tokens.mjs": tokens_url})
 demo_url = module_asset(ROOT / "web/demo.mjs", {**shared, "highlight.mjs": highlight_url, "completion.mjs": completion_url})
 editor_url = module_asset(IDE / "editor.mjs", {"highlight.mjs": highlight_url, "completion.mjs": completion_url})
 layout_url = write_asset("layout.mjs", (IDE / "layout.mjs").read_text())
@@ -64,6 +66,7 @@ TOUR_LESSONS = {
     "syntax": "Syntax",
     "grid": "Grids",
     "relays": "Graphs",
+    "output": "Modules and output",
 }
 OLD_IDS = {
     "tour": {"tour": "a-tour-of-ravel"},
@@ -170,8 +173,12 @@ def collect_bundle():
     examples = {key: project(ROOT / "examples" / key, title, description)
                 for key, (title, description) in EXAMPLES.items()}
     for name, title in TOUR_LESSONS.items():
-        source = (SITE / "tour" / f"{name}.rl").read_text()
-        examples[f"tour-{name}"] = dict(title=f"Tour · {title}", sources={"main.rl": source}, resources={})
+        base = SITE / "tour" / name
+        if base.is_dir():
+            lesson = project(base, f"Tour · {title}", "Edit the distance in main.rl or change how distance.rl displays it.")
+        else:
+            lesson = dict(title=f"Tour · {title}", sources={"main.rl": base.with_suffix(".rl").read_text()}, resources={})
+        examples[f"tour-{name}"] = lesson
     library = {p.relative_to(ROOT).as_posix(): p.read_text() for p in sorted((ROOT / "std").rglob("*.rl"))}
     (OUT / "stdlib.json").write_text(json.dumps(library, ensure_ascii=False))
     (OUT / "bundle.json").write_text(json.dumps(dict(examples=examples, library=library), ensure_ascii=False))
@@ -204,10 +211,13 @@ def lesson_page(filename, examples):
     # Share the exact source between each lesson and its editable playground.
     def program(match):
         key = match[1]
-        project = examples[key]
-        source = project["sources"]["main.rl"].rstrip("\n")
-        action = link_example(key)
-        return f"```rl\n{source}\n```\n\n{action}"
+        sources = examples[key]["sources"]
+        blocks = []
+        for name in sorted(sources, key=lambda name: name == "main.rl"):
+            if len(sources) > 1:
+                blocks.append(f"**`{name}`**")
+            blocks.append(f"```rl\n{sources[name].rstrip()}\n```")
+        return "\n\n".join([*blocks, link_example(key)])
 
     text = (SITE / filename).read_text()
     return markdown(re.sub(r"^\{\{program:([a-z-]+)\}\}$", program, text, flags=re.MULTILINE))
@@ -251,6 +261,12 @@ seed = {"entry": "main.rl", "sources": {"main.rl": (IDE / "starter.rl").read_tex
 seed_json = json.dumps(seed).replace("<", r"\u003c")
 workspace = (IDE / "workspace.html").read_text()
 page("ide", workspace + f'<script id="workspace-seed" type="application/json">{seed_json}</script>')
+
+# Check against this build's routes so stale pages cannot hide moved modules.
+for page_path in published_pages:
+    for target in re.findall(r'href="(library-[^"#?]+\.html)', page_path.read_text()):
+        if OUT / target not in published_pages:
+            raise ValueError(f"{page_path.name} links to missing module {target}")
 
 # Incremental builds publish the same route set as a clean checkout.
 for obsolete in set(OUT.glob("*.html")) - published_pages:

@@ -15,6 +15,8 @@ On the current development branch, `pattern { … }` introduces the reusable tex
 | Targets | A native runner and a browser-hosted compiler that emits executable WebAssembly (§10). |
 | Capabilities | Sequential evaluation with bundled input. No network, threads, async operations, dynamic loading, or ambient file access. |
 
+Module declarations are public by default. Prefix a declaration with `local` to keep its names in that module. This covers `let` patterns, `var`, functions, extensions, types and their constructors, concepts, syntax and syntax fragments. Explicit `export` on a declaration is redundant. An ordinary import stays private. Use `export import` to forward selected names. Importing a variable gives a live, read-only view of the owner's binding. Only the owner can write it. Visibility modifiers cannot be combined or applied to a block binding, statement, part or arbitrary expression. Block bindings stay lexical.
+
 1. Resolve import and resource paths relative to the declaring file. An import starting with `std/` resolves from the library root. Use slash separators; collapse `.` and `..`. Reject absolute paths, drive-prefixed canonical paths, backslashes, empty names, root escapes, project definitions under `std/`, and duplicate canonical paths.
 2. Load the dependency graph reachable from the entry and prelude. An import cycle, missing source, invalid UTF-8 source, unknown export, or duplicate imported name is a static error. A missing resource is a runtime error only if its directive executes.
 3. Type-check before executing any module. Initialize the prelude first, then imports depth-first in written order, once per canonical module. Within each module evaluate value initializers and statements in source order. Types and function signatures are in scope throughout the module. A local function can be referenced before its declaration through its shared signature, and its body is checked with the bindings visible at the declaration. An initializer reading a still-uninitialized module binding fails.
@@ -30,7 +32,9 @@ On the current development branch, `pattern { … }` introduces the reusable tex
 | Layout | Space, tab, LF and CRLF. A `//` comment ends before the next line ending or EOF. Longest token wins. A file may start with a UTF-8 BOM; ignore it in source. Resource text preserves it. |
 | Namespaces | Uppercase initial for nominal types and constructors. Lowercase or underscore initial for declared values. Type and value names resolve separately. |
 
-Reserved words: `import from export type concept let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
+Reserved words: `import from export local type concept let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
+
+Double-quoted text expressions allow `\(expr)` for display and `\(debug: expr)` for explicit diagnostic formatting. Evaluate each expression exactly once, from left to right, and format it before continuing. Delimiters balance inside the expression, which may itself contain strings or closures. Write `\\(` for a literal backslash followed by a parenthesis. Character literals, import paths, `#resource` paths and literal pattern tokens cannot interpolate.
 
 Separate statements with a newline or semicolon; the closing brace or EOF ends the last statement. Ignore newlines within parentheses or brackets, after an unfinished operator or arrow, before a chained dot, and within grammar sequences. Blank lines separate nothing. Each grammar or match clause has its **own mandatory final semicolon**, including the last clause. A newline cannot terminate a clause. A semicolon between ordinary statements discards the preceding value; a semicolon terminating an arm belongs to the arm.
 
@@ -41,7 +45,7 @@ EBNF uses `[x]` for optional text, `{x}` for repetition, and quoted terminals. `
 ```ebnf
 module      = { importDecl }, { top } ;
 importDecl  = ["export"] "import" "{" csv(name) "}" "from" string ;
-top         = ["export"] (conceptDecl | syntaxDecl) | "export" (typeDecl | fnDecl | letDecl | extDecl) | typeDecl | extDecl
+top         = ["local" | "export"] (conceptDecl | syntaxDecl | typeDecl | fnDecl | extDecl | letDecl | varDecl)
             | "part" integer "=" expr | stmt ;
 typeDecl    = "type" name ["<" csv(name) ">"] "="
               ( "alias" ty | "opaque" ["{" csv(fieldType) "}"] | "{" csv(fieldType) "}" | ctor { "|" ctor } ) ;
@@ -56,11 +60,12 @@ ctor        = name ["(" csv(ty) ")"] ;
 ty          = "_" | name ["<" csv(ty) ">"] | "{" csv(fieldType) "}"
             | "(" ty "," csv(ty) ")" | "fn" "(" [csv(ty)] ")" "->" ty ;
 fnDecl      = "fn" name "(" [csv(declParam)] ")" ["->" ty] block ;
-extDecl     = "extension" fnDecl ;
-declParam   = [(name | "_")] pat [":" ty] ["=" expr] ;
+extDecl     = "extension" "fn" name "(" ["var"] param { "," declParam } [","] ")" ["->" ty] block ;
+declParam   = [(name | "_")] pat [":" ["readonly"] ty] ["=" expr] ;
 param       = pat [":" ty] ;
 letDecl     = "let" param "=" expr ;
-stmt        = letDecl | fnDecl | "var" name [":" ty] "=" expr
+varDecl     = "var" name [":" ty] "=" expr ;
+stmt        = letDecl | fnDecl | varDecl
             | "expect" pat "=" expr | assign | expr
             | "for" ["case"] pat "in" expr block | "while" condition block
             | "return" expr | "break" | "continue" | "yield" expr ;
@@ -81,7 +86,7 @@ suffix      = "(" [csv(arg)] ")" | "." name | subscript | "!"
             | "." receiverSyntaxName "{" clauseTokens "}"
             | closure ;
 arg         = [name ":" | ".."] expr ;
-atom        = literal | name | "$" integer | "()" | "(" expr ")" | "(" expr "," csv(expr) ")"
+atom        = literal | interpolatedText | name | "$" integer | "()" | "(" expr ")" | "(" expr "," csv(expr) ")"
             | "[" [csv(expr)] "]" | "{" [csv(field)] "}" | name "{" csv(field) "}"
             | ifExpr
             | "collect" block | query | closure
@@ -91,6 +96,10 @@ condition   = ["case" pat "="] expr ;
 ifExpr      = "if" condition block ["else" (block | ifExpr)] ;
 field       = name ":" expr ;
 literal     = integer | string | character | "true" | "false" ;
+interpolatedText = quote textSegment interpolation { textSegment interpolation } textSegment quote ;
+interpolation = "\(" ["debug" ":"] expr ")" ;
+(* quote is a double quote. A textSegment is a possibly empty sequence of
+   text characters and escapes from §2, ending before a quote or interpolation. *)
 (* In the default prelude the match form expands the following syntax. *)
 matchExpr   = "match" [expr] "{" arm { arm } "}" ;
 arm         = pat ["where" expr] "=>" body ";" ;
@@ -128,7 +137,7 @@ patternForm = syntaxName ["(" expr ")"] "{" clauseTokens "}" ;
 
 ### Structural parameter concepts
 
-A parameter annotation can name an exported or local concept. Each method signature specifies its external labels, argument types and result. A referenced concept contributes its requirements. Concept references use declaration order. Separate requirements with newlines or semicolons. `Self` denotes the receiver in requirement types. A `type` requirement checks whether its storage type can be formed, including hash-key obligations. The scalar witnesses `self < self` and `self == self` require ordering and equality.
+A parameter annotation can name an exported or local concept. Each method signature specifies its external labels, argument types and result. A standalone `_` in result position infers the result type separately for each implementation. A referenced concept contributes its requirements. Concept references use declaration order. Separate requirements with newlines or semicolons. `Self` denotes the receiver in requirement types. A `type` requirement checks whether its storage type can be formed, including hash-key obligations. The scalar witnesses `self < self` and `self == self` require ordering and equality.
 
 ```rl
 concept Read<Item> { read(at: Int) -> Item }
@@ -140,13 +149,15 @@ Both named functions and lambdas can use these annotations. A direct value-metho
 
 Concept arguments can name further concepts. For example, `concept Sortable { Iterable<Comparable> }` accepts a list, tree traversal or any other iterable whose items support ordering. Each call determines its own item type. A function taking `Iterable<Countable>` may call `len()` on every item.
 
-On a constrained receiver, a promised method takes precedence. Otherwise a visible library extension can be called when its body requirements follow from the declared bounds. Such a derived call uses the lexical extension, including its selected overload. A concrete field with the same spelling does not change that generic algorithm.
+On a constrained receiver, a promised method takes precedence. Otherwise a visible extension can be called when its body requirements follow from the declared bounds. Such a derived call uses the lexical extension, including its selected overload. A concrete field with the same spelling does not change that generic algorithm.
 
-The prelude exports `Countable`, `Indexable<Key, Item>`, `Hashable`, and `Iterable<Item>` from `std/collections/concepts.rl`. It exports `Comparable` from `std/ordering/concepts.rl`. [RE-0025](evolution/proposals/0025-structural-concepts.md) records the keyword and direct-import migration. A user iterator supplies `iter() -> fn() -> Option<Item>`. Each call to the returned function pulls one item. Exhaustion yields `None` and must be repeatable. Storage cursors capture a snapshot at creation, including Unicode scalar traversal for text and insertion order for maps and sets. A project iterator owns its traversal order and any effects of pulling. Loops and queries evaluate the domain once and stop pulling on early exit. The checker conservatively treats user cursor pulls as potentially effectful in a read-only context.
+The prelude exports `Countable`, `Indexable<Key, Item>`, `IndexedSequence<Item>`, `Hashable`, `Iterable<Item>`, and `Comparable` from `std/core/concepts.rl`. [RE-0025](evolution/proposals/0025-structural-concepts.md) records the keyword and direct-import migration. A user iterator supplies `iter() -> fn() -> Option<Item>`. Each call to the returned function pulls one item. Exhaustion yields `None` and must be repeatable. Storage cursors capture a snapshot at creation, including Unicode scalar traversal for text and insertion order for maps and sets. A project iterator owns its traversal order and any effects of pulling. Loops and queries evaluate the domain once and stop pulling on early exit. The checker conservatively treats user cursor pulls as potentially effectful in a read-only context.
+
+`IndexedSequence<Item>` combines `Countable`, `Indexable<Int, Item>` and `Iterable<Item>`. The author promises that `at(i)` yields traversal item i for every i in `0..len()`. The type checker verifies the signatures. Agreement between the implementations is a semantic obligation. An integer-keyed map indexes values and iterates key-value pairs, so its two item types do not agree.
 
 ### Module-defined syntax
 
-A syntax fragment names a rule for reading source tokens. Fragments are compile-time declarations with their own namespace. A fragment can alias a previously declared or imported fragment. Only the trusted `std/syntax/fragments.rl` module can bind raw parser handlers. The default source vocabulary is `expr`, `ident`, `block`, `place`, `match_arm`, `text_pattern`, `many`, `statements`, `match_arms`, and `pattern_rules`. The host's prelude selects which names a project sees. A fragment and a brace form can share a spelling. In a capture position the compiler selects the fragment.
+A syntax fragment names a rule for reading source tokens. Fragments are compile-time declarations with their own namespace. A fragment can alias a previously declared or imported fragment. Only the trusted `std/core/fragments.rl` module can bind raw parser handlers. The default source vocabulary is `expr`, `ident`, `block`, `place`, `match_arm`, `text_pattern`, `many`, `statements`, `match_arms`, and `pattern_rules`. The host's prelude selects which names a project sees. A fragment and a brace form can share a spelling. In a capture position the compiler selects the fragment.
 
 `contents(block)` derives a fragment from a braced block fragment. It consumes the rest of the enclosing body and produces one zero-argument closure. All captured statements share a scope. An empty body returns Unit. A captured return exits the closure. A captured break or continue needs a loop inside the closure. The shipped `statements` fragment uses this rule.
 
@@ -154,7 +165,7 @@ A syntax fragment names a rule for reading source tokens. Fragments are compile-
 
 A declaration such as `syntax choose [expr] { arms=match_arms => arms; }` accepts either `choose { ... }` or `choose subject { ... }`. The first produces the projection value. The second evaluates the subject once before applying the projection to it. For a directly projected arm list the selected body executes in the caller’s control-flow context. A receiver form cannot also declare a prefix argument. The standard prelude supplies `match` and `pattern` through the same import mechanism as other forms.
 
-A declaration introduces a named brace form for subsequent expressions in its module. Use `export syntax` and ordinary selective imports or re-exports to share it. The prelude supplies exported forms implicitly. A visible syntax name followed by a brace takes precedence over a trailing closure. An ordinary call with parentheses keeps its meaning.
+A declaration introduces a named brace form for subsequent expressions in its module. Share it through selective imports or re-exports. Use `local syntax` to keep the form private. The prelude supplies exported forms implicitly. A visible syntax name followed by a brace takes precedence over a trailing closure. An ordinary call with parentheses keeps its meaning.
 
 ```rl
 syntax bounds { lo=expr ".." hi=expr => (lo, hi); }
@@ -175,7 +186,7 @@ The compiler recognizes six ordinary native data type names: `Unit`, `Bool`, `In
 
 A transparent alias introduces a type name with its target's identity. For example, `type Names = alias Array<Text>` permits an array of text wherever `Names` is expected. An alias may take type parameters and refer to a later declaration in its module. A cycle of alias expansions is a compile-time error. `type Flag = Raised` declares a nominal variant with one constructor.
 
-The fields in `type Box<T> = opaque { value: T }` are private to the declaring module. Only code in that module may construct, destructure or access the record representation. Exported methods can expose the operations a caller needs. The bundled `Set<T>`, `Grid<T>`, `Graph<V>`, `Text` and `Pattern<T>` use this form. `Range` is an ordinary record with public integer fields `start` and `end`. The fieldless spelling `= opaque` declares an engine-backed nominal type in trusted library source. The runtime shim uses it for its bounded input cursor, `PatternInput`.
+The fields in `type Box<T> = opaque { value: T }` are private to the declaring module. Only code in that module may construct, destructure or access the record representation. Exported methods can expose the operations a caller needs. The bundled `Set<T>`, `Grid<T>`, `Graph<V>`, `Text` and `Pattern<T>` use this form. `Range` is an ordinary record with public integer fields `start` and `end`. The fieldless spelling `= opaque` declares an engine-backed nominal type and is restricted to `std/core/`. The runtime shim uses it for its bounded input cursor, `PatternInput`.
 
 | Type or operation | Normative rule |
 |---|---|
@@ -184,7 +195,7 @@ The fields in `type Box<T> = opaque { value: T }` are private to the declaring m
 | Named record, variant | Every declaration introduces a fresh type. Variant values carry a tag and the declared payloads. Importing a type preserves its identity. |
 | Generics | Type parameters bind throughout their declaration. Check arity statically. Applications are invariant and nest to arbitrary finite depth, including `Grid<Grid<Int>>`. |
 | Equality | Require equal operand types supporting equality. Compare records, tuples, variants, lists and grids recursively; grid dimensions participate. Sets compare membership; maps compare associations. An anonymous record and a named record cannot be compared. Functions and grammars have no equality. |
-| Keys | Int, Bool, Unit, Char, Text, tuples, records and variants are hashable if all components are hashable. Equal keys must hash alike. Source locations never affect equality or hashing. |
+| Keys | Int, Bool, Unit, Char, Text, tuples, records and variants are hashable if all components are hashable. This includes Range, a record of two integers. Equal keys must hash alike. Source locations never affect equality or hashing. |
 | Ordering | Int compares numerically; Char by scalar value; Text lexicographically by scalars. Ordered comparisons require the same ordered type. A project type can supply `before(other) -> Bool` for strict ordering. Reversing the operands gives `>`, and negating the opposite strict comparison gives the inclusive forms. |
 | Scope | Lexical, with shadowing across scopes. Duplicate declarations within a namespace and scope are errors. Imported names obey the same rule. A prelude name may be shadowed in a project module. |
 | Inference | Generate type and operation constraints from the body. Unify types including occurs-check. Generalize free type variables of immutable syntactic values that are absent from the enclosing type environment. Each use instantiates independently. |
@@ -267,15 +278,27 @@ part 1 = "1,2\n3,4".parse { lines { csv { int } } }
 - `text.parse { seq }` requires one whole match. `text.scan { seq }` finds nonoverlapping prefix matches. On mismatch advance one scalar from the **candidate start**. On success continue at the match end. A repeated or scanned success consuming zero scalars is a grammar error; invalid recursion re-entering the same rule at the same offset and boundary also fails. An invalid rule that is never reached has no dynamic effect. A compiler may warn before execution; a reached violation must report run/grammar on every target.
 - Fatal projection errors always propagate. When all alternatives mismatch, report the furthest offset; merge expectations at equal offsets. Spans are diagnostic metadata and never affect the captured value.
 
+The prelude defines `chars` as `pattern { t=rest => scalars(t); }`. The functions `scalars` and `from_scalars` in `std/core/text.rl` preserve the underlying resource location until the scalar array is edited. The module `std/patterns/tokens.rl` exports `words_by(delimiters, rule)` for project-defined terms. It applies the one-line rules of `words` using the individual Unicode scalars in the delimiter text. Runs of delimiters contribute no empty tokens. An empty delimiter set takes a nonempty line as one token.
+
 ## 8. Standard library contract
 
-The compiler supplies scalar operations, checked storage, bounded recognition, source spans and host bundle lookup. Trusted `std/runtime/intrinsics.rl` binds the raw runtime symbols; projects cannot import that module. Trusted `std/syntax/fragments.rl` binds parser fragments; its exported vocabulary is available by ordinary imports. `std/syntax/pattern.rl` defines the public recognizer type, pattern syntax, text combinators, parse and scan. `std/syntax/match.rl` defines the default value-pattern dispatch form. A project filename never grants library privileges. Native and browser hosts compile the same .rl source tree. The [standard library source guide](https://github.com/yabalaban/ravel-lang/blob/main/std/README.md) lists each module. [RE-0026](evolution/proposals/0026-standard-library-review.md) records the graph, grid, and text import paths. The [source syntax and module layout decision](evolution/proposals/0024-namespaced-source-syntax.md) identifies the remaining Rust-backed behavior.
+The compiler supplies scalar operations, checked storage, bounded recognition, source spans and host bundle lookup. Only `std/core/intrinsics.rl` can bind raw runtime symbols. Only modules under `std/core/` can import that file and call its intrinsics. Raw bindings cannot be re-exported. Only `std/core/fragments.rl` binds raw parser handlers. Its exported fragments are available through ordinary imports. The host supplies library files separately from project files on both targets.
 
-`extension fn f(self: T, …)` in library source defines a receiver-first extension. `xs.f(a)` passes xs first. A project module can declare a method on a nominal record or variant it defines. Annotate the receiver, e.g. `extension fn head(self: Batch<_>) { self.values[0] }`. Within the module, all its methods are visible. Importing or re-exporting a type carries its exported methods. A method name can be reused on a different type. Direct calls and bound method references use the statically known receiver type. A record field of the same name takes precedence. Each project type has one declaration per method name. The primitive calling convention inside a particular compiler/library pair is private. The following public operations are portable. T, U, K and S are signature metavariables; hashable constraints apply to keys and search states.
+The shipped `std/prelude.rl` contains only selective re-exports. Core has no dependencies on higher layers. The remaining modules use explicit imports and the same declaration and call rules as projects. The [standard library source guide](https://github.com/yabalaban/ravel-lang/blob/main/std/README.md) lists the allowed dependencies. See [RE-0039](evolution/proposals/0039-standard-library-layers.md) for direct-import changes.
+
+`std/core/match.rl` defines value-pattern dispatch. `std/core/pattern.rl` owns `Pattern<T>`, `pattern`, `parse` and `scan`. The `std/patterns/` modules implement repetition, separators, lines, sections and tokenization. A project may import `make_pattern` from core. Its read-only driver receives an opaque `PatternInput` and half-open UTF-8 byte bounds and returns the next byte offset and capture. Offsets outside the region or inside a scalar fail with `bounds`. Input operations are valid only during the corresponding callback. Nested recognition suspends the outer input and restores it on return. Using an inactive input fails with `grammar`.
+
+`extension fn f(self: T, …)` defines a receiver-first extension. `xs.f(a)` passes `xs` first. A method annotated with a nominal type declared in its own module belongs to that type. Importing or re-exporting the type carries its exported methods. Other extensions are lexical, including extensions on native storage, aliases, imported types and concepts. Import a lexical extension by name to bring its call forms into scope. A method name can also select exported methods of that name on nominal receivers. Explicit imports shadow the corresponding prelude family. A visible field takes precedence over a method. An extension never grants access to another module’s opaque representation.
+
+The primitive calling convention inside a particular compiler/library pair is private. The following public operations are portable. T, U, K and S are signature metavariables. Hashable constraints apply to keys and search states.
+
+A writable extension declares a named first parameter with `var`, for example `extension fn bump(var self: Box) { self.n += 1 }`. This is available to project and library modules. Selection requires a writable place, including for a saved method. Evaluate the receiver path before the arguments and retain its evaluated keys. A saved method acts on the current receiver. Native storage is projected directly. A computed subscript supplies a local value for each call and receives one `updated` on normal or early return. Capturing this local value does not extend the writeback beyond the call. A writable extension cannot satisfy a value-receiver concept requirement. See [RE-0038](evolution/proposals/0038-writable-receivers.md).
+
+Named functions and extensions can require a read-only callback, as in `fn apply(_ f: readonly fn(Int) -> Int) { f(1) }`. Each actual callback must be provably free of resource reads and writes to captured state. The callback may mutate fresh local state. Nested closures can rely on a declared contract.
 
 | Family | Operations | Contract |
 |---|---|---|
-| Size and membership | `len()`, `contains(x)`, `indices()`, `x in xs` | Int size; membership by equality (keys for maps); list indices are 0..length. |
+| Size and membership | `len()`, `contains(x)`, `indices()`, `x in xs` | Int size; membership by equality (keys for maps); `indices()` returns `0..len()` for an indexed sequence. |
 | Sequences | `map(f)`, `filter(f)`, `filter_map(f)`, `zip(ys)`, `adjacent_pairs()`, `windows(k)` | Eager lists in traversal order. Filter-map calls the callback once per element and collects the payloads of `Some` results. Zip creates both cursors, pulls left first, and stops when either is exhausted. If the right side ends first, one unmatched left item has been consumed. Pairs/windows omit incomplete tails; require k > 0. |
 | Pair combinations | `xs.pairs()`, `xs.pairs(by: key)` | A lazy iterable. Each new item pairs with earlier positions in encounter order, producing (earlier, later). A key function restricts pairs to equal hashable keys and runs once per item consumed. Each traversal starts a fresh cursor. |
 | Traversal | `find(predicate)`, `enumerate()`, `flat_map(f)` | Find stops on the first match and returns an Option. Enumeration produces zero-based index/item pairs. Flat-map visits each inner iterable in order. The latter two return lists. |
@@ -325,7 +348,17 @@ The compiler supplies scalar operations, checked storage, bounded recognition, s
 
 The limit for either operation must be a nonnegative `Int`; a negative limit fails at runtime and zero returns an empty list. For a positive sort limit or an unlimited sort, compute the key once per source item in iteration order. For a zero limit, make no key calls. Sort keys must have the same ordered type (§4). To rank pairs by decreasing frequency, pass the unary key `match { (_, freq) => -freq; }`.
 
-In the trusted source standard library, a family of extension call forms declares the full signature first. A reduced signature retains an ordered subset of its parameters after the receiver. A reduced call selects its declaration by the supplied positional slots and labels, including slots from a statically typed unpack at a known receiver. For example, `xs.sort(key: f)` supplies the key and `xs.sort(first: n)` supplies the limit. The full form also accepts positional and mixed calls under the ordinary argument rules. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name. Structural requirements distinguish method call shapes and preserve field visibility at the original use. The checked witness selects the callable field or extension, arranges named arguments, and supplies omitted defaults. An inferred structural call with no known signature requires explicit argument slots.
+Every extension family declares the full signature first. Its declarations must agree on export visibility and on the receiver name, annotation and mutability. A reduced signature retains an ordered subset of its parameters after the receiver. A reduced call selects its declaration by the supplied positional slots and labels, including slots from a statically typed unpack at a known receiver. For example, `xs.sort(key: f)` supplies the key and `xs.sort(first: n)` supplies the limit. The full form also accepts positional and mixed calls under the ordinary argument rules. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name. Structural requirements distinguish method call shapes and preserve field visibility at the original use. The checked witness selects the callable field or extension, arranges named arguments, and supplies omitted defaults. An inferred structural call with no known signature requires explicit argument slots.
+
+### Output and formatting
+
+The prelude exposes three concepts from `std/core/output.rl`. A public extension on a nominal type in its defining module can supply `encode()`, `display()` or `debug()`. These methods take only a value receiver and must be read-only. A lexical extension cannot override automatic output. Generic callers retain output requirements until their concrete argument types are known.
+
+- `Encode` projects a value to data. `encode(x)` or `x.encode()` requests one projection. The default is identity. A part recursively encodes the result, including keys, values and other nested components. The checker rejects cyclic projections, functions, unrepresented opaque values and private nominal types from imported modules anywhere in the resulting data. An encoder may omit implementation fields that cannot themselves be encoded.
+- `Display` produces `Text` for interpolation and `display(x)`. Scalars use their text, lists use brackets, tuples use parentheses, maps and records use braces, and variants use the constructor name and any arguments. Components display recursively. Opaque values other than `Text` require a method. Functions cannot be displayed.
+- `Debug` produces `Text` for explicit diagnostic formatting and `debug(x)`. The fallback samples stored data and hides opaque fields. The debugger always uses this bounded, non-executing inspection path, even if a custom method exists.
+
+Re-entering the same formatter on an equal receiver during interpolation is a runtime requirement failure. An error during projection or formatting aborts the run like any other expression error.
 
 ## 9. Failure and diagnostics
 
@@ -361,7 +394,9 @@ A debugger must be able to associate a stop with a module and source span and in
 
 The JSON below specifies the executable boundary only. Browser compiler packaging may have its own byte-level ABI; its public adapter must accept an entry path and two path-to-source maps (project and trusted library) and return either Uint8Array module bytes or compile diagnostics. The native compiler must expose the same compile operation for offline builds.
 
-Part expressions must produce printable data. Each encoded value is a one-key object using exactly these tags: Unit, Bool, Int, Char, Text, Tuple, List, Set, Map, Grid, Record, Variant or Range. Unit carries null; Bool carries a JSON boolean; Text and Char carry strings. Tuple, List and Set carry arrays of encoded values in iteration order. Map carries an array of encoded [key,value] pairs. Grid carries an array of encoded rows (each row an array of encoded cells). A Record carries `{"type":null,"fields":{...}}` for an anonymous record or the declaring module path plus `::Name` as its type for a nominal record. A Variant carries `{"type":"module.rl::Name","tag":"Tag","args":[...]}`. Fields and args are recursively encoded; canonical type identifiers denote declarations independent of generic arguments. Range carries a pair of decimal strings for its start and exclusive end. Nominal types from the entry module and exported nominal types can be encoded when their contents are printable. Private types from imported modules, including search handles, are excluded throughout a part value. Functions, grammars and graphs also cannot be returned as parts; reject such result types statically.
+Each encoded part value is a one-key object. The possible keys are `Unit`, `Bool`, `Int`, `Char`, `Text`, `Tuple`, `List`, `Map`, `Record` and `Variant`. Unit carries null, Bool carries a JSON boolean, Int carries a decimal string, and Text and Char carry strings. Tuple and List carry arrays of encoded values. Map carries an array of encoded `[key,value]` pairs in iteration order. A Record carries `{"type":null,"fields":{...}}` for an anonymous record or the declaring module path plus `::Name` as its type for a nominal record. A Variant carries `{"type":"module.rl::Name","tag":"Tag","args":[...]}`. Fields and arguments encode recursively. Canonical type identifiers are independent of generic arguments.
+
+The library projects a Set to a List in insertion order, a Grid to a List of row Lists, and a Range to an anonymous Record with Int fields `start` and `end` (exclusive). This changes the JSON contract for existing hosts. The executable entry points are unchanged. See [RE-0040](evolution/proposals/0040-output-protocols.md).
 
 ## 11. Conformance
 

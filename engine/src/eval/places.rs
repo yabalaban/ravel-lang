@@ -1,6 +1,7 @@
 use super::*;
 
-enum Segment {
+#[derive(Clone)]
+pub(super) enum Segment {
     Field(String),
     Key(Value, Option<Value>),
     Custom {
@@ -17,8 +18,37 @@ struct Place {
 
 pub struct BoundMutation {
     place: Place,
-    method: String,
+    pub(super) function: Value,
     immediate: bool,
+    // Structural getter and setter witnesses belong to the selection site.
+    witness_module: Option<String>,
+}
+
+impl Binding {
+    // Project a writable receiver without cloning the containing collection.
+    // Structural subscripts use updated() at the call boundary and never
+    // reach this path. Reading a binding must not run user code (debugger).
+    pub(super) fn projected<'v>(&'v self, root: &'v Value) -> &'v Value {
+        let Some(steps) = &self.projection else {
+            return root;
+        };
+        let mut value = root;
+        for step in steps.iter() {
+            let next = match (step, value) {
+                (Segment::Field(name), Value::Record(_, fs)) => fs.get(name),
+                (Segment::Key(key, seed), Value::OrderedMap(m)) => m.get(key).or(seed.as_ref()),
+                (Segment::Key(Value::Int(i), _), Value::Array(xs)) => {
+                    usize::try_from(i).ok().and_then(|i| xs.get(i))
+                }
+                _ => None,
+            };
+            let Some(next) = next else {
+                return &Value::Uninitialized;
+            };
+            value = next;
+        }
+        value
+    }
 }
 
 impl<'a> Context<'a> {
@@ -32,28 +62,27 @@ impl<'a> Context<'a> {
         })
     }
     fn storage_index(&self, base: &Value, key: &Value, site: Range) -> EvalResult<Option<Value>> {
-        Ok(match base {
-            Value::OrderedMap(m) => m.get(key).cloned(),
-            Value::Array(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
-            Value::Tuple(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
-            base => {
-                let (s, _) = base.as_text().ok_or_else(|| {
-                    self.error(site, "type", "value does not support subscripting")
-                })?;
+        Ok(match (base, base.packed_sequence()) {
+            (_, Some(s)) => {
                 let Value::Int(i) = key else {
                     return Err(self.error(site, "type", "index must be Int").into());
                 };
                 let ch = usize::try_from(i)
                     .ok()
-                    .and_then(|n| s.chars().nth(n))
+                    .and_then(|n| s.offset(n))
+                    .and_then(|byte| s.bytes[byte..].chars().next())
                     .ok_or_else(|| {
-                        self.error(
-                            site,
-                            "bounds",
-                            format!("index {i} outside 0..{}", s.chars().count()),
-                        )
+                        self.error(site, "bounds", format!("index {i} outside 0..{}", s.len()))
                     })?;
                 Some(Value::Char(ch))
+            }
+            (Value::OrderedMap(m), _) => m.get(key).cloned(),
+            (Value::Array(xs), _) => Some(xs[self.index(key, xs.len(), site)?].clone()),
+            (Value::Tuple(xs), _) => Some(xs[self.index(key, xs.len(), site)?].clone()),
+            _ => {
+                return Err(self
+                    .error(site, "type", "value does not support subscripting")
+                    .into())
             }
         })
     }
@@ -73,11 +102,7 @@ impl<'a> Context<'a> {
         if !defaulted {
             return Ok(Some(value));
         }
-        match value {
-            Value::Variant(_, tag, mut args) if tag == "Some" && args.len() == 1 => Ok(args.pop()),
-            Value::Variant(_, tag, args) if tag == "None" && args.is_empty() => Ok(None),
-            _ => Err(self.error(site, "type", "lookup must return Option").into()),
-        }
+        value.into_option(self, "lookup", site)
     }
     pub(super) fn missing_key(&self, key: &Value, site: Range) -> Signal {
         self.error(site, "key", format!("missing map key {key:?}"))
@@ -87,27 +112,26 @@ impl<'a> Context<'a> {
     // supplies an intermediate map value only if the eventual write needs it.
     fn prepare(
         &mut self,
-        target: &Expr,
+        target: &'a Expr,
         env: &Env,
         read: bool,
     ) -> EvalResult<(Place, Option<Value>)> {
         let site = target.span;
         match &target.kind {
             E::Name(n) => {
-                let root = env.lookup(n).ok_or_else(|| {
-                    self.error(site, "requirement", format!("binding {n} is uninitialized"))
-                })?;
+                let mut root = env.lookup(n).ok_or_else(|| self.uninitialized(n, site))?;
                 if !root.mutable {
                     return Err(self.error(site, "type", format!("{n} is immutable")).into());
                 }
-                let value = read.then(|| root.cell.borrow().clone());
-                Ok((
-                    Place {
-                        root,
-                        steps: vec![],
-                    },
-                    value,
-                ))
+                let value = read
+                    .then(|| self.read_binding(&root, n, site))
+                    .transpose()?;
+                let steps = root
+                    .projection
+                    .take()
+                    .map(Rc::unwrap_or_clone)
+                    .unwrap_or_default();
+                Ok((Place { root, steps }, value))
             }
             E::Field(base, name) => {
                 let (mut place, base) = self.prepare(base, env, true)?;
@@ -172,7 +196,7 @@ impl<'a> Context<'a> {
         let mut value = base;
         for st in steps {
             value = match (st, value) {
-                (Segment::Field(name), Value::Record(_, fs)) => fs
+                (Segment::Field(name), Value::Record(_, fs)) => Rc::make_mut(fs)
                     .get_mut(name)
                     .ok_or_else(|| self.error(site, "type", format!("missing field {name}")))?,
                 (Segment::Key(k, seed), Value::OrderedMap(m)) => Rc::make_mut(m)
@@ -189,16 +213,16 @@ impl<'a> Context<'a> {
     }
     pub(super) fn assign(
         &mut self,
-        target: &Expr,
+        target: &'a Expr,
         op: &str,
-        rhs: &Expr,
+        rhs: &'a Expr,
         env: &Env,
     ) -> EvalResult<()> {
         let (p, old) = self.prepare(target, env, op != "=" && op != APPEND)?;
         let v = self.eval(rhs, env)?;
         if op == APPEND {
             self.edit_place(&p, false, target.span, |ctx, slot| {
-                crate::builtins::mutate(ctx, "__push", slot, vec![v], target.span)
+                crate::builtins::mutate(ctx, crate::Intrinsic::Push, slot, vec![v], target.span)
             })?;
             return Ok(());
         }
@@ -303,8 +327,12 @@ impl<'a> Context<'a> {
         let Value::Record(id, fs) = value else {
             return None;
         };
-        let owner = id.as_ref().and_then(|id| self.program.private_records.get(id));
-        owner.is_none_or(|owner| *owner == self.path).then_some(fs)
+        let owner = id
+            .as_ref()
+            .and_then(|id| self.program.private_records.get(id));
+        owner
+            .is_none_or(|record| record.owner == self.path)
+            .then_some(fs)
     }
     pub(super) fn checked_method(
         &self,
@@ -315,6 +343,7 @@ impl<'a> Context<'a> {
     ) -> EvalResult<Value> {
         let owner = match &value {
             Value::Record(Some(id), _) | Value::Variant(id, ..) => id.as_str(),
+            Value::PatternInput(_) => crate::PATTERN_INPUT,
             Value::Record(None, fields) if fields.contains_key(method) => crate::ANONYMOUS_FIELD_WITNESS,
             _ => "",
         };
@@ -327,12 +356,10 @@ impl<'a> Context<'a> {
                 .and_then(|fields| fields.get(method))
                 .cloned()
                 .ok_or_else(|| missing().into()),
-            crate::MethodWitness::Extension { path, method, arguments } => {
-                let function = self.modules.get(path).and_then(|env| env.method(method))
-                    .ok_or_else(missing)?;
+            crate::MethodWitness::Extension { slot, arguments } => {
                 Ok(Value::Method(Rc::new(BoundMethod {
                     receiver: value,
-                    function,
+                    function: self.extensions[*slot].clone(),
                     plan: arguments.clone(),
                 })))
             }
@@ -340,105 +367,112 @@ impl<'a> Context<'a> {
     }
     pub(super) fn field(
         &mut self,
-        target: &Expr,
+        target: &'a Expr,
         method: &str,
         immediate: bool,
         env: &Env,
         site: Range,
     ) -> EvalResult<Value> {
-        let selected = self
-            .program
-            .method_sites
-            .get(&self.path)
-            .and_then(|sites| sites.get(&site[1]))
-            .map(String::as_str)
-            .unwrap_or(method);
-        if let Some(name) = selected.strip_prefix("@derived/") {
-            let function = env
-                .method(name)
-                .ok_or_else(|| self.error(site, "type", format!("missing extension {name}")))?;
-            let value = self.eval(target, env)?;
-            return Ok(Value::Method(Rc::new(BoundMethod {
-                receiver: value,
-                function,
-                plan: None,
-            })));
-        }
-        if selected.starts_with("@require/") {
-            let selected = selected.to_owned();
-            let value = self.eval(target, env)?;
-            return self.checked_method(value, &selected, method, site);
-        }
-        let fun = env.method(selected);
-        let mutator = crate::builtins::writable_method(selected)
-            && fun.as_ref().is_some_and(|v| is_mutator(v, method));
-        let mut root = target;
-        while let E::Field(next, _) | E::Index(next, ..) = &root.kind {
-            root = next;
-        }
-        let writable = matches!(&root.kind,E::Name(n) if env.lookup(n).is_some_and(|b|b.mutable));
-        let (place, value) = if mutator && writable {
-            let (place, v) = self.prepare(target, env, true)?;
-            (Some(place), v.expect("read receiver"))
+        use crate::MethodSite;
+        let selection = self.program.layouts[&self.path].methods.get(&site[1]);
+        let (place, value) = if matches!(selection, Some(MethodSite::Mutator(_))) {
+            let (place, value) = self.prepare(target, env, true)?;
+            (Some(place), value.expect("read receiver"))
         } else {
             (None, self.eval(target, env)?)
         };
-        if let Some(fields) = self.visible_fields(&value) {
-            if let Some(v) = fields.get(method) {
-                return Ok(v.clone());
+        // A witness and a derived call each carry their own field-selection
+        // policy. Only ordinary member access can fall back to an extension.
+        let slot = match selection {
+            Some(MethodSite::Witness(key)) => return self.checked_method(value, key, method, site),
+            Some(MethodSite::Derived(slot)) => *slot,
+            _ => {
+                if let Some(field) = self.visible_fields(&value).and_then(|fs| fs.get(method)) {
+                    return Ok(field.clone());
+                }
+                if let (Some(place), Some(MethodSite::Mutator(slot))) = (place, selection) {
+                    return Ok(Value::Mutator(Rc::new(BoundMutation {
+                        witness_module: place
+                            .steps
+                            .iter()
+                            .any(|step| matches!(step, Segment::Custom { .. }))
+                            .then(|| self.path.clone()),
+                        place,
+                        function: self.extensions[*slot].clone(),
+                        immediate,
+                    })));
+                }
+                let Some(MethodSite::Extension(slot)) = selection else {
+                    return Err(self
+                        .error(site, "type", format!("missing field or method {method}"))
+                        .into());
+                };
+                *slot
             }
-        }
-        if mutator {
-            let place = place.ok_or_else(|| {
-                self.error(
-                    site,
-                    "type",
-                    format!("{method} requires a mutable receiver"),
-                )
-            })?;
-            return Ok(Value::Mutator(Rc::new(BoundMutation {
-                place,
-                method: method.to_owned(),
-                immediate,
-            })));
-        }
-        let f = fun
-            .ok_or_else(|| self.error(site, "type", format!("missing field or method {method}")))?;
+        };
         Ok(Value::Method(Rc::new(BoundMethod {
             receiver: value,
-            function: f,
+            function: self.extensions[slot].clone(),
             plan: None,
         })))
     }
+    pub(super) fn mutate_intrinsic(
+        &mut self,
+        op: crate::Intrinsic,
+        args: &'a [Arg],
+        env: &Env,
+        site: Range,
+    ) -> EvalResult<Value> {
+        let ((_, target), args) = args.split_first().expect("checked storage receiver");
+        let (place, _) = self.prepare(target, env, true)?;
+        let args = args
+            .iter()
+            .map(|(_, expr)| self.eval(expr, env))
+            .collect::<EvalResult<_>>()?;
+        self.edit_place(&place, false, site, |ctx, slot| {
+            crate::builtins::mutate(ctx, op, slot, args, site)
+        })
+    }
+
     pub(super) fn mutate_bound(
         &mut self,
         bound: &BoundMutation,
         args: Vec<Value>,
         site: Range,
     ) -> EvalResult<Value> {
-        self.edit_place(&bound.place, !bound.immediate, site, |ctx, receiver| {
-            crate::builtins::mutate(ctx, &bound.method, receiver, args, site)
-        })
+        let Value::Fn(function) = &bound.function else {
+            unreachable!("checked method")
+        };
+        let place = &bound.place;
+        let Some(module) = &bound.witness_module else {
+            let mut receiver = place.root.clone();
+            if !place.steps.is_empty() {
+                receiver.projection = Some(Rc::new(place.steps.clone()));
+            }
+            if matches!(
+                receiver.projected(&receiver.cell.borrow()),
+                Value::Uninitialized
+            ) {
+                return Err(self
+                    .error(site, "key", "mutable receiver is no longer available")
+                    .into());
+            }
+            return self.call_function(function, Some(receiver), args, site);
+        };
+        // A user-defined subscript supplies a value plus a setter. Materialize
+        // that value once and write it back once, including on early return.
+        let caller =
+            (self.path != *module).then(|| std::mem::replace(&mut self.path, module.clone()));
+        let result = self.edit_place(place, !bound.immediate, site, |ctx, slot| {
+            let receiver = Binding::vacant(true);
+            std::mem::swap(slot, &mut *receiver.cell.borrow_mut());
+            let result = ctx.call_function(function, Some(receiver.clone()), args, site)?;
+            *slot = receiver.cell.borrow().clone();
+            Ok(result)
+        });
+        if let Some(path) = caller {
+            self.path = path;
+        }
+        result
     }
-}
-
-// Only the trusted library's receiver-first storage wrappers can write a place.
-fn is_mutator(fun: &Value, method: &str) -> bool {
-    let Value::Fn(f) = fun else { return false };
-    if !f.path.starts_with("std/") {
-        return false;
-    }
-    let FunctionBody::Lambda(_, body) = &f.body else {
-        return false;
-    };
-    let [statement] = body.as_slice() else {
-        return false;
-    };
-    let S::Expr(expr) = &statement.kind else {
-        return false;
-    };
-    let E::Call(target, _) = &expr.kind else {
-        return false;
-    };
-    matches!(&target.kind,E::Name(n) if matches!(f.env.get(n), Some(Value::Primitive(op)) if op.strip_prefix("__") == Some(method)))
 }

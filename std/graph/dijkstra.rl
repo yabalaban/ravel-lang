@@ -1,20 +1,22 @@
-import { Option } from "../option.rl"
-import { fail } from "../failure.rl"
-import { len } from "../collections/access.rl"
-import { Map, map } from "../collections/map.rl"
-import { match } from "../syntax/match.rl"
-import { List, push, pop_last, reversed } from "../collections/array.rl"
+import { Option } from "std/core/option.rl"
+import { fail } from "std/core/failure.rl"
+import { len } from "std/core/access.rl"
+import { Map, map } from "std/core/map.rl"
+import { match } from "std/core/match.rl"
+import { List, push, pop_last } from "std/core/array.rl"
+import { heap_push, heap_pop } from "../ordering/heap.rl"
+import { reversed } from "../collections/traversal.rl"
 import { set, add } from "../collections/set.rl"
 
-export type Edge<S> = { to: S, cost: Int }
-type Routes<S> = { start: S, cost: Int, goals: List<S>, parents: Map<S, List<S>> }
+type Edge<S> = { to: S, cost: Int }
+local type Routes<S> = { start: S, cost: Int, goals: List<S>, parents: Map<S, List<S>> }
 
-export fn edge(_ to, cost: Int) { Edge { to: to, cost: cost } }
+fn edge(_ to, cost: Int) { Edge { to: to, cost: cost } }
 
 // Compare monotonically assigned tickets to preserve discovery order on ties.
-fn earlier(_ a, _ b) { a.cost < b.cost or (a.cost == b.cost and a.ticket < b.ticket) }
+local fn earlier(_ a, _ b) { a.cost < b.cost or (a.cost == b.cost and a.ticket < b.ticket) }
 
-export fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
+fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     var heap = [{ state: start, cost: 0, ticket: 0 }]
     var ticket = 0
     var distances = map()
@@ -24,23 +26,10 @@ export fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     distances[start] = 0
 
     while heap.len() > 0 {
-        let current = heap[0]
         if case Some(cost) = best {
-            if current.cost > cost { break }
+            if heap[0].cost > cost { break }
         }
-        let last = heap.pop_last()
-        let end = heap.len()
-        if end > 0 {
-            var i = 0
-            while i * 2 + 1 < end {
-                var child = i * 2 + 1
-                if child + 1 < end and earlier(heap[child + 1], heap[child]) { child += 1 }
-                if not earlier(heap[child], last) { break }
-                heap[i] = heap[child]
-                i = child
-            }
-            heap[i] = last
-        }
+        let current = heap.heap_pop(earlier)
         let here = current.state
         if current.cost != distances[here] { continue }
         if goal(here) {
@@ -65,15 +54,7 @@ export fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
                 parents[next] = [here]
                 ticket += 1
                 let entry = { state: next, cost: distance, ticket: ticket }
-                var i = heap.len()
-                heap.push(entry)
-                while i > 0 {
-                    let parent = (i - 1) div 2
-                    if not earlier(entry, heap[parent]) { break }
-                    heap[i] = heap[parent]
-                    i = parent
-                }
-                heap[i] = entry
+                heap.heap_push(entry, earlier)
             }
         }
     }
@@ -84,14 +65,14 @@ export fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     }
 }
 
-export fn dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
+fn dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     match try_dijkstra(start, moves, goal: goal) {
         Some(routes) => routes;
         None => fail("no goal is reachable");
     }
 }
 
-export extension fn states_on_any_best_path(self: Routes<_>) {
+extension fn states_on_any_best_path(self: Routes<_>) {
     var work = self.goals
     var seen = set(work)
     while work.len() > 0 {
@@ -107,11 +88,11 @@ export extension fn states_on_any_best_path(self: Routes<_>) {
 }
 
 
-export extension fn best_cost(self: Routes<_>) { self.cost }
+extension fn best_cost(self: Routes<_>) { self.cost }
 
-export extension fn best_goals(self: Routes<_>) { self.goals }
+extension fn best_goals(self: Routes<_>) { self.goals }
 
-export extension fn best_path(self: Routes<_>) {
+extension fn best_path(self: Routes<_>) {
     var here = self.goals[0]
     var backwards = [here]
     var seen = set(backwards)

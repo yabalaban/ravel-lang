@@ -17,7 +17,7 @@ The compiler recognizes six native type names. Four describe scalar values. Two 
 
 `Text` is a library-defined opaque record containing an array of scalars. The evaluator can retain a packed UTF-8 representation and materialize scalar values when needed. Indexing and slicing count scalars, so seeking a position in packed text can require walking the preceding scalars. A slice of a resource retains its origin for later parse diagnostics. The source-defined `Set<T>` stores its members as ordered-map keys with Unit values.
 
-[Text declaration](library-text-text.html) · [Array storage in Rust](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/array.rs) · [Exact arithmetic example](examples.html#integers)
+[Text declaration](library-core-text.html) · [Array storage in Rust](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/array.rs) · [Exact arithmetic example](examples.html#integers)
 
 ## Records, variants, and generics
 
@@ -67,6 +67,22 @@ part 4 = subtract(..(5, 2))
 
 Defaults evaluate when their declaration executes. A function value such as `subtract` takes its full positional argument list. Pattern recognition restricts effects inside grammar projections. Project callbacks can update captured variables in ordinary calls.
 
+A method that updates its receiver declares `var self`. The caller must supply a writable place. Here the copy keeps its original value while the method updates the score in the list.
+
+```rl
+type Score = { points: Int }
+extension fn add(var self: Score, by amount: Int) {
+    self.points += amount
+}
+
+var scores = [Score { points: 5 }]
+let original = scores
+scores[0].add(by: 3)
+part 1 = (original[0].points, scores[0].points)
+```
+
+The answer is **(5, 8)**. The method belongs to `Score` and travels with the type. An extension on a type from another module is available where it is declared or explicitly imported by name.
+
 [Writable places](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/places.rs) · [Effect checking](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/check/effects.rs)
 
 ## Concepts and traversal
@@ -79,13 +95,13 @@ fn summary(_ xs: Readings) { (xs.len(), sum(xs)) }
 part 1 = summary(5..8)
 ```
 
-The answer is **(3, 18)**. The checker verifies both requirements at the call site and records which methods supply them. A type can supply its own methods with `extension fn`. For native storage, the collection concepts import their fallback methods from the access module. Operator and type-formation requirements also work. For example, `Hashable` requires that `OrderedMap<Self, Unit>` can be formed.
+The answer is **(3, 18)**. The checker verifies both requirements at the call site and records which methods supply them. A type can supply its own methods with `extension fn`. For native storage, the concepts in `std/core/concepts.rl` import their fallback methods from the access module. You can also extend an array, an imported type, or a concept in a project. Import that extension by name to use it in a different module. Operator and type-formation requirements also work. For example, `Hashable` requires that `OrderedMap<Self, Unit>` can be formed.
 
 A `for` loop consumes a traversal. `collect` builds a list, and each `yield` appends to it. `map`, `filter`, and `windows` produce lists. `select` uses match arms to produce a lazy view, so `take(4)` can stop after four accepted items. `fold` carries state through the sequence. `any` and `all` stop as soon as the answer is known. Stable `sort(first: n)` computes a key once per visited item and bounds its heap by the requested prefix size. A zero limit skips traversal entirely.
 
 For frequencies, `counter(xs).most_common(3)` counts hashable items in one pass, then ranks the distinct keys by frequency. Equal counts keep first-seen order. The counter uses the same bounded ranking algorithm as `rank(order { descending key }, first: 3)`.
 
-[Counter](library-collections-counter.html) · [Collection concepts](library-collections-concepts.html) · [Stable ordering](library-ordering-sort.html) · [Run-length packet stream](examples.html#packet-stream)
+[Counter](library-collections-counter.html) · [Collection concepts](library-core-concepts.html) · [Stable ordering](library-ordering-sort.html) · [Run-length packet stream](examples.html#packet-stream)
 
 ## Text patterns
 
@@ -101,7 +117,7 @@ The result is **[3, 1]**. A whole-text parse requires complete consumption. `sca
 
 The parser compiles recognition clauses into read-only drivers. The library defines the combinators in Ravel and calls Rust for bounded input operations. On failure the engine tracks the furthest mismatch and combines expectations there. Running the point pattern on `01,2oops` as a whole input reports the suffix, even though both integer captures succeeded.
 
-[Pattern implementation](library-syntax-pattern.html) · [Recognition engine](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/grammar.rs) · [Beacon tape](examples.html#beacon-tape)
+[Pattern implementation](library-core-pattern.html) · [Recognition engine](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/grammar.rs) · [Beacon tape](examples.html#beacon-tape)
 
 ## Match and control flow
 
@@ -118,7 +134,7 @@ part 1 = ["1,4", "noise", "2,-3"].map(height)
 
 Only the first string passes the guard, giving **[4, 0, 0]**. Removing the wildcard makes an unmatched input fail at runtime. A constructor, tuple, record, or text recognizer can supply a subpattern. Use `if case` for one conditional binding, `while case` for a succession of matches, and `for case` to skip nonmatching elements. Use a `count` or `sum` query when you only need a total, as in `count n in 0..10 where n % 2 == 0`. The assembly example uses nested patterns to read operands and dispatch instructions in one arm.
 
-[Match declaration](library-syntax-match.html) · [Pattern selection rules](spec.html#6-pattern-selection) · [Assembly interpreter](examples.html#assembly)
+[Match declaration](library-core-match.html) · [Pattern selection rules](spec.html#6-pattern-selection) · [Assembly interpreter](examples.html#assembly)
 
 ## Extending syntax
 
@@ -137,7 +153,7 @@ The result is **2**. Quoted tokens give the form its spelling. Each `expr` captu
 
 The Rust parser reads visible declarations while loading modules, recognizes their clauses, and lowers an invocation into a spanned expression for checking. The prelude uses the same machinery to expose `graph`, `digraph`, `match`, and `pattern`. A project can export its own forms through ordinary module imports.
 
-[Syntax fragments](library-syntax-fragments.html) · [Syntax lowering](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/syntax/clauses.rs) · [Metered billing](examples.html#metered-billing)
+[Syntax fragments](library-core-fragments.html) · [Syntax lowering](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/syntax/clauses.rs) · [Metered billing](examples.html#metered-billing)
 
 ## Grids and graph search
 
@@ -155,7 +171,48 @@ Callbacks let the search operate on an implicit graph. In the maze, the state is
 
 [Grid source](library-grid-grid.html) · [Graph source](library-graph-graph.html) · [BFS](library-graph-bfs.html) · [Dijkstra](library-graph-dijkstra.html) · [Shortest paths example](examples.html#maze)
 
+## Choosing what a value prints
+
+A program can return the same value as structured data, a label for the reader, or text for diagnostics. The type owner chooses each representation.
+
+```rl
+type Ticket = opaque { number: Int }
+extension fn encode(self: Ticket) { { id: self.number } }
+extension fn display(self: Ticket) { "#\(self.number)" }
+extension fn debug(self: Ticket) { "Ticket(\(self.number))" }
+
+let ticket = Ticket { number: 7 }
+part 1 = ticket
+part 2 = "Admit \(ticket)"
+part 3 = "\(debug: ticket)"
+```
+
+The first answer is a record with an integer field `id`. The next two are the strings **Admit #7** and **Ticket(7)**. Interpolation evaluates expressions once, left to right. Write `\\(` to print a literal `\(`.
+
+| Intent | Request | Result for this ticket |
+|---|---|---|
+| Project once | `encode(ticket)` or `ticket.encode()` | A record containing `id` |
+| Format for a reader | `display(ticket)` or `"\(ticket)"` | `#7` |
+| Request diagnostic text | `debug(ticket)` or `"\(debug: ticket)"` | `Ticket(7)` |
+
+A part recursively encodes the projected value, including elements inside lists and maps. Automatic output uses public, read-only methods declared alongside the type. The checker rejects an encoder that returns itself, a function or an opaque value with no encoder. A formatter must return `Text`. The [Tour example](tour.html#modules-and-output) lets you edit the three methods in a separate file.
+
+Lists and public records already support structural output when their contents do. A set encodes as its members in insertion order, a grid as rows, and a range as a record with `start` and `end`. Each type defines these choices in Ravel. The [output concepts](library-core-output.html) let generic functions request the same capabilities. The debugger samples stored values directly, so pausing never runs a formatter.
+
 ## Modules, resources, and diagnostics
+
+Declarations are public by default. In a module containing the following code, callers can import `next`. The helper `step` stays private.
+
+```rl
+local let step = 2
+fn next(_ n: Int) { n + step }
+
+part 1 = next(40)
+```
+
+The answer is **42**. Keep the declarations in `steps.rl` and the part in `main.rl` to try this across files. Add `import { next } from "./steps.rl"` above the part. Importing `step` would be a compile error.
+
+The same rule applies to types, methods, syntax, concepts and variables. Imported variables reflect updates by the defining module, and callers can only read them. An ordinary import stays in the module. Write `export import { next } from "./steps.rl"` to pass the name on to callers.
 
 The compiler loads the entry file, the prelude, and their reachable imports. Each module has its own declarations. Imports select exported names, including syntax and concepts. A relative path resolves from the declaring file. A path starting with `std/` resolves from the library root. An import cycle, missing export, or incompatible type stops compilation.
 
@@ -164,6 +221,10 @@ The compiler loads the entry file, the prelude, and their reachable imports. Eac
 Failures discard partial answers. Static diagnostics point at the source construct. A runtime bounds or key failure points at the invoking operation. For resource-backed recognition failures the engine can show both the Ravel source location and a separate data span with the filename, line, column, and expected input. For an optional map read, `lookup(key)` returns an `Option`. A default subscript such as `counts[k, default: 0]` evaluates the fallback only for an absent key.
 
 [Module loader](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/lib.rs) · [Diagnostic contract](spec.html#9-failure-and-diagnostics)
+
+## How the standard library fits together
+
+The [prelude](library-prelude.html) uses `export import` to select which names are available automatically. [Core](library.html) wraps Rust storage and recognition operations and defines the common types and concepts. All higher layers use the same extension, import and syntax rules as project files. For example, [repetition](library-patterns-repetition.html) decides when a separator commits to another item, and [sorting](library-ordering-sort.html) and [Dijkstra](library-graph-dijkstra.html) share a [binary heap](library-ordering-heap.html) written in Ravel.
 
 ## Native execution, WebAssembly, and debugging
 

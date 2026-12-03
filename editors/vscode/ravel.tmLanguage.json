@@ -12,6 +12,28 @@
       "end": "\"|$",
       "patterns": [
         {
+          "name": "meta.interpolation.ravel",
+          "contentName": "meta.embedded.inline.ravel",
+          "begin": "(\\\\\\()(?:[ \\t]*(debug)([ \\t]*:))?",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.interpolation.begin.ravel" },
+            "2": { "name": "keyword.control.ravel" },
+            "3": { "name": "punctuation.separator.ravel" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.section.interpolation.end.ravel" }
+          },
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#parens"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
           "include": "#escape"
         }
       ]
@@ -97,7 +119,7 @@
     },
     {
       "name": "keyword.control.ravel",
-      "match": "\\b(?:import|from|export|type|concept|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|syntax|expect|and|or|not|div|where|count|any|all|default)\\b"
+      "match": "\\b(?:import|from|export|local|type|concept|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|syntax|expect|and|or|not|div|where|count|any|all|default)\\b"
     },
     {
       "include": "$STARTERS"
@@ -195,11 +217,19 @@
         },
         {
           "begin": "=>",
-          "beginCaptures": {"0": {"name": "keyword.operator.ravel"}},
+          "beginCaptures": {
+            "0": {
+              "name": "keyword.operator.ravel"
+            }
+          },
           "end": ";",
           "patterns": [
-            {"include": "#expressionBlock"},
-            {"include": "$self"}
+            {
+              "include": "#expressionBlock"
+            },
+            {
+              "include": "$self"
+            }
           ]
         },
         {
@@ -226,6 +256,18 @@
       "patterns": [
         {
           "include": "#expressionBlock"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "parens": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        {
+          "include": "#parens"
         },
         {
           "include": "$self"

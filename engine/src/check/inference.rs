@@ -1,14 +1,30 @@
 use super::*;
 
+impl Decl {
+    pub(super) fn members(&self) -> impl Iterator<Item = &Y> {
+        self.fields
+            .iter()
+            .flat_map(|fs| fs.values())
+            .chain(self.variants.values().flatten())
+    }
+}
+
 impl Y {
+    // Structural walks include function results after their arguments.
+    pub(super) fn children(&self) -> impl Iterator<Item = &Y> {
+        let (args, fields, result): (&[Y], _, _) = match self {
+            Y::Named(_, args) | Y::Tuple(args) => (args, None, None),
+            Y::Fn(args, result, _) => (args, None, Some(result.as_ref())),
+            Y::Record(fields) => (&[], Some(fields), None),
+            Y::Var(_) | Y::Never => (&[], None, None),
+        };
+        args.iter()
+            .chain(fields.into_iter().flat_map(|fs| fs.values()))
+            .chain(result)
+    }
     pub(super) fn contains_type_argument(&self, ty: &Y) -> bool {
-        let contains = |child: &Y| child == ty || child.contains_type_argument(ty);
-        match self {
-            Y::Named(_, args) | Y::Tuple(args) => args.iter().any(contains),
-            Y::Record(fields) => fields.values().any(contains),
-            Y::Fn(args, out, _) => contains(out) || args.iter().any(contains),
-            _ => false,
-        }
+        self.children()
+            .any(|child| child == ty || child.contains_type_argument(ty))
     }
 
     fn map_vars(&self, f: &mut impl FnMut(Id) -> Y) -> Y {
@@ -43,13 +59,24 @@ impl Cx<'_> {
                 .unwrap_or(Y::Var(v))
         })
     }
+    // Read the substitution graph without allocating a normalized type tree.
+    fn visit_free(&self, ty: &Y, visit: &mut impl FnMut(Id)) {
+        match ty {
+            Y::Never => {}
+            Y::Var(v) => match &self.vars[*v] {
+                Some(t) => self.visit_free(t, visit),
+                None => visit(*v),
+            },
+            _ => ty.children().for_each(|t| self.visit_free(t, visit)),
+        }
+    }
+
     pub(super) fn free(&self, t: &Y) -> Set<Id> {
-        let mut s = Set::new();
-        self.norm(t).map_vars(&mut |v| {
-            s.insert(v);
-            Y::Var(v)
+        let mut vars = Set::new();
+        self.visit_free(t, &mut |v| {
+            vars.insert(v);
         });
-        s
+        vars
     }
     pub(super) fn unify(&mut self, span: Range, a: &Y, b: &Y) -> Result<()> {
         self.unify_inner(span, a, b, true)
@@ -60,17 +87,18 @@ impl Cx<'_> {
     fn unify_inner(&mut self, span: Range, a: &Y, b: &Y, bottom: bool) -> Result<()> {
         // A fixed result slot used by several branches may have seen only
         // diverging branches so far. A returning branch fixes its real type.
-        for (slot, other) in [(a, b), (b, a)].into_iter().filter(|_| bottom) {
-            if let Y::Var(i) = slot {
-                let result = self.norm(other);
-                if self.norm(slot) == Y::Never && !matches!(result, Y::Never | Y::Var(_)) {
-                    self.vars[*i] = Some(result);
-                    return Ok(());
+        let (left, right) = (self.norm(a), self.norm(b));
+        if bottom {
+            for (slot, current, other) in [(a, &left, &right), (b, &right, &left)] {
+                if let (Y::Var(i), Y::Never) = (slot, current) {
+                    if !matches!(other, Y::Never | Y::Var(_)) {
+                        self.vars[*i] = Some(other.clone());
+                        return Ok(());
+                    }
                 }
             }
         }
-        let a = self.norm(a);
-        let b = self.norm(b);
+        let (a, b) = (left, right);
         if matches!((&a, &b), (Y::Var(x), Y::Var(y)) if x == y) {
             return Ok(());
         }
@@ -89,7 +117,7 @@ impl Cx<'_> {
                 }
             },
             (Y::Var(v), x) | (x, Y::Var(v)) => {
-                if self.free(x).contains(v) {
+                if x.contains_type_argument(&Y::Var(*v)) {
                     return Err(self.error(span, "type", "recursive type inferred"));
                 }
                 self.vars[*v] = Some(x.clone());
@@ -184,6 +212,12 @@ impl Cx<'_> {
                 .flat_map(|r| &r.args)
                 .flat_map(|t| self.free(t)),
         );
+        // A closed signature has no starting variable from which a pending
+        // constraint could become reachable. Avoid walking all prior bindings.
+        if vars.is_empty() && self.empty.is_empty() {
+            b.vars.clear();
+            return Ok(());
+        }
         let mut env = retained
             .iter()
             .flat_map(|ty| self.free(ty))
@@ -193,34 +227,41 @@ impl Cx<'_> {
                 if i + 1 == self.scopes.len() && exclude == Some(n.as_str()) {
                     continue;
                 }
-                env.extend(self.free(&v.ty).difference(&v.vars).copied());
+                self.visit_free(&v.ty, &mut |id| {
+                    if !v.vars.contains(&id) {
+                        env.insert(id);
+                    }
+                });
             }
         }
-        // Operation constraints carry associated types that may be absent from
-        // the function's signature, e.g. the elements of an iterable.
+        // Associated types may be absent from the signature. Each pending
+        // obligation contributes one fixed set throughout this closure.
+        let pending = std::mem::take(&mut self.pending)
+            .into_iter()
+            .map(|r| {
+                let free: Set<_> = r.args.iter().flat_map(|t| self.free(t)).collect();
+                (r, free)
+            })
+            .collect::<Vec<_>>();
+        vars.retain(|v| !env.contains(v));
         loop {
             let prev = vars.len();
-            for r in &self.pending {
-                let fv: Set<_> = r.args.iter().flat_map(|t| self.free(t)).collect();
-                if fv.iter().any(|v| vars.contains(v) && !env.contains(v)) {
-                    vars.extend(fv);
+            for (_, free) in &pending {
+                if !free.is_disjoint(&vars) {
+                    vars.extend(free.difference(&env).copied());
                 }
             }
             if prev == vars.len() {
                 break;
             }
         }
-        vars.retain(|v| !env.contains(v));
-        let mut rest = vec![];
-        for r in std::mem::take(&mut self.pending) {
-            let fv: Set<_> = r.args.iter().flat_map(|t| self.free(t)).collect();
-            if !fv.is_disjoint(&vars) {
-                b.constraints.push(r);
+        for (r, free) in pending {
+            if free.is_disjoint(&vars) {
+                self.pending.push(r);
             } else {
-                rest.push(r);
+                b.constraints.push(r);
             }
         }
-        self.pending = rest;
         let empties = std::mem::take(&mut self.empty);
         for e in empties {
             if !self.free(&e.0).is_subset(&vars) {
@@ -299,45 +340,28 @@ impl Cx<'_> {
     /// Collect the hashability obligations of an application without expanding
     /// recursive types. Nominal declarations carry their inferred obligations
     /// on their formal parameters, including obligations from other modules.
-    pub(super) fn storage_bounds(&mut self, ty: &Y, span: Range) {
-        match ty {
-            Y::Named(n, args) => {
-                if n == "OrderedMap" {
-                    self.require(span, Check::Key, vec![args[0].clone()]);
-                }
-                if let Some(decl) = self.decls.get(n) {
-                    let keys = decl
-                        .vars
-                        .iter()
-                        .zip(args)
-                        .filter(|(v, _)| decl.key_params.contains(v))
-                        .map(|(_, arg)| arg.clone())
-                        .collect::<Vec<_>>();
-                    for key in keys {
-                        self.require(span, Check::Key, vec![key]);
+    fn collect_keys(&self, ty: &Y, keys: &mut Vec<Y>) {
+        if let Y::Named(n, args) = ty {
+            if n == "OrderedMap" {
+                keys.push(args[0].clone());
+            }
+            if let Some(decl) = self.decls.get(n) {
+                for (v, arg) in decl.vars.iter().zip(args) {
+                    if decl.key_params.contains(v) {
+                        keys.push(arg.clone());
                     }
                 }
-                for arg in args {
-                    self.storage_bounds(arg, span);
-                }
             }
-            Y::Fn(args, result, _) => {
-                for arg in args {
-                    self.storage_bounds(arg, span);
-                }
-                self.storage_bounds(result, span);
-            }
-            Y::Tuple(items) => {
-                for item in items {
-                    self.storage_bounds(item, span);
-                }
-            }
-            Y::Record(fields) => {
-                for item in fields.values() {
-                    self.storage_bounds(item, span);
-                }
-            }
-            Y::Var(_) | Y::Never => {}
+        }
+        for child in ty.children() {
+            self.collect_keys(child, keys);
+        }
+    }
+    pub(super) fn storage_bounds(&mut self, ty: &Y, span: Range) {
+        let mut keys = Vec::new();
+        self.collect_keys(ty, &mut keys);
+        for key in keys {
+            self.require(span, Check::Key, vec![key]);
         }
     }
     pub(super) fn annotation(&mut self, node: &Ty) -> Result<Y> {
@@ -349,7 +373,7 @@ impl Cx<'_> {
     // Find the parameters that actually contribute a value to each nominal
     // representation. Recursive declarations can forward a parameter through
     // one another, so propagate until no declaration gains a represented slot.
-    pub(super) fn infer_represented_parameters(&mut self, declarations: &[(String, Range)]) {
+    pub(super) fn infer_represented_parameters(&mut self, declarations: &[TypeDeclaration<'_>]) {
         fn visit(t: &Y, decls: &Map<String, Decl>, vars: &mut Set<Id>) {
             match t {
                 Y::Var(id) => {
@@ -360,30 +384,19 @@ impl Cx<'_> {
                         visit(&args[*i], decls, vars);
                     }
                 }
-                Y::Named(_, args) | Y::Tuple(args) => {
-                    for arg in args {
-                        visit(arg, decls, vars);
-                    }
-                }
-                Y::Record(fields) => {
-                    for field in fields.values() {
-                        visit(field, decls, vars);
-                    }
-                }
                 Y::Fn(..) | Y::Never => {}
+                _ => t.children().for_each(|arg| visit(arg, decls, vars)),
             }
         }
         loop {
             let mut changed = false;
-            for (name, _) in declarations {
+            for TypeDeclaration { id: name, .. } in declarations {
                 let decl = &self.decls[name];
+                if decl.vars.len() == decl.represented.len() {
+                    continue;
+                }
                 let mut used = Set::new();
-                for ty in decl
-                    .fields
-                    .iter()
-                    .flat_map(|fs| fs.values())
-                    .chain(decl.variants.values().flatten())
-                {
+                for ty in decl.members() {
                     visit(ty, &self.decls, &mut used);
                 }
                 let slots = decl
@@ -405,22 +418,24 @@ impl Cx<'_> {
     /// A field in A<T> may refer to B<T> before B's key constraint is
     /// discovered. Each pass only adds constraints, and the number of nominal
     /// parameters in a source bundle is finite.
-    pub(super) fn infer_key_parameters(&mut self, declarations: &[(String, Range)]) -> Result<()> {
+    pub(super) fn infer_key_parameters(
+        &mut self,
+        declarations: &[TypeDeclaration<'_>],
+    ) -> Result<()> {
         let surrounding = std::mem::take(&mut self.pending);
         loop {
             let mut changed = false;
-            for (name, span) in declarations {
+            for TypeDeclaration { id: name, span, .. } in declarations {
                 let decl = &self.decls[name];
-                let members = decl
-                    .fields
-                    .iter()
-                    .flat_map(|fs| fs.values())
-                    .chain(decl.variants.values().flatten())
-                    .chain(decl.alias.iter())
-                    .cloned()
-                    .collect::<Vec<_>>();
-                for member in &members {
-                    self.storage_bounds(member, *span);
+                let mut keys = Vec::new();
+                for member in decl.members().chain(&decl.alias) {
+                    self.collect_keys(member, &mut keys);
+                }
+                if keys.is_empty() {
+                    continue;
+                }
+                for key in keys {
+                    self.require(*span, Check::Key, vec![key]);
                 }
                 self.solve()?;
                 let residual = std::mem::take(&mut self.pending);
@@ -438,8 +453,11 @@ impl Cx<'_> {
             }
         }
         self.pending = surrounding;
-        for (name, span) in declarations {
+        for TypeDeclaration { id: name, span, .. } in declarations {
             let decl = &self.decls[name];
+            if decl.key_params.is_empty() || decl.variants.is_empty() {
+                continue;
+            }
             let obligations = decl
                 .key_params
                 .iter()
@@ -561,6 +579,16 @@ impl Cx<'_> {
                 }) {
                     return Ok(true);
                 }
+                // Keep a promised formatter until a concrete instantiation can
+                // populate the nested output slots for this generic function.
+                if let Check::Output(mode) = r.kind {
+                    if bounds.iter().any(|known| {
+                        matches!(&known.kind, Check::Required(op)
+                        if mode.method() == op.name && op.labels.is_empty())
+                    }) {
+                        return Ok(false);
+                    }
+                }
                 return Err(self.error(
                     r.span,
                     "type",
@@ -589,7 +617,6 @@ impl Cx<'_> {
         } else {
             &[]
         };
-        let pos = pair(atom("Int"), atom("Int"));
         let valid = match &r.kind {
             Check::Required(_) => unreachable!(),
             Check::Iter(_) | Check::StorageIter | Check::Contains(_) => {
@@ -648,7 +675,6 @@ impl Cx<'_> {
             }
             Check::Field(field) | Check::WritableField(field) => {
                 if matches!(&r.kind, Check::WritableField(_))
-                    && field == "run"
                     && matches!(t, Y::Named(id,_) if id == crate::PATTERN_TYPE)
                 {
                     return Err(self.error(s, "effect", "a pattern driver cannot be reassigned"));
@@ -680,26 +706,21 @@ impl Cx<'_> {
                 true
             }
             Check::Bound => unreachable!(),
-            Check::Indices => matches!(name, "Array" | TEXT_TYPE),
             Check::Ord(_) => matches!(name, "Int" | TEXT_TYPE | "Char"),
             Check::Add => {
                 if matches!(t, Y::Tuple(_)) {
-                    self.unify(s, t, &pos)?;
+                    self.unify(s, t, &pair(atom("Int"), atom("Int")))?;
                     true
                 } else {
                     name == "Int"
                 }
             }
-            Check::KeyedStorage => {
-                if matches!(name, "OrderedMap" | crate::SET_TYPE) {
-                    self.unify(s, &r.args[1], &args[0])?;
-                    true
-                } else {
-                    false
-                }
-            }
             Check::Size => matches!(name, "Array" | "OrderedMap" | TEXT_TYPE),
-            Check::Eq | Check::Key | Check::Print => {
+            Check::Output(mode) => {
+                self.check_output(t, *mode, s, &mut Vec::new())?;
+                true
+            }
+            Check::Eq | Check::Key => {
                 self.data_cap(t, &r.kind, s, &mut Set::new())?;
                 true
             }
@@ -714,7 +735,6 @@ impl Cx<'_> {
         Ok(true)
     }
     fn data_cap(&mut self, t: &Y, kind: &Check, s: Range, seen: &mut Set<String>) -> Result<()> {
-        let mut children = vec![];
         match t {
             Y::Never => return Ok(()),
             Y::Var(_) => {
@@ -724,46 +744,38 @@ impl Cx<'_> {
             Y::Fn(..) => {
                 return Err(self.error(s, "type", format!("functions cannot be used for {kind:?}")))
             }
-            Y::Tuple(a) => children = a.clone(),
-            Y::Record(fs) => children.extend(fs.values().cloned()),
+            Y::Tuple(_) | Y::Record(_) => {}
             Y::Named(n, a) => {
                 // The scalar sequence, including the empty sequence, is hashable.
                 if n == TEXT_TYPE {
                     return Ok(());
                 }
-                if matches!(n.as_str(), crate::PATTERN_INPUT)
-                    || (matches!(kind, Check::Print)
-                        && self.decls.get(n).is_some_and(|d| !d.host_visible))
-                {
+                if n == crate::PATTERN_INPUT {
                     return Err(self.error(s, "type", format!("{t} cannot be used for {kind:?}")));
                 }
-                if matches!(kind, Check::Key)
-                    && matches!(n.as_str(), crate::RANGE_TYPE | "OrderedMap" | "Array")
-                {
+                if matches!(kind, Check::Key) && matches!(n.as_str(), "OrderedMap" | "Array") {
                     return Err(self.error(s, "type", format!("{t} is not hashable")));
                 }
                 if let Some(d) = self.decls.get(n) {
-                    let represented = d.represented.clone();
-                    for index in represented {
-                        self.data_cap(&a[index], kind, s, &mut seen.clone())?;
+                    // Check each application, including repeated occurrences with
+                    // different arguments. Only the erased body is shared.
+                    for index in d.represented.clone() {
+                        self.data_cap(&a[index], kind, s, seen)?;
                     }
-                    if !seen.insert(n.clone()) {
-                        return Ok(());
+                    if seen.insert(n.clone()) {
+                        let d = &self.decls[n];
+                        let sub = d.vars.iter().map(|v| (*v, Y::Never)).collect();
+                        let members = d.members().map(|t| t.replace(&sub)).collect::<Vec<_>>();
+                        for member in &members {
+                            self.data_cap(member, kind, s, seen)?;
+                        }
                     }
-                    let d = &self.decls[n];
-                    let sub = d.vars.iter().map(|v| (*v, Y::Never)).collect();
-                    if let Some(fs) = &d.fields {
-                        children.extend(fs.values().map(|t| t.replace(&sub)));
-                    } else {
-                        children.extend(d.variants.values().flatten().map(|t| t.replace(&sub)));
-                    }
-                } else {
-                    children = a.clone();
+                    return Ok(());
                 }
             }
         }
-        for c in &children {
-            self.data_cap(c, kind, s, &mut seen.clone())?;
+        for child in t.children() {
+            self.data_cap(child, kind, s, seen)?;
         }
         Ok(())
     }
@@ -792,10 +804,10 @@ mod counter_tests {
     fn execute(source: &str, prelude: &str) -> Result<Value, Diagnostic> {
         let project = Files::from([("main.rl".into(), source.into())]);
         let mut library = Files::from([(
-            "std/text/text.rl".into(),
-            include_str!("../../../std/text/text.rl").into(),
+            "std/core/text.rl".into(),
+            include_str!("../../../std/core/text.rl").into(),
         )]);
-        let mut imports = String::from("export import {Text} from \"std/text/text.rl\"\n");
+        let mut imports = String::from("export import {Text} from \"std/core/text.rl\"\n");
         if !prelude.is_empty() {
             library.insert("std/collections/counter.rl".into(), prelude.into());
             imports.push_str("export import {Counter} from \"std/collections/counter.rl\"");

@@ -47,7 +47,7 @@ impl Cx<'_> {
         let mut layout = crate::ModuleLayout::default();
         for imp in &m.imports {
             let path = &imp.kind.path;
-            let mut names = crate::RuntimeNames::default();
+            let mut names = Set::new();
             let exports =
                 self.exports.get(path).cloned().ok_or_else(|| {
                     self.error(imp.span, "module", format!("missing import {path}"))
@@ -83,7 +83,7 @@ impl Cx<'_> {
                 for (key, binding) in &exports.values {
                     if crate::syntax::syntax_helper(key, n) {
                         found = true;
-                        names.values.insert(key.clone());
+                        names.insert(key.clone());
                         self.define(key, binding.clone(), imp.span)?;
                         if imp.kind.exported {
                             published.values.insert(key.clone(), binding.clone());
@@ -92,7 +92,6 @@ impl Cx<'_> {
                 }
                 if let Some(id) = exports.types.get(n) {
                     found = true;
-                    names.types.insert(n.clone(), id.clone());
                     if imp.kind.exported {
                         published.types.insert(n.clone(), id.clone());
                     }
@@ -101,7 +100,6 @@ impl Cx<'_> {
                     })?;
                     for (method, binding) in &exports.methods {
                         if crate::overloads::belongs_to(method, id) {
-                            names.methods.insert(method.clone());
                             self.scope().methods.insert(method.clone(), binding.clone());
                             if imp.kind.exported {
                                 published.methods.insert(method.clone(), binding.clone());
@@ -110,7 +108,7 @@ impl Cx<'_> {
                     }
                     let ctors = self.decls[id].variants.keys().cloned().collect::<Vec<_>>();
                     for ctor in ctors {
-                        names.values.insert(ctor.clone());
+                        names.insert(ctor.clone());
                         same_tag |= ctor == *n;
                         if imp.kind.exported {
                             published
@@ -124,8 +122,15 @@ impl Cx<'_> {
                     }
                 }
                 if let Some(v) = exports.values.get(n).filter(|_| !same_tag) {
+                    if v.intrinsic.is_some() && imp.kind.exported {
+                        return Err(self.error(
+                            imp.span,
+                            "module",
+                            "raw intrinsics cannot be re-exported",
+                        ));
+                    }
                     found = true;
-                    names.values.insert(n.clone());
+                    names.insert(n.clone());
                     if imp.kind.exported {
                         published.values.insert(n.clone(), v.clone());
                     }
@@ -139,7 +144,6 @@ impl Cx<'_> {
                     .filter(|(method, _)| crate::overloads::member_of(method, n))
                 {
                     found = true;
-                    names.methods.insert(method.clone());
                     if imp.kind.exported {
                         published.methods.insert(method.clone(), v.clone());
                     }
@@ -173,12 +177,21 @@ impl Cx<'_> {
                     ));
                 }
             }
-            layout.imports.push((path.clone(), names));
+            if !names.is_empty() {
+                layout.imports.push((path.clone(), names));
+            }
         }
+        self.layouts.insert(self.path.clone(), layout);
+        let mut definitions = Vec::new();
+        let mut aliases = Map::new();
+        let mut concepts = Vec::new();
         // Register every nominal identity before inspecting any field or payload.
         for st in &m.body {
             let host_visible = self.path == self.p.entry || matches!(st.kind, S::Export(_));
             let st = st.unexported();
+            if let S::Concept(name, params, members) = &st.kind {
+                concepts.push((name, params, members, st.span));
+            }
             if let S::Type(n, ps, def) = &st.kind {
                 if !upper(n)
                     || ps.iter().any(|p| !upper(p))
@@ -197,17 +210,26 @@ impl Cx<'_> {
                     return Err(self.error(st.span, "type", format!("{n} is a primitive type")));
                 }
                 let id = format!("{}::{n}", self.path);
-                if matches!(def, TypeDef::Opaque) && !self.path.starts_with("std/") {
+                if matches!(def, TypeDef::Opaque) && !crate::core_module(&self.path) {
                     return Err(self.error(
                         st.span,
                         "type",
-                        "opaque representation declarations require a standard-library module",
+                        "opaque representation declarations require a core module",
                     ));
                 }
                 if id == crate::PATTERN_INPUT {
                     self.require_opaque(&id, 0, st.span)?;
                 }
                 self.add_type(n, id.clone(), st.span)?;
+                definitions.push(TypeDeclaration {
+                    id: id.clone(),
+                    span: st.span,
+                    params: ps,
+                    definition: def,
+                });
+                if let TypeDef::Alias(rhs) = def {
+                    aliases.insert(n.as_str(), (ps.as_slice(), rhs));
+                }
                 let vars = ps
                     .iter()
                     .map(|_| {
@@ -233,69 +255,58 @@ impl Cx<'_> {
                 );
             }
         }
-        self.resolve_aliases(m)?;
-        for st in &m.body {
-            let st = st.unexported();
-            if let S::Type(n, ps, def) = &st.kind {
-                let id = self.typename(n).unwrap();
-                let vs = self.decls[&id].vars.clone();
-                let params = ps
-                    .iter()
-                    .cloned()
-                    .zip(vs.iter().copied().map(Y::Var))
-                    .collect();
-                match def {
-                    TypeDef::Opaque => {}
-                    TypeDef::Alias(_) => {}
-                    TypeDef::Record(fs) | TypeDef::OpaqueRecord(fs) => {
-                        let fields = self.declared_fields(fs, Some(&params))?;
-                        self.decls.get_mut(&id).unwrap().fields = Some(fields);
-                    }
-                    TypeDef::Variant(cs) => {
-                        for (c, a) in cs {
-                            if !upper(c) {
-                                return Err(self.error(
-                                    st.span,
-                                    "type",
-                                    "constructors must begin with an uppercase letter",
-                                ));
-                            }
-                            let args = a
-                                .iter()
-                                .map(|t| self.translate(t, Some(&params)))
-                                .collect::<Result<Vec<_>>>()?;
-                            let t = app(&id, vs.iter().copied().map(Y::Var).collect());
-                            let t = if args.is_empty() {
-                                t
-                            } else {
-                                fun(args.clone(), t)
-                            };
-                            let mut b = Binding::new(t);
-                            b.vars = vs.iter().copied().collect();
-                            self.define(c, b, st.span)?;
-                            self.decls
-                                .get_mut(&id)
-                                .unwrap()
-                                .variants
-                                .insert(c.clone(), args);
+        self.resolve_aliases(&aliases)?;
+        for TypeDeclaration {
+            id,
+            span,
+            params,
+            definition,
+        } in &definitions
+        {
+            let vs = self.decls[id].vars.clone();
+            let params = params
+                .iter()
+                .cloned()
+                .zip(vs.iter().copied().map(Y::Var))
+                .collect();
+            match definition {
+                TypeDef::Opaque | TypeDef::Alias(_) => {}
+                TypeDef::Record(fs) | TypeDef::OpaqueRecord(fs) => {
+                    let fields = self.declared_fields(fs, Some(&params))?;
+                    self.decls.get_mut(id).unwrap().fields = Some(fields);
+                }
+                TypeDef::Variant(cs) => {
+                    for (c, a) in cs {
+                        if !upper(c) {
+                            return Err(self.error(
+                                *span,
+                                "type",
+                                "constructors must begin with an uppercase letter",
+                            ));
                         }
+                        let args = a
+                            .iter()
+                            .map(|t| self.translate(t, Some(&params)))
+                            .collect::<Result<Vec<_>>>()?;
+                        let t = app(id, vs.iter().copied().map(Y::Var).collect());
+                        let t = if args.is_empty() {
+                            t
+                        } else {
+                            fun(args.clone(), t)
+                        };
+                        let mut b = Binding::new(t);
+                        b.vars = vs.iter().copied().collect();
+                        self.define(c, b, *span)?;
+                        self.decls
+                            .get_mut(id)
+                            .unwrap()
+                            .variants
+                            .insert(c.clone(), args);
                     }
                 }
             }
         }
-        let nominal_declarations = m
-            .body
-            .iter()
-            .filter_map(|top| {
-                let st = top.unexported();
-                if let S::Type(name, _, _) = &st.kind {
-                    Some((self.typename(name).unwrap(), st.span))
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        for (id, site) in &nominal_declarations {
+        for TypeDeclaration { id, span: site, .. } in &definitions {
             if id == crate::PATTERN_TYPE {
                 self.require_pattern(*site)?;
             }
@@ -303,19 +314,23 @@ impl Cx<'_> {
                 self.text_type(*site)?;
             }
         }
-        self.infer_represented_parameters(&nominal_declarations);
-        self.infer_key_parameters(&nominal_declarations)?;
+        self.infer_represented_parameters(&definitions);
+        self.infer_key_parameters(&definitions)?;
+        for (name, params, members, span) in concepts {
+            self.define_concept(name, params, members, span)?;
+        }
         for top in &m.body {
             let st = top.unexported();
-            if let S::Concept(name, params, members) = &st.kind {
-                self.define_concept(name, params, members, st.span)?;
-            }
-        }
-        for st in &m.body {
-            let st = st.unexported();
             let mut ns = vec![];
             match &st.kind {
-                S::Fn { .. } => self.pre_fn(st, false)?,
+                S::Fn {
+                    name, extension, ..
+                } => {
+                    self.pre_fn(st, false)?;
+                    if *extension && matches!(top.kind, S::Export(_)) {
+                        self.register_output(name, st.span)?;
+                    }
+                }
                 S::Let(p, _, _) | S::Expect(p, _) => declared(p, &mut ns),
                 S::Var(n, _, _) => ns.push(n.clone()),
                 _ => {}
@@ -358,26 +373,21 @@ impl Cx<'_> {
                             .methods
                             .insert(name.clone(), self.method(name).unwrap());
                     }
-                    S::Fn { name, .. } => ns.push(name.clone()),
+                    S::Fn { name, .. } | S::Var(name, ..) => ns.push(name.clone()),
                     S::Let(p, ..) => declared(p, &mut ns),
-                    _ => return Err(self.error(
-                        st.span,
-                        "module",
-                        "only types, functions, extensions and immutable bindings can be exported",
-                    )),
+                    _ => {
+                        return Err(self.error(st.span, "module", "expected a module declaration"))
+                    }
                 }
                 for n in ns {
-                    published.values.insert(n.clone(), self.find(&n).unwrap());
+                    // Imports observe the owner's cell without acquiring a writable place.
+                    let mut binding = self.find(&n).unwrap().clone();
+                    binding.mutable = false;
+                    published.values.insert(n, binding);
                 }
             }
         }
         self.solve()?;
-        layout.exports = crate::RuntimeNames {
-            values: published.values.keys().cloned().collect(),
-            methods: published.methods.keys().cloned().collect(),
-            types: published.types.clone(),
-        };
-        self.layouts.insert(self.path.clone(), layout);
         self.exports.insert(self.path.clone(), published);
         Ok(())
     }
@@ -423,12 +433,16 @@ impl Cx<'_> {
             };
             let mut b = Binding::new(fun(ts, out));
             b.constraints = obligations;
-            b.labels = Some(Self::labels(params));
-            b.keyword_only = params.iter().map(|param| param.keyword_only).collect();
-            b.defaults = params
-                .iter()
-                .map(|param| param.default.as_ref().map(|e| (e.span, None)))
-                .collect();
+            b.params = Some(
+                params[usize::from(*extension)..]
+                    .iter()
+                    .map(|p| Parameter {
+                        label: p.label.clone(),
+                        keyword_only: p.keyword_only,
+                        default: p.default.as_ref().map(|e| (e.span, None)),
+                    })
+                    .collect(),
+            );
             b.effect = Some(self.effect());
             self.deferred.insert(
                 b.effect.unwrap(),
@@ -452,6 +466,9 @@ impl Cx<'_> {
             contract.add(&slots);
             self.effects[b.effect.unwrap()].readonly_params = slots;
             if *extension {
+                let slot = self.implementations.len();
+                self.layout().extensions.insert(name.clone(), slot);
+                b.mutator = params[0].mutable;
                 let target = (self.path.clone(), name.clone());
                 b.method_target = Some(target.clone());
                 self.implementations.insert(target, b.clone());
@@ -488,7 +505,7 @@ impl Cx<'_> {
         let mut b = (if *extension {
             self.method(name)
         } else {
-            self.find(name)
+            self.find(name).cloned()
         })
         .unwrap();
         let Y::Fn(ts, out, _) = self.norm(&b.ty) else {
@@ -503,7 +520,8 @@ impl Cx<'_> {
                 let value = self.expr(default)?;
                 self.unify(default.span, ty, &value)?;
                 let origin = self.origin(default);
-                b.defaults[slot] = Some((default.span, origin));
+                let slots = Rc::make_mut(b.params.as_mut().unwrap());
+                slots[slot - usize::from(*extension)].default = Some((default.span, origin));
                 if !syntactic(default)
                     || origin.is_some_and(|id| self.effects[id].capture)
                     || matches!(&default.kind, E::Name(name) if self.find(name).is_some_and(|b| b.mutable))
@@ -577,8 +595,11 @@ impl Cx<'_> {
             self.pattern(p, t)?;
             self.check_binding_coverage(p, t);
             if let P::Name(n) = &p.kind {
-                let param = self.parameter_effect(id, slot);
-                self.scope().values.get_mut(n).unwrap().effect = Some(param);
+                let effect = self.parameter_effect(id, slot);
+                let binding = self.scope().values.get_mut(n).unwrap();
+                binding.effect = Some(effect);
+                binding.mutable = param.mutable;
+                binding.owner = Some(id);
             }
         }
         let res = self.stmts(body)?;
@@ -628,7 +649,7 @@ impl Cx<'_> {
                 let b = (if *extension {
                     self.method(name)
                 } else {
-                    self.find(name)
+                    self.find(name).cloned()
                 })
                 .unwrap();
                 if let Some(deferred) = b.effect.and_then(|id| self.deferred.get_mut(&id)) {
@@ -650,7 +671,7 @@ impl Cx<'_> {
                     return Err(self.error(s, "type", "part labels must be positive and unique"));
                 }
                 let t = self.expr(e)?;
-                self.require(e.span, Check::Print, vec![t]);
+                self.require(e.span, Check::Output(Output::Encode), vec![t]);
             }
             S::Let(p, _, e) | S::Expect(p, e) => {
                 let intrinsic = match (&st.kind, &e.kind) {
@@ -659,14 +680,19 @@ impl Cx<'_> {
                             && crate::runtime_module(&self.path)
                             && matches!(p.kind, P::Name(_))
                             && self.find(n).is_none()
-                            && crate::builtins::primitive(n) =>
+                            && n.starts_with("__") =>
                     {
-                        Some(n.clone())
+                        Some(crate::Intrinsic::resolve(n).ok_or_else(|| {
+                            self.error(e.span, "type", format!("unknown value {n}"))
+                        })?)
                     }
                     _ => None,
                 };
-                let ty = match &intrinsic {
-                    Some(name) => self.intrinsic_signature(name, e.span)?,
+                let ty = match intrinsic {
+                    Some(op) => {
+                        self.layout().intrinsics.insert(e.span[0], op);
+                        self.intrinsic_signature(op, e.span)?
+                    }
                     None => self.expr(e)?,
                 };
                 if let S::Let(_, Some(a), _) = &st.kind {
@@ -690,15 +716,15 @@ impl Cx<'_> {
                     self.check_binding_coverage(p, &ty);
                 }
                 for (n, placeholder) in previous {
-                    let value = self.find(&n).unwrap();
-                    self.unify(s, &placeholder, &value.ty)?;
+                    let ty = self.find(&n).unwrap().ty.clone();
+                    self.unify(s, &placeholder, &ty)?;
                 }
                 let effect = self.origin(e);
                 let safe = effect.is_none_or(|id| !self.effects[id].capture);
                 for (n, computed) in names {
                     let mut b = self.scope().values.remove(&n).unwrap();
                     if matches!(p.kind, P::Name(_)) {
-                        b.intrinsic = intrinsic.clone();
+                        b.intrinsic = intrinsic;
                         b.effect = effect;
                         b.matcher = matches!(e.kind, E::Match(None, _))
                             || matches!(&e.kind,E::Name(n) if self.find(n).is_some_and(|b|b.matcher));
@@ -738,6 +764,7 @@ impl Cx<'_> {
             S::Assign(place, op, e) if op == APPEND => {
                 let slot = self
                     .find(COLLECTOR)
+                    .cloned()
                     .filter(|b| b.owner == self.current)
                     .ok_or_else(|| self.error(s, "type", "yield outside collect"))?;
                 let item = self.expr(e)?;
@@ -751,7 +778,7 @@ impl Cx<'_> {
                     }
                     _ => self.expr(place)?,
                 };
-                self.write(place)?;
+                self.write_target(place)?;
                 let v = self.expr(e)?;
                 if op == UPDATE {
                     self.unify(s, &v, &fun(vec![t.clone()], t))?;

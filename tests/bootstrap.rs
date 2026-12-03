@@ -20,14 +20,14 @@ fn precedence_and_prelude() {
     let p = compile(
         "main.rl",
         "part 1 = (u + 2)*3 - 2*4 - 1",
-        "let x = 3\nexport let u = x + 1",
+        "local let x = 3\nlet u = x + 1",
     )
     .unwrap();
     assert_eq!(
         serde_json::to_value(p).unwrap()["parts"][0]["value"]["Int"],
         "9"
     );
-    assert!(compile("main.rl", "part 1 = x", "let x = 2").is_err());
+    assert!(compile("main.rl", "part 1 = x", "local let x = 2").is_err());
 }
 #[test]
 fn diagnostics() {
