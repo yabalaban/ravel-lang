@@ -125,6 +125,7 @@ mod tests {
         *cell.cell.borrow_mut() = Value::Fn(Rc::new(Function {
             env: captured,
             body: FunctionBody::Lambda(vec![], vec![]),
+            defaults: RefCell::new(BTreeMap::new()),
             path: "main.rl".into(),
         }));
         drop(cell);
@@ -143,6 +144,7 @@ mod tests {
             "recursive",
             Value::Fn(Rc::new(Function {
                 body: FunctionBody::Lambda(vec![], vec![]),
+                defaults: RefCell::new(BTreeMap::new()),
                 env: frame.capture(),
                 path: "module.rl".into(),
             })),

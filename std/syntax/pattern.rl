@@ -34,7 +34,7 @@ export syntax scan(text) {
 }
 
 fn repeated(_ rule: Pattern<_>, _ separator) {
-    make_pattern((input, start, end) => {
+    make_pattern({ (input, start, end) =>
         var pos = start
         var required = false
         let values = collect {
@@ -89,7 +89,7 @@ fn region(_ input, _ start, _ end, _ sections) {
 }
 
 fn single_region(_ rule: Pattern<_>, _ sections) {
-    make_pattern((input, start, end) => {
+    make_pattern({ (input, start, end) =>
         let (first, last, next) = region(input, start, end, sections)
         if first == end {
             reject_region(input, end, if sections { "nonempty section" } else { "line" })
@@ -99,7 +99,7 @@ fn single_region(_ rule: Pattern<_>, _ sections) {
 }
 
 fn all_regions(_ rule: Pattern<_>, _ sections) {
-    make_pattern((input, start, end) => {
+    make_pattern({ (input, start, end) =>
         var pos = start
         let values = collect {
             while pos < end {
@@ -119,7 +119,7 @@ export syntax section { rule=text_pattern => single_region(rule, true); }
 export syntax sections { rule=text_pattern => all_regions(rule, true); }
 
 export syntax words {
-    rule=text_pattern => make_pattern((input, start, end) => {
+    rule=text_pattern => make_pattern({ (input, start, end) =>
         let (body, next) = line_bounds(input, start, end)
         var pos = start
         let values = collect {

@@ -11,10 +11,9 @@ let read = match {
 while pc in program.indices() {
     var advance = 1
     match program[pc] {
-        SetReg(dst, read(n)) => regs[dst] = n;
-        Add(dst, read(n)) => regs[dst, default: 0] += n;
-        Jnz(read(0), _) => advance = 1;
-        Jnz(_, read(n)) => advance = n;
+        SetReg(dst, source) => regs[dst] = read(source);
+        Add(dst, source) => regs[dst, default: 0] += read(source);
+        Jnz(test, offset) => advance = if read(test) == 0 { 1 } else { read(offset) };
     }
     pc += advance
 }

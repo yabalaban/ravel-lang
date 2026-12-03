@@ -27,11 +27,11 @@ fn extreme(_ xs: Iterable<Comparable>, _ prefer, _ empty: Text) {
 }
 
 export extension fn min(self: Iterable<Comparable>) {
-    extreme(self, (a,b) => a < b, "min requires a nonempty collection")
+    extreme(self, { (a, b) => a < b }, "min requires a nonempty collection")
 }
 
 export extension fn max(self: Iterable<Comparable>) {
-    extreme(self, (a,b) => b < a, "max requires a nonempty collection")
+    extreme(self, { (a, b) => b < a }, "max requires a nonempty collection")
 }
 
 export extension fn count_distinct_by(self: Iterable<_>, _ key) {

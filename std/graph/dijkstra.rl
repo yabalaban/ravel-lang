@@ -3,18 +3,18 @@ import { fail } from "../failure.rl"
 import { len } from "../collections/access.rl"
 import { Map, map } from "../collections/map.rl"
 import { match } from "../syntax/match.rl"
-import { List, push, pop_last } from "../collections/array.rl"
+import { List, push, pop_last, reversed } from "../collections/array.rl"
 import { set, add } from "../collections/set.rl"
 
 export type Edge<S> = { to: S, cost: Int }
-type Routes<S> = { cost: Int, goals: List<S>, parents: Map<S, List<S>> }
+type Routes<S> = { start: S, cost: Int, goals: List<S>, parents: Map<S, List<S>> }
 
 export fn edge(_ to, cost: Int) { Edge { to: to, cost: cost } }
 
 // Compare monotonically assigned tickets to preserve discovery order on ties.
 fn earlier(_ a, _ b) { a.cost < b.cost or (a.cost == b.cost and a.ticket < b.ticket) }
 
-export fn try_dijkstra(_ start, _ moves: readonly fn(_) -> _, goal: readonly fn(_) -> Bool) {
+export fn try_dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     var heap = [{ state: start, cost: 0, ticket: 0 }]
     var ticket = 0
     var distances = map()
@@ -79,12 +79,12 @@ export fn try_dijkstra(_ start, _ moves: readonly fn(_) -> _, goal: readonly fn(
     }
 
     match best {
-        Some(cost) => Some(Routes { cost: cost, goals: goals, parents: parents });
+        Some(cost) => Some(Routes { start: start, cost: cost, goals: goals, parents: parents });
         None => None;
     }
 }
 
-export fn dijkstra(_ start, _ moves: readonly fn(_) -> _, goal: readonly fn(_) -> Bool) {
+export fn dijkstra(_ start, _ moves: fn(_) -> _, goal: fn(_) -> Bool) {
     match try_dijkstra(start, moves, goal: goal) {
         Some(routes) => routes;
         None => fail("no goal is reachable");
@@ -104,4 +104,23 @@ export extension fn states_on_any_best_path(self: Routes<_>) {
         }
     }
     seen
+}
+
+
+export extension fn best_cost(self: Routes<_>) { self.cost }
+
+export extension fn best_goals(self: Routes<_>) { self.goals }
+
+export extension fn best_path(self: Routes<_>) {
+    var here = self.goals[0]
+    var backwards = [here]
+    var seen = set(backwards)
+    while here != self.start {
+        let parent = self.parents[here][0]
+        if parent in seen { fail("cycle in Dijkstra parent chain") }
+        seen.add(parent)
+        backwards.push(parent)
+        here = parent
+    }
+    backwards.reversed()
 }

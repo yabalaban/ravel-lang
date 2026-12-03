@@ -55,7 +55,7 @@ let moves = match {
     5 => [edge(4,cost:2)];
     _ => [];
 }
-let result = dijkstra(0, moves, goal: x => x == 3 or x == 4)
+let result = dijkstra(0, moves, goal: { x => x == 3 or x == 4 })
 part 1 = result.cost
 part 2 = result.states_on_any_best_path() == set([0,1,2,3,4,5])
 "#,
@@ -72,10 +72,10 @@ let values = [2, 2, 3, 1]
 let rows = [[1,2],[3,4]].grid()
 part 1 = values.windows(2).map(sum)
 part 2 = values.zip([4]).len()
-part 3 = values.count_distinct_by(x => x)
+part 3 = values.count_distinct_by({ x => x })
 part 4 = rows.only_position(4)
 part 5 = rows.contains_pos((-1,0))
-part 6 = values.filter(x => x > 1).min()
+part 6 = values.filter({ x => x > 1 }).min()
 part 7 = (0..1000000000000000000000).zip([7,8]).len()
 part 8 = (3..6).adjacent_pairs().len()
 "#,
@@ -100,11 +100,11 @@ part 8 = (3..6).adjacent_pairs().len()
 fn search_and_grid_requirements_fail_with_diagnostics() {
     for (source, code) in [
         (
-            "part 1 = dijkstra(0, x => [edge(x+1,cost:0)], goal: x => x == 1).cost",
+            "part 1 = dijkstra(0, { x => [edge(x+1,cost:0)] }, goal: { x => x == 1 }).cost",
             "requirement",
         ),
         (
-            "part 1 = dijkstra(0, x => [edge(x,cost:1)], goal: x => x == 1).cost",
+            "part 1 = dijkstra(0, { x => [edge(x,cost:1)] }, goal: { x => x == 1 }).cost",
             "requirement",
         ),
         ("part 1 = [[1], [1,2]].grid()", "requirement"),
@@ -182,7 +182,7 @@ fn source_grid_and_graph_hide_representation_outside_their_module() {
         "let bad = Grid { rows:[[1], []] }",
         "let good = [[1]].grid()\npart 1 = good.rows",
         "let good = [[1]].grid()\nlet {rows} = good",
-        "let good = [[1]].grid()\nlet rows_of = x => x.rows\npart 1 = rows_of(good)",
+        "let good = [[1]].grid()\nlet rows_of = { x => x.rows }\npart 1 = rows_of(good)",
         "var good = [[1]].grid()\ngood.rows[0] = [1,2]",
         "var g = graph { 1 -- 2; }\ng.adjacency = g.adjacency",
         "let g = graph { 1 -- 2; }\nlet bad = Graph { adjacency:g.adjacency }",

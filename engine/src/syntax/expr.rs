@@ -18,39 +18,10 @@ impl Parser {
         self.expression(false)
     }
     pub(super) fn expression(&mut self, header: bool) -> Result<Expr> {
-        let start = self.start();
-        // A parenthesized parameter list and a grouped expression share a prefix.
-        // Test the parameter form without committing unless its arrow follows.
-        let params =
-            if matches!(self.token().kind, Kind::Name(_)) && self.word_at(self.at + 1) == "=>" {
-                Some(vec![self.param()?])
-            } else if self.word() == "(" {
-                let saved = self.at;
-                self.at += 1;
-                match self.many_csv(")", Self::param) {
-                    Ok(ps) if self.word() == "=>" => Some(ps),
-                    _ => {
-                        self.at = saved;
-                        None
-                    }
-                }
-            } else {
-                None
-            };
-        if let Some(params) = params {
-            self.need("=>")?;
-            self.lines();
-            let body = if self.word() == "{" && !self.record_fields_ahead() {
-                self.block()?
-            } else {
-                let e = self.expression(header)?;
-                vec![Node::new(e.span[0], e.span[1], S::Expr(e))]
-            };
-            return Ok(Node::new(start, self.end(), E::Lambda(params, body)));
-        }
         self.infix(1, header)
     }
     fn infix(&mut self, min: u8, header: bool) -> Result<Expr> {
+        let start = self.start();
         let mut lhs = self.prefix(header)?;
         let mut comparison = false;
         let mut range = false;
@@ -69,8 +40,8 @@ impl Parser {
             self.lines();
             let rhs = self.infix(p + 1, header)?;
             lhs = Node::new(
-                lhs.span[0],
-                rhs.span[1],
+                start,
+                self.end(),
                 super::lowering::infix(op, lhs, rhs),
             );
         }
@@ -141,32 +112,17 @@ impl Parser {
                     continue;
                 }
                 "{" if !header => {
-                    let saved = self.at;
-                    let open = self.start();
-                    self.at += 1;
-                    self.lines();
-                    let param = match self.param() {
-                        Ok(p) if self.eat("=>") => p,
-                        _ => {
-                            self.at = saved;
-                            break;
-                        }
-                    };
-                    self.lines();
-                    let body = self.expr()?;
-                    let stmt = Node::new(body.span[0], body.span[1], S::Expr(body));
-                    self.lines();
-                    self.need("}")?;
-                    let lambda = Node::new(open, self.end(), E::Lambda(vec![param], vec![stmt]));
+                    let Some(lambda) = self.trailing_closure()? else { break };
                     match expr {
                         Node {
+                            generated: false,
                             kind: E::Call(func, mut args),
                             ..
-                        } => {
-                            args.push((None, lambda));
+                        } if !matches!(&func.kind, E::Name(name) if name.starts_with("@syntax/")) => {
+                            args.push((ArgumentKind::Positional, lambda));
                             E::Call(func, args)
                         }
-                        _ => E::Call(Box::new(expr), vec![(None, lambda)]),
+                        _ => E::Call(Box::new(expr), vec![(ArgumentKind::Positional, lambda)]),
                     }
                 }
                 _ => break,
@@ -175,19 +131,100 @@ impl Parser {
         }
         Ok(expr)
     }
-    fn arg(&mut self) -> Result<Arg> {
-        let label = if self.word_at(self.at + 1) == ":" {
-            let s = self.ident()?;
-            self.need(":")?;
-            Some(s)
+    fn closure_parameters(&mut self) -> Option<Vec<Param>> {
+        let saved = self.at;
+        let params = if self.eat("(") {
+            self.many_csv(")", Self::param).ok()
+        } else if matches!(self.token().kind, Kind::Name(_)) {
+            self.param().ok().map(|param| vec![param])
         } else {
             None
         };
-        Ok((label, self.expr()?))
+        if params.is_some() && self.eat("=>") {
+            params
+        } else {
+            self.at = saved;
+            None
+        }
+    }
+
+    pub(super) fn explicit_closure_ahead(&mut self) -> bool {
+        let saved = self.at;
+        self.at += 1;
+        self.lines();
+        let explicit = self.closure_parameters().is_some();
+        self.at = saved;
+        explicit
+    }
+
+    fn trailing_closure(&mut self) -> Result<Option<Expr>> {
+        if self.explicit_closure_ahead() {
+            return self.closure().map(Some);
+        }
+        let Some(end) = self.after_group(self.at) else { return Ok(None) };
+        if !self.tokens[self.at + 1..end].iter().any(|token| matches!(token.kind, Kind::Argument(_))) {
+            return Ok(None);
+        }
+        // The actual parser knows which nested braces create a new closure.
+        // A shorthand owned by a nested closure does not mark this suffix.
+        let saved = self.at;
+        let candidate = self.closure();
+        if matches!(&candidate, Ok(expr) if matches!(&expr.kind, E::Lambda(params, _) if !params.is_empty())) {
+            return candidate.map(Some);
+        }
+        self.at = saved;
+        Ok(None)
+    }
+
+    fn closure(&mut self) -> Result<Expr> {
+        let start = self.start();
+        self.need("{")?;
+        self.lines();
+        let params = self.closure_parameters();
+        self.shorthand.push(params.is_none().then_some(0));
+        let body = self.block_contents();
+        let arity = self.shorthand.pop().unwrap();
+        let body = body?;
+        self.need("}")?;
+        let params = params.unwrap_or_else(|| {
+            (0..arity.unwrap())
+                .map(|i| Param {
+                    pattern: Node::new(start, start + 1, P::Name(format!("@argument/{i}"))),
+                    annotation: None,
+                    label: None,
+                    keyword_only: false,
+                    default: None,
+                    readonly: false,
+                })
+                .collect()
+        });
+        Ok(Node::new(start, self.end(), E::Lambda(params, body)))
+    }
+
+    fn arg(&mut self) -> Result<Arg> {
+        let kind = if self.eat("..") {
+            ArgumentKind::Unpack
+        } else if self.word_at(self.at + 1) == ":" {
+            let label = self.ident()?;
+            self.need(":")?;
+            ArgumentKind::Named(label)
+        } else {
+            ArgumentKind::Positional
+        };
+        Ok((kind, self.expr()?))
     }
     fn atom(&mut self, header: bool) -> Result<Expr> {
         let start = self.start();
-        let kind = if let Some(lit) = self.literal() {
+        let kind = if let Kind::Argument(index) = self.token().kind {
+            let Some(Some(arity)) = self.shorthand.last_mut() else {
+                return Err(
+                    self.error("shorthand arguments require a closure without explicit parameters")
+                );
+            };
+            *arity = (*arity).max(index + 1);
+            self.at += 1;
+            E::Name(format!("@argument/{index}"))
+        } else if let Some(lit) = self.literal() {
             E::Lit(lit)
         } else {
             match self.word() {
@@ -211,10 +248,13 @@ impl Parser {
                     self.at += 1;
                     E::List(self.many_csv("]", Self::expr)?)
                 }
-                "{" => {
+                "{" if self.record_fields_ahead()
+                    || self.word_at(self.nonline(self.at + 1)) == "}" =>
+                {
                     self.at += 1;
                     E::Record(None, self.many_csv("}", Self::record_field)?)
                 }
+                "{" => return self.closure(),
                 "#" => {
                     self.at += 1;
                     if self.end() != self.start() {
@@ -281,15 +321,30 @@ impl Parser {
             return Ok(None);
         }
         let saved = self.at;
-        let Ok(subject) = self.expression(true) else {
-            self.at = saved;
-            return Ok(None);
+        let subject = match self.expression(true) {
+            Ok(subject) if self.syntax_brace(header) => subject,
+            _ => {
+                self.at = saved;
+                return if self.syntax_brace(header) {
+                    self.syntax_call(name, start, None).map(Some)
+                } else {
+                    Ok(None)
+                };
+            }
         };
-        if !self.syntax_brace(header) {
-            self.at = saved;
-            return Ok(None);
-        }
-        let projection = self.syntax_call(name, start, None)?;
+        let shorthand = self.shorthand.clone();
+        let projection = match self.syntax_call(name, start, None) {
+            Ok(projection) => projection,
+            Err(error) if self.word_at(saved) == "(" && self.tokens[saved].span[0] == start + name.len() => {
+                self.at = saved;
+                self.shorthand = shorthand;
+                if self.after_group(saved).is_some_and(|after| self.word_at(after) == "{") {
+                    return Ok(None);
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         Ok(Some(match projection {
             E::Match(None, arms) => E::Match(Some(Box::new(subject)), arms),
             other => {
@@ -303,7 +358,7 @@ impl Parser {
                 let apply = Node::new(
                     start,
                     self.end(),
-                    E::Call(Box::new(result), vec![(None, value)]),
+                    E::Call(Box::new(result), vec![(ArgumentKind::Positional, value)]),
                 );
                 E::Block(vec![
                     super::lowering::statement(span, S::Let(pattern, None, subject)),
@@ -474,8 +529,13 @@ impl Parser {
                     ));
                 }
             }
-        } else if name == "sum" && self.sum_query_ahead() {
-            let term = self.expr()?;
+        } else if let Some(delimiter) = (name == "sum").then(|| self.sum_query_ahead()).flatten() {
+            let boundary = self.tokens[delimiter].span[0];
+            let original = std::mem::replace(&mut self.tokens[delimiter].kind, Kind::End);
+            let term = self.expr();
+            let delimiter = self.tokens.partition_point(|token| token.span[0] < boundary);
+            self.tokens[delimiter].kind = original;
+            let term = term?;
             self.need("for")?;
             let pat = self.pattern()?;
             self.need("in")?;
@@ -498,14 +558,14 @@ impl Parser {
         self.at = saved;
         Ok(E::Name(name))
     }
-    fn sum_query_ahead(&self) -> bool {
+    fn sum_query_ahead(&self) -> Option<usize> {
         // The query introducer is contextual: sum(xs), .map(sum), and an
         // ordinary binding named sum must survive without a special token.
         let mut nesting = 0;
         for i in self.at..self.tokens.len() {
             let token = &self.tokens[i];
             match &token.kind {
-                Kind::Name(s) if nesting == 0 && s == "for" => return true,
+                Kind::Name(s) if nesting == 0 && s == "for" => return Some(i),
                 Kind::Symbol("(" | "[" | "{") => nesting += 1,
                 Kind::Symbol(")" | "]" | "}") if nesting > 0 => nesting -= 1,
                 Kind::Newline if nesting == 0 => {
@@ -525,6 +585,6 @@ impl Parser {
                 _ => {}
             }
         }
-        false
+        None
     }
 }

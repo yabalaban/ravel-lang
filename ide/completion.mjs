@@ -3,7 +3,7 @@ const keywords = '#resource import from export type concept let var fn extension
 export const coreTypes = ['Unit', 'Bool', 'Int', 'Char', 'Array', 'OrderedMap'];
 const patternNames = 'int ident hspace rest chars'.split(' ');
 const word = /^[A-Za-z_]\w*$/;
-const tokenPattern = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#?\w+|=>|->|==|!=|<=|>=|\.\.|[^\s]/g;
+const tokenPattern = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|\$\d+|#?\w+|=>|->|==|!=|<=|>=|\.\.|[^\s]/g;
 const entry = (name, kind, params) => ({name, kind, params});
 
 function lex(source) {
@@ -71,23 +71,27 @@ function syntaxItem(tokens, i) {
     const receiver = tokens[i + 2]?.text === '(';
     const subject = tokens[i + 2]?.text === '[';
     const body = receiver || subject ? (group(tokens, i + 2)?.end ?? tokens.length) + 1 : i + 2;
-    const starters = [], captures = [];
+    const starters = [], captures = [], rowTokens = [];
     if (tokens[body]?.text === '{') {
-        let depth = 1, first = true;
+        let depth = 1, first = true, rows = false;
         for (let j = body + 1; depth && j < tokens.length; j++) {
             const t = tokens[j].text;
             if (first && /^"[A-Za-z_]\w*"$/.test(t)) starters.push(t.slice(1, -1));
             if (first && word.test(t) && tokens[j+1]?.text === '=' && word.test(tokens[j+2]?.text ?? '')) {
                 captures.push(tokens[j+2].text);
             }
-            if (t === '{') depth++;
+            if (depth === 2 && rows && /^"[A-Za-z_]\w*"$/.test(t)) rowTokens.push(t.slice(1, -1));
+            if (t === '{') {
+                if (depth === 1) rows = tokens[j - 2]?.text === '=';
+                depth++;
+            }
             if (t === '}') depth--;
             first = depth === 1 && t === ';';
         }
     }
     const passthrough = tokens[body + 2]?.text === '=' && tokens[body + 4]?.text === '=>' &&
         tokens[body + 1]?.text === tokens[body + 5]?.text && tokens[body + 6]?.text === ';' && tokens[body + 7]?.text === '}';
-    return {...entry(name, receiver ? 'receiverSyntax' : 'syntax'), starters, captures, passthrough, subject};
+    return {...entry(name, receiver ? 'receiverSyntax' : 'syntax'), starters, captures, passthrough, subject, rowTokens};
 }
 
 // Filenames can contain a quote or a Unicode scalar escape in Ravel source.
@@ -407,6 +411,9 @@ function scopeAt(tokens, source, caret, path, sources, library) {
             if (form.kind !== 'fragment') {
                 const body = ['(', '['].includes(tokens[i + 2]?.text) ? (group(tokens, i + 2)?.end ?? tokens.length) + 1 : i + 2;
                 clauseBodies.add(body);
+                if (form.kind === 'receiverSyntax' && word.test(tokens[i + 3]?.text ?? '')) {
+                    bodyNames.set(body, [entry(tokens[i + 3].text, 'binding')]);
+                }
             }
         } else if (text === 'type') {
             const header = typeHeader(tokens, i);
@@ -461,6 +468,8 @@ function scopeAt(tokens, source, caret, path, sources, library) {
             const pattern = !clauseBodies.has(i) && (captureKinds(prev?.text).some(target =>
                 target === '__pattern' || target === 'clauses(__pattern)') || (current.pattern && !current.projection));
             const inner = scope(pattern, i + 1);
+            inner.closure = !forms.has(prev?.text) && (['=', '(', '[', ',', ':', '=>', 'yield', 'return'].includes(prev?.text)
+                || (tokens[i - 2]?.text === '.' && word.test(prev?.text ?? '')));
             inner.clause = clauseBodies.has(i) || (current.clause && !current.projection && tokens[i - 2]?.text === '=');
 
             for (const item of bodyNames.get(i) ?? []) if (item.name !== '_') inner.names.set(item.name, item);
@@ -475,7 +484,12 @@ function scopeAt(tokens, source, caret, path, sources, library) {
         } else if (text === '=>') {
             const names = (current.depth === 0 && current.guard) || arrowBindings(tokens, i, current, lookup);
             if (current.depth === 0) current.guard = null;
-            if (next === '{') bodyNames.set(i + 1, names);
+            const head = tokens[current.armStart]?.text === '('
+                ? group(tokens, current.armStart)?.end === i - 1
+                : i === current.armStart + 1 && word.test(tokens[current.armStart]?.text ?? '');
+            if (current.closure && head) {
+                for (const item of names) current.names.set(item.name, item);
+            } else if (next === '{') bodyNames.set(i + 1, names);
             else current.expression = {names, depth: current.depth};
             if (current.pattern || current.clause) current.projection = true;
         } else if (text === ';') {
@@ -545,10 +559,23 @@ function argumentLabels(tokens, locals, library) {
             const completed = [i, ...separators.reverse()].slice(0, -1).map(start =>
                 tokens[start + 2]?.text === ':' ? tokens[start + 1].text + ':' : null);
             const signatures = fn.signatures ?? [fn.params];
-            return signatures.filter(params => completed.every((arg, n) =>
-                n < params.length && (params[n].endsWith(':') ? params[n] : null) === arg))
-                .map(params => params[completed.length]).filter(p => p?.endsWith(':'))
-                .map(p => entry(p.slice(0, -1), 'label'));
+            return signatures.flatMap(params => {
+                const bound = new Set();
+                let positional = 0, named = false;
+                for (const arg of completed) {
+                    if (arg) {
+                        named = true;
+                        const slot = params.indexOf(arg);
+                        if (slot < 0 || bound.has(slot)) return [];
+                        bound.add(slot);
+                    } else {
+                        if (named || positional >= params.length) return [];
+                        bound.add(positional++);
+                    }
+                }
+                return params.flatMap((p, slot) => p.endsWith(':') && !bound.has(slot)
+                    ? [entry(p.slice(0, -1), 'label')] : []);
+            });
         } else if (!depth && t === ',') {
             separators.push(i);
         }
@@ -640,11 +667,30 @@ export function completions({source, caret, path, resources, sources = {}, modul
             [...argumentLabels(before, context.names, library), ...context.names.filter(n => !['method', 'receiverSyntax', 'fragment'].includes(n.kind)), ...library.filter(n => !['method', 'receiverSyntax', 'fragment'].includes(n.kind)), ...keywords.map(n => entry(n, 'keyword')),
              ...coreTypes.map(n => entry(n, 'type'))];
     }
-    if (!member && !capture && !declaration && before.at(-1)?.text === '{') {
-        const form = before.at(-2)?.text;
-        const kind = before.at(-3)?.text === '.' ? 'receiverSyntax' : 'syntax';
-        const declaration = [...context.names, ...library].find(item => item.kind === kind && item.name === form);
-        if (declaration) candidates = [...declaration.starters.map(name => entry(name, 'keyword')), ...candidates];
+    if (!member && !capture && !declaration) {
+        const forms = [...context.names, ...library].filter(item => ['syntax', 'receiverSyntax'].includes(item.kind));
+        let closes = 0;
+        for (let i = before.length - 1; i >= 0; i--) {
+            if (before[i].text === '}') closes++;
+            if (before[i].text !== '{') continue;
+            if (closes > 0) { closes--; continue; }
+            const nearest = forms.find(item => item.name === before[i - 1]?.text &&
+                (item.kind !== 'receiverSyntax' || before[i - 2]?.text === '.'));
+            let headed;
+            for (let j = i - 2; !nearest && j >= 0; j--) {
+                const token = before[j];
+                if ([';', '=', '{', '}'].includes(token.text) ||
+                    source.slice(token.at + token.text.length, before[j + 1].at).includes('\n')) break;
+                headed = forms.find(item => item.subject && item.name === token.text);
+                if (headed) break;
+            }
+            const form = nearest ?? headed;
+            if (form) {
+                const keywords = i === before.length - 1 ? form.starters : (form.rowTokens ?? []);
+                candidates = [...keywords.map(name => entry(name, 'keyword')), ...candidates];
+            }
+            break;
+        }
     }
     const seen = new Set(), items = [];
     for (const candidate of candidates) {

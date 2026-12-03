@@ -5,7 +5,7 @@ extension fn iter(self: Stream<_>) {
     let packets = self.packets.iter()
     var current = None
     var remaining = 0
-    () => {
+    { () =>
         while remaining == 0 {
             if case Some(packet) = packets() {
                 if packet.copies < 0 { fail("negative repeat count") }

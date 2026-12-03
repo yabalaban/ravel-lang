@@ -187,17 +187,21 @@ impl Cx<'_> {
 
     /// Check known callbacks even in functions that are never called. A formal
     /// callback parameter is resolved against its actual argument by visit_effect.
-    pub(super) fn callback_obligations(&mut self, callee: Option<Id>, args: &[Arg]) -> Result<()> {
+    pub(super) fn callback_obligations(
+        &mut self,
+        callee: Option<Id>,
+        args: &[(Range, Option<Id>)],
+    ) -> Result<()> {
         let Some(callee) = callee else { return Ok(()) };
         for &slot in &self.effects[callee].readonly_params {
-            let Some((_, e)) = args.get(slot) else {
+            let Some(&(span, origin)) = args.get(slot) else {
                 continue;
             };
-            let id = self.origin(e).ok_or_else(|| {
-                self.error(e.span, "effect", "cannot establish a read-only callback")
+            let id = origin.ok_or_else(|| {
+                self.error(span, "effect", "cannot establish a read-only callback")
             })?;
             if !self.effects[id].parameter {
-                self.callsafe.push((id, self.path.clone(), e.span));
+                self.callsafe.push((id, self.path.clone(), span));
             }
         }
         Ok(())
@@ -239,6 +243,36 @@ impl Cx<'_> {
         self.current = outer;
     }
 
+    pub(super) fn link_method_witness_effect(
+        &mut self,
+        id: Id,
+        binding: &Binding,
+        arity: usize,
+        plan: Option<&[crate::ArgumentSource]>,
+        site: Range,
+    ) {
+        let Some(plan) = plan else {
+            self.link_witness_effect(id, binding.effect, arity, site);
+            return;
+        };
+        while self.effects[id].params.len() < arity {
+            let slot = self.effects[id].params.len();
+            self.parameter_effect(id, slot);
+        }
+        let params = &self.effects[id].params;
+        let mut arguments = vec![params[0]];
+        arguments.extend(plan.iter().map(|source| match source {
+            crate::ArgumentSource::Direct(index) => params[index + 1],
+            crate::ArgumentSource::Default(slot) => {
+                binding.defaults[*slot].and_then(|(_, origin)| origin)
+            }
+            _ => unreachable!("structural calls have no unpacked slots"),
+        }));
+        let outer = self.current.replace(id);
+        self.call_effect(binding.effect, arguments, site);
+        self.current = outer;
+    }
+
     pub(super) fn bind_method_effect(
         &mut self,
         recv: &Expr,
@@ -273,6 +307,11 @@ impl Cx<'_> {
             self.effects[id].fields = fields;
             self.origins.insert((self.path.clone(), site), id);
         }
+    }
+
+    pub(super) fn known_field_origin(&self, receiver: &Expr, name: &str) -> Option<Id> {
+        let receiver = self.origin(receiver)?;
+        self.effects[receiver].fields.get(name).copied()
     }
 
     pub(super) fn field_origin(&mut self, receiver: &Expr, name: &str, site: Range) {
@@ -332,14 +371,14 @@ impl Cx<'_> {
         }
     }
 
-    pub(super) fn factory_result(&mut self, site: Range, callee: Option<Id>, args: &[Arg]) {
+    pub(super) fn factory_result(&mut self, site: Range, callee: Option<Id>, args: &[Option<Id>]) {
         let Some(callee) = callee else { return };
         let fields = self.effects[callee]
             .returned_fields
             .iter()
             .filter_map(|(name, source)| {
                 let id = match source {
-                    FieldSource::Argument(slot) => self.origin(&args.get(*slot)?.1)?,
+                    FieldSource::Argument(slot) => args.get(*slot).copied().flatten()?,
                     FieldSource::Function(id) => *id,
                 };
                 Some((name.clone(), id))

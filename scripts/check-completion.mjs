@@ -27,6 +27,9 @@ function insert(marked, name, options) {
 }
 
 assert.equal(insert('syntax repeat(value) { count=expr => value; }\nx.rep|', 'repeat'), 'syntax repeat(value) { count=expr => value; }\nx.repeat { | }');
+assert.ok(names('syntax buy(receipt) { x=expr => rece|').includes('receipt'));
+assert.ok(names('syntax cap [expr] { "with" x=expr => { n => n + x }; }\ncap 2 { wi|').includes('with'));
+assert.ok(names('syntax tariff { rows=many { "band" size=expr "at" price=expr ";" => price; } => rows; }\ntariff { band 2 a|').includes('at'));
 assert.ok(!names('sca|').includes('scan'));
 assert.equal(insert('ord|', 'order'), 'order { | }');
 assert.equal(query('xs.ran|').items[0].label, 'rank(ordering, first?:)');
@@ -36,7 +39,9 @@ assert.ok(names('conc|').includes('concept'));
 assert.ok(!names('constra|').includes('constraint'));
 assert.ok(names('concept Measured { len() -> Int }\nfn size(_ xs: Measu|').includes('Measured'));
 assert.ok(names('Itera|').includes('Iterable'));
-const windows = query('xs.wi|', {explicit: false}).items[0];
+const windowItems = query('xs.wi|', {explicit: false}).items;
+const windows = windowItems.find(item => item.name === 'windows');
+assert.ok(windowItems.some(item => item.name === 'windows_view'));
 assert.equal(windows.label, 'windows(k)');
 assert.equal(windows.kind, 'method');
 assert.equal(query('turns.fo|', {explicit: false}).items[0].label, 'fold(seed, step)');
@@ -56,7 +61,7 @@ assert.ok(!names('hidden_|').includes('hidden_helper'));
 const plainMap = query('ma|').items.find(item => item.name === 'map');
 assert.equal(plainMap.label, 'map()');
 assert.equal(plainMap.kind, 'function');
-assert.equal(query('xs.ma|').items[0].label, 'map(transform)');
+assert.equal(query('xs.ma|').items.find(item => item.name === 'map').label, 'map(transform)');
 
 assert.equal(insert('#resource("in|', 'input.txt'), '#resource("input.txt")|');
 assert.equal(insert('#resource("in|").parse { int }', 'input.txt'), '#resource("input.txt|").parse { int }');
@@ -110,9 +115,9 @@ assert.ok(query(annotated+'station.na|').items.some(item => item.name === 'name'
 const derived = capture.replace('let p =','let q =').replace('parse { point }\n', 'parse { point }.x\n');
 assert.ok(!names(derived+'q.|').includes('y'));
 assert.ok(!names('let point = pattern { n=int => n; }\nlet p = t.parse { point }\np.|').includes('n'));
-assert.ok(names('let f = x => x|').includes('x'));
-assert.ok(!names('let f = x => x + 1\npart 1 = x|').includes('x'));
-assert.ok(names('let f = (x, y) => { let a = 2\n x|').includes('x'));
+assert.ok(names('let f = { x => x|').includes('x'));
+assert.ok(!names('let f = { x => x + 1 }\npart 1 = x|').includes('x'));
+assert.ok(names('let f = { (x, y) => let a = 2\n x|').includes('x'));
 assert.ok(names('let f = pattern { value=int => va|').includes('value'));
 assert.ok(names(capture+'let f = match { point(pos) => pos.|').includes('x'));
 assert.ok(!names('let f = match { Some(secret) => secret; _ => se|').includes('secret'));
@@ -131,6 +136,10 @@ assert.ok(!names('des|').includes('descending'));
 assert.equal(insert('syntax choose { "prefer" x=expr => x; }\nchoose { pre|', 'prefer'),
     'syntax choose { "prefer" x=expr => x; }\nchoose { prefer|');
 assert.equal(insert('xs.sort(fi|)', 'first'), 'xs.sort(first: |)');
+assert.equal(insert('fn sub(a: Int, b: Int) { a - b }\nsub(b: 2, a|)', 'a'),
+    'fn sub(a: Int, b: Int) { a - b }\nsub(b: 2, a: |)');
+assert.equal(insert('fn sub(a: Int, b: Int) { a - b }\nsub(1, b|)', 'b'),
+    'fn sub(a: Int, b: Int) { a - b }\nsub(1, b: |)');
 assert.equal(insert('xs.sort(fi|rst: 2)', 'first'), 'xs.sort(first|: 2)');
 assert.ok(!names('xs.sort(first: 2, fi|)').includes('first'));
 assert.ok(!names('xs.sort(key: fi|)').includes('first'));
@@ -248,6 +257,7 @@ for (const [source, token, html, scope] of [
     ['concept Countable', 'concept', 'keyword', 'keyword.control'],
     ['readonly fn', 'readonly', 'keyword', 'keyword.control'],
     ['first: 2', 'first', 'parameter', 'variable.parameter'],
+    ['{ $0[1] }', '$0', 'parameter', 'variable.parameter'],
 ]) {
     assert.ok(color(source).includes(`class="tok-${html}">${token}</span>`), source);
     const fragment = source.slice(source.indexOf(token));

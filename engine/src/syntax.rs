@@ -33,7 +33,9 @@ pub(crate) struct Parser {
     at: usize,
     forms: Forms,
     published: Forms,
+    shorthand: Vec<Option<usize>>,
     pub(crate) syntax_kernel: bool,
+    pub(crate) trusted_library: bool,
 }
 const RESERVED: &[&str] = &[
     "import",
@@ -221,6 +223,8 @@ impl Parser {
             forms: Forms::default(),
             published: Forms::default(),
             syntax_kernel: false,
+            trusted_library: false,
+            shorthand: Vec::new(),
         })
     }
     fn finish_local(mut self) -> Result<Module> {
@@ -370,7 +374,10 @@ impl Parser {
                 } else {
                     None
                 };
-                let body = self.block()?;
+                self.shorthand.push(None);
+                let body = self.block();
+                self.shorthand.pop();
+                let body = body?;
                 S::Fn {
                     name,
                     params,
@@ -496,7 +503,7 @@ impl Parser {
         Ok(block)
     }
     fn body(&mut self) -> Result<Block> {
-        if self.word() == "{" && !self.record_fields_ahead() {
+        if self.word() == "{" && !self.record_fields_ahead() && !self.explicit_closure_ahead() {
             self.block()
         } else {
             Ok(vec![self.arm_statement()?])
@@ -519,6 +526,8 @@ impl Parser {
             pattern: self.pattern()?,
             annotation: self.annotation()?,
             label: None,
+            keyword_only: false,
+            default: None,
             readonly: false,
         })
     }
@@ -538,13 +547,25 @@ impl Parser {
         let typed = self.eat(":");
         let readonly = typed && self.eat("readonly");
         let annotation = if typed { Some(self.ty()?) } else { None };
+        if readonly && !self.trusted_library {
+            return Err(
+                self.error("readonly callback annotations are internal to the standard library")
+            );
+        }
         if readonly && !matches!(annotation.as_ref().map(|t| &t.kind), Some(T::Fn(..))) {
             return Err(self.error("readonly requires a function type"));
         }
+        let default = if self.eat("=") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
         let mut param = Param {
             pattern,
             annotation,
             label: None,
+            keyword_only: explicit && label.is_some(),
+            default,
             readonly,
         };
         if explicit && !matches!(param.pattern.kind, P::Name(_)) {

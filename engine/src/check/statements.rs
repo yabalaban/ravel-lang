@@ -1,34 +1,11 @@
 use super::*;
-fn unexport(st: &Stmt) -> &Stmt {
-    if let S::Export(s) = &st.kind {
-        s
-    } else {
-        st
-    }
-}
 fn upper(n: &str) -> bool {
     n.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
 }
 fn declared(p: &Pat, out: &mut Vec<String>) {
-    match &p.kind {
-        P::Name(n) => out.push(n.clone()),
-        P::Record(ns) => out.extend(ns.clone()),
-        P::Tuple(ps) | P::Apply(_, ps) => {
-            for p in ps {
-                declared(p, out)
-            }
-        }
-        P::List(ps, tail) => {
-            for p in ps {
-                declared(p, out)
-            }
-            if let Some(p) = tail {
-                declared(p, out)
-            }
-        }
-        _ => {}
-    }
+    p.visit_bindings(false, &mut |name, _| out.push(name.to_owned()));
 }
+
 fn syntactic(e: &Expr) -> bool {
     match &e.kind {
         E::Lambda(..) | E::Match(None, _) | E::Grammar(_) | E::Lit(_) | E::Name(_) => true,
@@ -67,15 +44,16 @@ impl Cx<'_> {
         };
         self.scopes = vec![base, Scope::default()];
         let mut published = Scope::default();
+        let mut layout = crate::ModuleLayout::default();
         for imp in &m.imports {
-            let path = crate::resolve(&self.path, &imp.kind.path)
-                .map_err(|e| self.error(imp.span, "module", e))?;
+            let path = &imp.kind.path;
+            let mut names = crate::RuntimeNames::default();
             let exports =
-                self.exports.get(&path).cloned().ok_or_else(|| {
+                self.exports.get(path).cloned().ok_or_else(|| {
                     self.error(imp.span, "module", format!("missing import {path}"))
                 })?;
             for n in &imp.kind.names {
-                let mut found = self.p.modules[&path].fragments.contains(n);
+                let mut found = self.p.modules[path].fragments.contains(n);
                 if let Some(def) = exports.concepts.get(n) {
                     if self.scope().types.contains_key(n) {
                         return Err(self.error(
@@ -105,6 +83,7 @@ impl Cx<'_> {
                 for (key, binding) in &exports.values {
                     if crate::syntax::syntax_helper(key, n) {
                         found = true;
+                        names.values.insert(key.clone());
                         self.define(key, binding.clone(), imp.span)?;
                         if imp.kind.exported {
                             published.values.insert(key.clone(), binding.clone());
@@ -113,6 +92,7 @@ impl Cx<'_> {
                 }
                 if let Some(id) = exports.types.get(n) {
                     found = true;
+                    names.types.insert(n.clone(), id.clone());
                     if imp.kind.exported {
                         published.types.insert(n.clone(), id.clone());
                     }
@@ -121,6 +101,7 @@ impl Cx<'_> {
                     })?;
                     for (method, binding) in &exports.methods {
                         if crate::overloads::belongs_to(method, id) {
+                            names.methods.insert(method.clone());
                             self.scope().methods.insert(method.clone(), binding.clone());
                             if imp.kind.exported {
                                 published.methods.insert(method.clone(), binding.clone());
@@ -129,6 +110,7 @@ impl Cx<'_> {
                     }
                     let ctors = self.decls[id].variants.keys().cloned().collect::<Vec<_>>();
                     for ctor in ctors {
+                        names.values.insert(ctor.clone());
                         same_tag |= ctor == *n;
                         if imp.kind.exported {
                             published
@@ -143,6 +125,7 @@ impl Cx<'_> {
                 }
                 if let Some(v) = exports.values.get(n).filter(|_| !same_tag) {
                     found = true;
+                    names.values.insert(n.clone());
                     if imp.kind.exported {
                         published.values.insert(n.clone(), v.clone());
                     }
@@ -156,6 +139,7 @@ impl Cx<'_> {
                     .filter(|(method, _)| crate::overloads::member_of(method, n))
                 {
                     found = true;
+                    names.methods.insert(method.clone());
                     if imp.kind.exported {
                         published.methods.insert(method.clone(), v.clone());
                     }
@@ -189,11 +173,12 @@ impl Cx<'_> {
                     ));
                 }
             }
+            layout.imports.push((path.clone(), names));
         }
         // Register every nominal identity before inspecting any field or payload.
         for st in &m.body {
             let host_visible = self.path == self.p.entry || matches!(st.kind, S::Export(_));
-            let st = unexport(st);
+            let st = st.unexported();
             if let S::Type(n, ps, def) = &st.kind {
                 if !upper(n)
                     || ps.iter().any(|p| !upper(p))
@@ -250,7 +235,7 @@ impl Cx<'_> {
         }
         self.resolve_aliases(m)?;
         for st in &m.body {
-            let st = unexport(st);
+            let st = st.unexported();
             if let S::Type(n, ps, def) = &st.kind {
                 let id = self.typename(n).unwrap();
                 let vs = self.decls[&id].vars.clone();
@@ -302,7 +287,7 @@ impl Cx<'_> {
             .body
             .iter()
             .filter_map(|top| {
-                let st = unexport(top);
+                let st = top.unexported();
                 if let S::Type(name, _, _) = &st.kind {
                     Some((self.typename(name).unwrap(), st.span))
                 } else {
@@ -321,16 +306,16 @@ impl Cx<'_> {
         self.infer_represented_parameters(&nominal_declarations);
         self.infer_key_parameters(&nominal_declarations)?;
         for top in &m.body {
-            let st = unexport(top);
+            let st = top.unexported();
             if let S::Concept(name, params, members) = &st.kind {
                 self.define_concept(name, params, members, st.span)?;
             }
         }
         for st in &m.body {
-            let st = unexport(st);
+            let st = st.unexported();
             let mut ns = vec![];
             match &st.kind {
-                S::Fn { .. } => self.pre_fn(st)?,
+                S::Fn { .. } => self.pre_fn(st, false)?,
                 S::Let(p, _, _) | S::Expect(p, _) => declared(p, &mut ns),
                 S::Var(n, _, _) => ns.push(n.clone()),
                 _ => {}
@@ -349,7 +334,7 @@ impl Cx<'_> {
             }
         }
         for top in &m.body {
-            let st = unexport(top);
+            let st = top.unexported();
             self.statement(st, true)?;
             if matches!(top.kind, S::Export(_)) {
                 let mut ns = vec![];
@@ -387,10 +372,16 @@ impl Cx<'_> {
             }
         }
         self.solve()?;
+        layout.exports = crate::RuntimeNames {
+            values: published.values.keys().cloned().collect(),
+            methods: published.methods.keys().cloned().collect(),
+            types: published.types.clone(),
+        };
+        self.layouts.insert(self.path.clone(), layout);
         self.exports.insert(self.path.clone(), published);
         Ok(())
     }
-    fn pre_fn(&mut self, st: &Stmt) -> Result<()> {
+    fn pre_fn(&mut self, st: &Stmt, awaiting_declaration: bool) -> Result<()> {
         if let S::Fn {
             name,
             params,
@@ -409,6 +400,13 @@ impl Cx<'_> {
             if *extension && params.is_empty() {
                 return Err(self.error(st.span, "type", "an extension requires a receiver"));
             }
+            if *extension && params[0].default.is_some() {
+                return Err(self.error(
+                    st.span,
+                    "type",
+                    "an extension receiver cannot have a default",
+                ));
+            }
             let mut ts = vec![];
             let mut obligations = vec![];
             for param in params {
@@ -426,9 +424,23 @@ impl Cx<'_> {
             let mut b = Binding::new(fun(ts, out));
             b.constraints = obligations;
             b.labels = Some(Self::labels(params));
+            b.keyword_only = params.iter().map(|param| param.keyword_only).collect();
+            b.defaults = params
+                .iter()
+                .map(|param| param.default.as_ref().map(|e| (e.span, None)))
+                .collect();
             b.effect = Some(self.effect());
-            self.deferred
-                .insert(b.effect.unwrap(), (st.clone(), self.scopes.len()));
+            self.deferred.insert(
+                b.effect.unwrap(),
+                DeferredFunction {
+                    statement: st.clone(),
+                    depth: self.scopes.len(),
+                    enclosing_effect: self.current,
+                    awaiting_declaration,
+                    enclosing_return: self.ret.clone(),
+                    enclosing_loops: self.loops,
+                },
+            );
             let slots: Set<_> = params
                 .iter()
                 .enumerate()
@@ -456,7 +468,10 @@ impl Cx<'_> {
     // forward calls independently polymorphic while recursive calls share
     // the one placeholder until the body has been checked.
     pub(super) fn ready(&mut self, id: Option<Id>) -> Result<()> {
-        let Some((st, depth)) = id.and_then(|id| self.deferred.remove(&id)) else {
+        if id.and_then(|id| self.deferred.get(&id)).is_some_and(|deferred| deferred.awaiting_declaration) {
+            return Ok(());
+        }
+        let Some(deferred) = id.and_then(|id| self.deferred.remove(&id)) else {
             return Ok(());
         };
         let S::Fn {
@@ -465,11 +480,11 @@ impl Cx<'_> {
             body,
             extension,
             ..
-        } = &st.kind
+        } = &deferred.statement.kind
         else {
             unreachable!()
         };
-        let child_scopes = self.scopes.split_off(depth);
+        let child_scopes = self.scopes.split_off(deferred.depth);
         let mut b = (if *extension {
             self.method(name)
         } else {
@@ -479,9 +494,30 @@ impl Cx<'_> {
         let Y::Fn(ts, out, _) = self.norm(&b.ty) else {
             unreachable!()
         };
+        let previous = std::mem::replace(&mut self.current, deferred.enclosing_effect);
+        let previous_return = std::mem::replace(&mut self.ret, deferred.enclosing_return);
+        let previous_loops = std::mem::replace(&mut self.loops, deferred.enclosing_loops);
+        let mut monomorphic_defaults = Vec::new();
+        for (slot, (param, ty)) in params.iter().zip(&ts).enumerate() {
+            if let Some(default) = &param.default {
+                let value = self.expr(default)?;
+                self.unify(default.span, ty, &value)?;
+                let origin = self.origin(default);
+                b.defaults[slot] = Some((default.span, origin));
+                if !syntactic(default)
+                    || origin.is_some_and(|id| self.effects[id].capture)
+                    || matches!(&default.kind, E::Name(name) if self.find(name).is_some_and(|b| b.mutable))
+                {
+                    monomorphic_defaults.push(value);
+                }
+            }
+        }
+        self.current = previous;
+        self.ret = previous_return;
+        self.loops = previous_loops;
         self.function(b.effect.unwrap(), params, body, &ts, &out, &b.constraints)?;
         if !self.effects[b.effect.unwrap()].capture {
-            self.generalize(&mut b, Some(name))?;
+            self.generalize(&mut b, Some(name), &monomorphic_defaults)?;
         }
         if *extension {
             self.implementations
@@ -539,6 +575,7 @@ impl Cx<'_> {
         for (slot, (param, t)) in params.iter().zip(args).enumerate() {
             let p = &param.pattern;
             self.pattern(p, t)?;
+            self.check_binding_coverage(p, t);
             if let P::Name(n) = &p.kind {
                 let param = self.parameter_effect(id, slot);
                 self.scope().values.get_mut(n).unwrap().effect = Some(param);
@@ -569,7 +606,7 @@ impl Cx<'_> {
     pub(super) fn stmts(&mut self, body: &Block) -> Result<Y> {
         for st in body {
             if matches!(st.kind, S::Fn { .. }) {
-                self.pre_fn(st)?;
+                self.pre_fn(st, true)?;
             }
         }
         let mut res = atom("Unit");
@@ -594,6 +631,9 @@ impl Cx<'_> {
                     self.find(name)
                 })
                 .unwrap();
+                if let Some(deferred) = b.effect.and_then(|id| self.deferred.get_mut(&id)) {
+                    deferred.awaiting_declaration = false;
+                }
                 self.ready(b.effect)?;
             }
             S::Part(n, e) => {
@@ -634,23 +674,28 @@ impl Cx<'_> {
                     self.unify(a.span, &req, &ty)?;
                 }
                 let mut names = vec![];
-                declared(p, &mut names);
+                p.visit_bindings(false, &mut |name, computed| {
+                    names.push((name.to_owned(), computed))
+                });
                 let mut previous = Map::new();
                 if top {
-                    for n in &names {
+                    for (n, _) in &names {
                         if let Some(v) = self.scope().values.remove(n) {
                             previous.insert(n.clone(), v.ty);
                         }
                     }
                 }
                 self.pattern(p, &ty)?;
+                if matches!(&st.kind, S::Let(..)) {
+                    self.check_binding_coverage(p, &ty);
+                }
                 for (n, placeholder) in previous {
                     let value = self.find(&n).unwrap();
                     self.unify(s, &placeholder, &value.ty)?;
                 }
                 let effect = self.origin(e);
                 let safe = effect.is_none_or(|id| !self.effects[id].capture);
-                for n in names {
+                for (n, computed) in names {
                     let mut b = self.scope().values.remove(&n).unwrap();
                     if matches!(p.kind, P::Name(_)) {
                         b.intrinsic = intrinsic.clone();
@@ -658,11 +703,12 @@ impl Cx<'_> {
                         b.matcher = matches!(e.kind, E::Match(None, _))
                             || matches!(&e.kind,E::Name(n) if self.find(n).is_some_and(|b|b.matcher));
                     }
-                    if syntactic(e)
+                    if !computed
+                        && syntactic(e)
                         && safe
                         && !matches!(&e.kind,E::Name(n) if self.find(n).is_some_and(|b|b.mutable))
                     {
-                        self.generalize(&mut b, None)?;
+                        self.generalize(&mut b, None, &[])?;
                     }
                     self.scope().values.insert(n, b);
                 }

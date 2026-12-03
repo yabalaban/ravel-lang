@@ -13,7 +13,7 @@ export fn set(_ xs: Iterable<Hashable>) {
 
 export extension fn iter(self: Set<_>) {
     let pull = storage_cursor(self.entries, Some, None)
-    () => match pull() { Some((key, _)) => Some(key); None => None; }
+    { () => match pull() { Some((key, _)) => Some(key); None => None; } }
 }
 export extension fn len(self: Set<_>) { storage_len(self.entries) }
 export extension fn contains(self: Set<_>, _ value) { value in self.entries }

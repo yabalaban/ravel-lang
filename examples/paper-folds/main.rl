@@ -7,6 +7,7 @@ let instruction = match {
     point(p) => Mark(p.x, p.y);
     vertical(k) => FoldX(k);
     horizontal(k) => FoldY(k);
+    _ => fail("expected a point or fold instruction");
 }
 
 fn reflect(_ n: Int, _ crease: Int) {
@@ -19,8 +20,8 @@ var counts: List<Int> = []
 for line in lines {
     match instruction(line) {
         Mark(x, y) => { dots.add((x, y)); continue };
-        FoldX(k) => dots = dots.map { (x, y) => (reflect(x, k), y) }.to_set();
-        FoldY(k) => dots = dots.map { (x, y) => (x, reflect(y, k)) }.to_set();
+        FoldX(k) => dots = dots.map { ((x, y)) => (reflect(x, k), y) }.to_set();
+        FoldY(k) => dots = dots.map { ((x, y)) => (x, reflect(y, k)) }.to_set();
     }
     counts.push(dots.len())
 }

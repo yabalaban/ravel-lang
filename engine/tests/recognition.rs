@@ -178,7 +178,7 @@ import { number } from "./numbers.rl"
 type Pattern<T> = Local(T)
 let local: Pattern<Int> = Local(9)
 syntax row { item=text_pattern => pattern { sep(",") { item }; }; }
-part 1 = ("01,2".parse { row { number } }, match "03" { number(v) => v; }, local)
+part 1 = ("01,2".parse { row { number } }, match "03" { number(v) => v; _ => -1; }, local)
 "#
             .into(),
         ),
@@ -319,7 +319,7 @@ fn source_pattern_driver_composes_with_lexical_rules() {
     let source = r#"import { arrow } from "std/syntax/pattern.rl"
 let sum = pattern { n=int ":" v=arrow => n + v; }
 part 1 = "05:→".parse { sum }
-part 2 = match "→" { arrow(v) => v; }
+part 2 = match "→" { arrow(v) => v; _ => -1; }
 part 3 = "x→→".scan { arrow }"#;
     let additions = r#"
 fn read_arrow(_ input:PatternInput, _ start:Int, _ end:Int) {
@@ -350,7 +350,7 @@ fn source_pattern_driver_must_respect_scalar_boundaries() {
 part 1 = "→".parse { middle }"#;
     let (sources, library) = parser_fixture(
         source,
-        "\nexport let middle = Pattern { run: (input, start, end) => (start + 1, 7) }",
+        "\nexport let middle = Pattern { run: { (input, start, end) => (start + 1, 7) } }",
     );
     let program = compile_bundle("main.rl", &sources, &library).unwrap();
     let error = run(&program, &Files::new()).unwrap_err();

@@ -30,7 +30,7 @@ struct Frame {
     parent: Option<Env>,
     names: RefCell<BTreeMap<String, Binding>>,
     methods: RefCell<BTreeMap<String, Value>>,
-    types: RefCell<BTreeMap<String, (String, Vec<String>)>>,
+    types: RefCell<BTreeMap<String, String>>,
 }
 #[derive(Clone)]
 struct Binding {
@@ -84,7 +84,7 @@ impl Env {
         }
         b
     }
-    fn ty(&self, name: &str) -> Option<(String, Vec<String>)> {
+    fn ty(&self, name: &str) -> Option<String> {
         self.0
             .types
             .borrow()
@@ -106,61 +106,24 @@ impl Env {
         }
         self.0.parent.as_ref()?.method(name)
     }
-    fn import(&self, name: &str, source: &Self) {
-        for (key, binding) in source.0.names.borrow().iter() {
-            if crate::syntax::syntax_helper(key, name) {
-                self.0
-                    .names
-                    .borrow_mut()
-                    .insert(key.clone(), binding.clone());
-            }
+    fn import_checked(&self, names: &crate::RuntimeNames, source: &Self) {
+        self.0.types.borrow_mut().extend(names.types.clone());
+        let mut values = self.0.names.borrow_mut();
+        for name in &names.values {
+            values.insert(name.clone(), source.lookup(name).expect("checked value binding"));
         }
-        for (method, value) in source
-            .0
-            .methods
-            .borrow()
-            .iter()
-            .filter(|(method, _)| crate::overloads::member_of(method, name))
-        {
-            self.0
-                .methods
-                .borrow_mut()
-                .insert(method.clone(), value.clone());
-        }
-        if let Some((id, _)) = source.ty(name) {
-            for (method, binding) in source.0.methods.borrow().iter() {
-                if crate::overloads::belongs_to(method, &id) {
-                    self.0
-                        .methods
-                        .borrow_mut()
-                        .insert(method.clone(), binding.clone());
-                }
-            }
-        }
-        self.import_type(name, source);
-        self.import_value(name, source);
-    }
-    fn import_type(&self, name: &str, source: &Self) {
-        if let Some((id, ctors)) = source.ty(name) {
-            self.0
-                .types
-                .borrow_mut()
-                .insert(name.to_owned(), (id, ctors.clone()));
-            for ctor in ctors {
-                self.import_value(&ctor, source);
-            }
+        let mut methods = self.0.methods.borrow_mut();
+        for name in &names.methods {
+            methods.insert(name.clone(), source.method(name).expect("checked method binding"));
         }
     }
-    fn import_value(&self, name: &str, source: &Self) {
-        if let Some(binding) = source.lookup(name) {
-            self.0.names.borrow_mut().insert(name.to_owned(), binding);
-        }
-    }
+
 }
 
 #[derive(Clone)]
 pub struct Function {
     body: FunctionBody,
+    defaults: RefCell<BTreeMap<usize, Value>>,
     env: Env,
     path: String,
 }
@@ -229,6 +192,12 @@ pub struct StorageCursor {
     some: Value,
     none: Value,
 }
+pub struct BoundMethod {
+    receiver: Value,
+    function: Value,
+    plan: Option<Vec<crate::ArgumentSource>>,
+}
+
 #[derive(Clone)]
 pub enum Value {
     Uninitialized,
@@ -246,7 +215,7 @@ pub enum Value {
     Ctor(String, String, usize),
     Primitive(String),
     Cursor(Rc<StorageCursor>),
-    Method(Rc<Value>, Rc<Value>),
+    Method(Rc<BoundMethod>),
     Mutator(Rc<places::BoundMutation>),
 }
 pub enum Signal {
@@ -276,7 +245,6 @@ pub struct Context<'a> {
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<Observer<'a>>,
     modules: BTreeMap<String, Env>,
-    private_records: BTreeMap<String, String>,
     parts: Vec<Json>,
 }
 pub fn run(program: &Program, resources: &BTreeMap<String, String>) -> Result<Json, Diagnostic> {
@@ -308,25 +276,6 @@ fn run_inner<'a>(
         path: program.entry.clone(),
         resource,
         modules: BTreeMap::new(),
-        private_records: program
-            .modules
-            .iter()
-            .flat_map(|(path, module)| {
-                module.body.iter().filter_map(move |stmt| {
-                    let kind = if let S::Export(inner) = &stmt.kind {
-                        &inner.kind
-                    } else {
-                        &stmt.kind
-                    };
-                    match kind {
-                        S::Type(name, _, TypeDef::OpaqueRecord(_)) => {
-                            Some((format!("{path}::{name}"), path.clone()))
-                        }
-                        _ => None,
-                    }
-                })
-            })
-            .collect(),
         parts: Vec::new(),
     };
     let mut exports = BTreeMap::new();
@@ -345,22 +294,9 @@ fn run_inner<'a>(
         ctx.modules.insert(path.clone(), env.clone());
         env.0.fixed.set(true);
         let published = Env::root(&heap);
-        for import in &module.imports {
-            let target = crate::resolve(path, &import.kind.path)
-                .map_err(|msg| ctx.error(import.span, "module", msg))?;
-            let source = exports.get(&target).ok_or_else(|| {
-                ctx.error(
-                    import.span,
-                    "module",
-                    format!("uninitialized module {target}"),
-                )
-            })?;
-            for name in &import.kind.names {
-                env.import(name, source);
-                if import.kind.exported {
-                    published.import(name, source);
-                }
-            }
+        let layout = &program.layouts[path];
+        for (target, names) in &layout.imports {
+            env.import_checked(names, &exports[target]);
         }
         if let Err(signal) = ctx.block(&module.body, &env) {
             return match signal {
@@ -370,46 +306,16 @@ fn run_inner<'a>(
             };
         }
         published.0.prelude_exports.set(path == crate::PRELUDE_PATH);
-        for stmt in &module.body {
-            if let S::Export(inner) = &stmt.kind {
-                match &inner.kind {
-                    S::Type(name, ..) => published.import_type(name, &env),
-                    S::Fn {
-                        name,
-                        extension: true,
-                        ..
-                    } => {
-                        if let Some(f) = env.method(name) {
-                            published.0.methods.borrow_mut().insert(name.clone(), f);
-                        }
-                    }
-                    S::Fn { name, .. } => published.import_value(name, &env),
-                    S::Let(pat, ..) => {
-                        for name in pattern_names(pat) {
-                            published.import_value(&name, &env)
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        published.import_checked(&layout.exports, &env);
         exports.insert(path.clone(), published);
     }
     Ok(json!({"parts":ctx.parts}))
 }
 
 fn pattern_names(pat: &Pat) -> Vec<String> {
-    match &pat.kind {
-        P::Name(s) => vec![s.clone()],
-        P::Record(names) => names.clone(),
-        P::Apply(_, ps) | P::Tuple(ps) => ps.iter().flat_map(pattern_names).collect(),
-        P::List(ps, rest) => ps
-            .iter()
-            .flat_map(pattern_names)
-            .chain(rest.iter().flat_map(|p| pattern_names(p)))
-            .collect(),
-        _ => vec![],
-    }
+    let mut names = Vec::new();
+    pat.visit_bindings(false, &mut |name, _| names.push(name.to_owned()));
+    names
 }
 
 impl<'a> Context<'a> {
@@ -426,6 +332,7 @@ impl<'a> Context<'a> {
     fn function(&self, body: FunctionBody, env: &Env) -> Value {
         Value::Fn(Rc::new(Function {
             body,
+            defaults: RefCell::new(BTreeMap::new()),
             env: env.capture(),
             path: self.path.clone(),
         }))
@@ -447,19 +354,12 @@ impl<'a> Context<'a> {
         // A module's bindings have stable identities, even before their
         // initializers execute. In a local block only function names are hoisted.
         let module = env.0.fixed.get();
-        fn unexport(stmt: &Stmt) -> &S {
-            if let S::Export(inner) = &stmt.kind {
-                &inner.kind
-            } else {
-                &stmt.kind
-            }
-        }
-        let function_block = stmts.iter().any(|s| matches!(unexport(s), S::Fn { .. }));
+        let function_block = stmts.iter().any(|s| matches!(s.unexported().kind, S::Fn { .. }));
         if !function_block && !module {
             return;
         }
         for stmt in stmts {
-            match unexport(stmt) {
+            match &stmt.unexported().kind {
                 S::Fn {
                     name,
                     extension: false,
@@ -469,7 +369,6 @@ impl<'a> Context<'a> {
                 }
                 S::Type(name, _, def) => {
                     let id = format!("{}::{name}", self.path);
-                    let mut tags = Vec::new();
                     if let TypeDef::Variant(ctors) = def {
                         for (tag, args) in ctors {
                             let v = if args.is_empty() {
@@ -478,10 +377,9 @@ impl<'a> Context<'a> {
                                 Value::Ctor(id.clone(), tag.clone(), args.len())
                             };
                             env.bind(tag, v, false);
-                            tags.push(tag.clone());
                         }
                     }
-                    env.0.types.borrow_mut().insert(name.clone(), (id, tags));
+                    env.0.types.borrow_mut().insert(name.clone(), id);
                 }
                 _ => {}
             }
@@ -492,7 +390,7 @@ impl<'a> Context<'a> {
             env.snapshot().child()
         };
         for stmt in stmts {
-            match unexport(stmt) {
+            match &stmt.unexported().kind {
                 S::Let(p, ..) | S::Expect(p, _) => {
                     for n in pattern_names(p) {
                         let b = env.reserve(&n, false, module);
@@ -549,7 +447,31 @@ impl<'a> Context<'a> {
         self.observe(s, env)?;
         match &s.kind {
             S::Export(s) => return self.stmt(s, env),
-            S::Concept(..) | S::Type(..) | S::Fn { .. } => {}
+            S::Concept(..) | S::Type(..) => {}
+            S::Fn {
+                name,
+                params,
+                extension,
+                ..
+            } => {
+                if params.iter().any(|param| param.default.is_some()) {
+                    let function = if *extension {
+                        env.method(name)
+                    } else {
+                        env.get(name)
+                    };
+                    let Some(Value::Fn(function)) = function else {
+                        unreachable!("hoisted function")
+                    };
+                    let mut defaults = BTreeMap::new();
+                    for (slot, param) in params.iter().enumerate() {
+                        if let Some(default) = &param.default {
+                            defaults.insert(slot, self.eval(default, env)?);
+                        }
+                    }
+                    *function.defaults.borrow_mut() = defaults;
+                }
+            }
             S::Let(p, .., expr) | S::Expect(p, expr) => {
                 let v = self.eval(expr, env)?;
                 self.must_bind(p, &v, env)?;
@@ -780,10 +702,19 @@ impl<'a> Context<'a> {
             }
             Value::Primitive(name) => crate::builtins::invoke(self, &name, args, site),
             Value::Mutator(bound) => self.mutate_bound(&bound, args, site),
-            Value::Method(receiver, function) => {
-                let mut bound = vec![(*receiver).clone()];
-                bound.extend(args);
-                self.call((*function).clone(), bound, site)
+            Value::Method(method) => {
+                let mut bound = vec![method.receiver.clone()];
+                match &method.plan {
+                    Some(plan) => bound.extend(self.arrange_arguments(
+                        &method.function,
+                        &args,
+                        plan,
+                        1,
+                        site,
+                    )?),
+                    None => bound.extend(args),
+                }
+                self.call(method.function.clone(), bound, site)
             }
             Value::Fn(f) => {
                 let caller = std::mem::replace(&mut self.path, f.path.clone());
@@ -831,9 +762,7 @@ impl<'a> Context<'a> {
                     if n.contains("::") {
                         return n.clone();
                     }
-                    env.ty(n)
-                        .map(|(id, _)| id)
-                        .unwrap_or_else(|| format!("{}::{n}", self.path))
+                    env.ty(n).unwrap_or_else(|| format!("{}::{n}", self.path))
                 });
                 let id = id.and_then(|name| {
                     self.program
@@ -876,12 +805,19 @@ impl<'a> Context<'a> {
             }
             E::Call(f, args) => {
                 let f = match &f.kind {
-                    E::Field(receiver, name) => {
-                        self.field(receiver, name, Some(args), env, f.span)?
-                    }
+                    E::Field(receiver, name) => self.field(receiver, name, true, env, f.span)?,
                     _ => self.eval(f, env)?,
                 };
-                let args = self.eval_args(args, env)?;
+                let mut args = self.eval_args(args, env)?;
+                if let Some(order) = self
+                    .program
+                    .argument_orders
+                    .get(&self.path)
+                    .and_then(|orders| orders.get(&site[0]))
+                    .and_then(|orders| orders.get(&site[1]))
+                {
+                    args = self.arrange_arguments(&f, &args, order, 0, site)?;
+                }
                 self.call(f, args, site).map_err(|mut signal| {
                     if let Signal::Fault(diagnostic) = &mut signal {
                         if (e.generated || !self.path.starts_with("std/"))
@@ -898,7 +834,7 @@ impl<'a> Context<'a> {
                     signal
                 })?
             }
-            E::Field(base, n) => self.field(base, n, None, env, site)?,
+            E::Field(base, n) => self.field(base, n, false, env, site)?,
             E::Index(base, key, default) => {
                 let base = self.eval(base, env)?;
                 let k = self.eval(key, env)?;
@@ -944,6 +880,55 @@ impl<'a> Context<'a> {
     fn eval_many(&mut self, xs: &[Expr], env: &Env) -> EvalResult<Vec<Value>> {
         xs.iter().map(|x| self.eval(x, env)).collect()
     }
+    fn arrange_arguments(
+        &self,
+        function: &Value,
+        args: &[Value],
+        plan: &[crate::ArgumentSource],
+        offset: usize,
+        site: Range,
+    ) -> EvalResult<Vec<Value>> {
+        plan.iter()
+            .map(|source| match source {
+                crate::ArgumentSource::Direct(index) => Ok(args[*index].clone()),
+                crate::ArgumentSource::TupleItem(index, item) => {
+                    let Value::Tuple(items) = &args[*index] else {
+                        unreachable!("checked tuple argument");
+                    };
+                    Ok(items[*item].clone())
+                }
+                crate::ArgumentSource::RecordField(index, field) => {
+                    let Value::Record(_, fields) = &args[*index] else {
+                        unreachable!("checked record argument");
+                    };
+                    Ok(fields[field].clone())
+                }
+                crate::ArgumentSource::Default(slot) => {
+                    self.default_argument(function, *slot + offset, site)
+                }
+            })
+            .collect()
+    }
+
+    fn default_argument(&self, function: &Value, slot: usize, site: Range) -> EvalResult<Value> {
+        let (callee, slot) = match function {
+            Value::Method(method) => (&method.function, slot + 1),
+            _ => (function, slot),
+        };
+        let Value::Fn(callee) = callee else {
+            unreachable!("checked function default")
+        };
+        let value = callee.defaults.borrow().get(&slot).cloned();
+        value.ok_or_else(|| {
+            self.error(
+                site,
+                "requirement",
+                "function default used before its declaration initialized",
+            )
+            .into()
+        })
+    }
+
     fn eval_args(&mut self, xs: &[Arg], env: &Env) -> EvalResult<Vec<Value>> {
         xs.iter().map(|(_, x)| self.eval(x, env)).collect()
     }

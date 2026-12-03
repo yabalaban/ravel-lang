@@ -21,4 +21,4 @@ let moves = match {
 let at_exit = match { (pos, _) => pos == exit; }
 let routes = dijkstra((start, East), moves, goal: at_exit)
 part 1 = routes.cost
-part 2 = routes.states_on_any_best_path().count_distinct_by { (pos, _) => pos }
+part 2 = routes.states_on_any_best_path().count_distinct_by { ((pos, _)) => pos }

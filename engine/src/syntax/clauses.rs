@@ -68,6 +68,8 @@ fn positional(pattern: Pat) -> Param {
         pattern,
         annotation: None,
         label: None,
+        keyword_only: false,
+        default: None,
         readonly: false,
     }
 }
@@ -109,6 +111,7 @@ impl Parser {
             &format!("@syntax/{name}"),
             false,
             receiver.as_ref(),
+            &[],
             exported,
             body,
         )?;
@@ -186,6 +189,7 @@ impl Parser {
         owner: &str,
         repeated: bool,
         receiver: Option<&Pat>,
+        outer: &[Param],
         exported: bool,
         body: &mut Block,
     ) -> Result<Vec<Clause>> {
@@ -196,8 +200,12 @@ impl Parser {
         while !self.eat("}") {
             let start = self.start();
             let mut terms = Vec::new();
-            let mut params = Vec::new();
-            let mut names = BTreeSet::new();
+            let mut delimiters = Vec::new();
+            let mut params = outer.to_vec();
+            let mut names = outer.iter().filter_map(|param| match &param.pattern.kind {
+                P::Name(name) => Some(name.clone()),
+                _ => None,
+            }).collect::<BTreeSet<_>>();
             if let Some(pattern) = receiver {
                 let P::Name(binding) = &pattern.kind else {
                     unreachable!()
@@ -223,6 +231,15 @@ impl Parser {
                             "expected a single identifier or punctuation token",
                         ));
                     }
+                    match token.as_str() {
+                        "(" => delimiters.push(")"),
+                        "[" => delimiters.push("]"),
+                        "{" => delimiters.push("}"),
+                        ")" | "]" if delimiters.pop() != Some(token.as_str()) => {
+                            return Err(Error::new([start, self.end()], "unbalanced syntax clause delimiter"));
+                        }
+                        _ => {}
+                    }
                     Terminal::Token(token)
                 } else {
                     let local = self.start();
@@ -243,7 +260,7 @@ impl Parser {
                             ));
                         }
                         let nested = format!("{owner}/{}/rows", clauses.len());
-                        Terminal::Many(self.clause_list(&nested, true, None, exported, body)?)
+                        Terminal::Many(self.clause_list(&nested, true, None, &params, exported, body)?)
                     } else {
                         Terminal::Capture(capture)
                     };
@@ -279,6 +296,9 @@ impl Parser {
                     );
                 }
             }
+            if let Some(close) = delimiters.pop() {
+                return Err(Error::new([start, self.end()], format!("unbalanced syntax clause delimiter; expected {close:?}")));
+            }
             let prefix =
                 match terms.as_slice() {
                     [Terminal::Token(token), ..] => Some((false, token.clone())),
@@ -304,10 +324,12 @@ impl Parser {
             // sugar for that value at the call site, including its lexical
             // scope, polymorphism and source locations. Other forms call
             // their projection function in the declaration's lexical scope.
+            // Literal tokens add no parameters. A receiver or another live
+            // capture still needs the helper so its evaluation is preserved.
             let forwards_rules = match (terms.as_slice(), params.as_slice(), projection.as_slice())
             {
                 (
-                    [Terminal::Capture(Capture::PatternRules | Capture::ArmList)],
+                    [.., Terminal::Capture(Capture::PatternRules | Capture::ArmList)],
                     [param],
                     [Node {
                         kind: S::Expr(expr),
@@ -371,7 +393,8 @@ impl Parser {
                     .find(|c| !matches!(c.terms.first(), Some(Terminal::Token(_))))
             })
             .ok_or_else(|| self.error(format!("no matching clause for syntax {name}")))?;
-        let call = self.clause_projection(clause, start, head_end, receiver)?;
+        let arguments = receiver.into_iter().map(|expr| (ArgumentKind::Positional, expr)).collect();
+        let call = self.clause_projection(clause, start, head_end, arguments)?;
         self.need("}")?;
         Ok(call)
     }
@@ -381,9 +404,9 @@ impl Parser {
         clause: &Clause,
         start: usize,
         head_end: usize,
-        receiver: Option<Expr>,
+        mut args: Vec<Arg>,
     ) -> Result<E> {
-        let mut args: Vec<_> = receiver.into_iter().map(|r| (None, r)).collect();
+        let mut bindings = Vec::new();
         for (i, term) in clause.terms.iter().enumerate() {
             let item = match term {
                 Terminal::Token(t) => {
@@ -414,21 +437,40 @@ impl Parser {
                 }
                 Terminal::Capture(Capture::PatternRules) => self.capture_pattern_rules()?,
                 Terminal::Capture(Capture::ArmList) => self.capture_arm_list()?,
-                Terminal::Many(rows) => self.repeated_rows(rows)?,
+                Terminal::Many(rows) => {
+                    for (index, (_, expr)) in args.iter_mut().enumerate() {
+                        let span = expr.span;
+                        let name = format!("@capture/{start}/{index}");
+                        let reference = Node::new(span[0], span[1], E::Name(name.clone()));
+                        let value = std::mem::replace(expr, reference);
+                        let pattern = Node::new(span[0], span[1], P::Name(name));
+                        bindings.push(super::lowering::statement(span, S::Let(pattern, None, value)));
+                    }
+                    self.repeated_rows(rows, &args)?
+                }
                 Terminal::Capture(Capture::Rows) => unreachable!("row capture carries its clauses"),
                 Terminal::Capture(Capture::Place) => {
                     let place = self.capture_expr(clause.terms.get(i + 1))?;
                     Self::capture_place(place)?
                 }
             };
-            args.push((None, item));
+            args.push((ArgumentKind::Positional, item));
             self.lines();
         }
         match &clause.helper {
-            Some(helper) => Ok(E::Call(
-                Box::new(Node::new(start, head_end, E::Name(helper.clone()))),
-                args,
-            )),
+            Some(helper) => {
+                let call = E::Call(
+                    Box::new(Node::new(start, head_end, E::Name(helper.clone()))),
+                    args,
+                );
+                if bindings.is_empty() {
+                    Ok(call)
+                } else {
+                    let span = [start, self.end()];
+                    bindings.push(super::lowering::statement(span, S::Expr(Node::new(span[0], span[1], call))));
+                    Ok(E::Block(bindings))
+                }
+            }
             None => {
                 let (_, rules) = args.pop().expect("direct form has a single rule list");
                 Ok(rules.kind)
@@ -436,7 +478,7 @@ impl Parser {
         }
     }
 
-    fn repeated_rows(&mut self, clauses: &[Clause]) -> Result<Expr> {
+    fn repeated_rows(&mut self, clauses: &[Clause], outer: &[Arg]) -> Result<Expr> {
         let start = self.start();
         let mut items = vec![];
         while self.word() != "}" {
@@ -446,8 +488,15 @@ impl Parser {
             });
             let clause = leading
                 .or_else(|| self.delimited_row(clauses))
-                .ok_or_else(|| self.error("expected a matching repeated clause"))?;
-            let projection = self.clause_projection(clause, row, row, None)?;
+                .ok_or_else(|| {
+                    let expected = clauses.iter().filter_map(|clause| match clause.terms.as_slice() {
+                        [Terminal::Token(token), ..] => Some(format!("{token:?}")),
+                        [Terminal::Capture(Capture::Expr), Terminal::Token(token), ..] => Some(format!("expression followed by {token:?}")),
+                        _ => None,
+                    }).collect::<Vec<_>>().join(" or ");
+                    self.error(format!("expected repeated clause starting with {expected}"))
+                })?;
+            let projection = self.clause_projection(clause, row, row, outer.to_vec())?;
             items.push(Node::new(row, self.end(), projection));
         }
         Ok(Node {
@@ -575,7 +624,11 @@ impl Parser {
             // A statement body has its own return target.
             expr(E::Call(Box::new(expr(E::Lambda(vec![], body))), vec![]))
         };
-        let matched = Arm(pat, stmt(invoke(success, vec![(None, payload)])), guard);
+        let matched = Arm(
+            pat,
+            stmt(invoke(success, vec![(ArgumentKind::Positional, payload)])),
+            guard,
+        );
         let fallback = Arm(
             Node::new(start, end, P::Wildcard),
             stmt(invoke(miss, vec![])),

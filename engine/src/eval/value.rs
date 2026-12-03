@@ -117,7 +117,7 @@ impl PartialEq for Value {
             (Fn(x), Fn(y)) => Rc::ptr_eq(x, y),
             (Primitive(x), Primitive(y)) => x == y,
             (Ctor(i, t, x), Ctor(j, s, y)) => i == j && t == s && x == y,
-            (Method(x, f), Method(y, g)) => Rc::ptr_eq(x, y) && Rc::ptr_eq(f, g),
+            (Method(x), Method(y)) => Rc::ptr_eq(x, y),
             _ => false,
         }
     }

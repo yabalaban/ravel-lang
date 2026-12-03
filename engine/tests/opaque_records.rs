@@ -70,7 +70,7 @@ fn importing_a_concept_does_not_import_access_to_private_callable_fields() {
     let owner = r#"
 export type Token = opaque { reveal: fn() -> Int }
 export concept Readable { reveal() -> Int }
-export fn create() { Token { reveal: () => 3 } }
+export fn create() { Token { reveal: { () => 3 } } }
 "#;
     let client = r#"import { Readable, create } from "./vault.rl"
 fn access(_ value: Readable) { value.reveal() }

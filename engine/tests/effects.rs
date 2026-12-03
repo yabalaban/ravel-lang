@@ -16,7 +16,7 @@ let g = pattern { n=int => apply(transform,n); }
 part 1 = "2".parse { g }
 "#;
     assert_eq!(
-        run(&format!("let transform = x => x * 3\n{base}")).unwrap(),
+        run(&format!("let transform = {{ x => x * 3 }}\n{base}")).unwrap(),
         json!({"Int":"6"})
     );
     assert_eq!(
@@ -62,18 +62,18 @@ part 1 = "2".parse { g }
 }
 
 #[test]
-fn search_callback_contract_survives_aliases_and_higher_order_calls() {
+fn search_accepts_effectful_callbacks_through_aliases_and_higher_order_calls() {
     let source = r#"
 var touched = 0
-let moves = n => { touched += 1
+let moves = { n => touched += 1
     [edge(n+1,cost:1)]
 }
-let goal = n => n == 1
+let goal = { n => n == 1 }
 let search = dijkstra
 fn invoke(_ search,_ m,_ g) { search(0,m,g) }
 part 1 = invoke(search,moves,goal).cost
 "#;
-    assert_eq!(run(source).unwrap_err().code, "effect");
+    assert_eq!(run(source).unwrap(), json!({"Int":"1"}));
     assert_eq!(
         run("fn bfs(_ a,_ b) { a+b }\npart 1=bfs(2,3)").unwrap(),
         json!({"Int":"5"})
@@ -95,7 +95,7 @@ fn a_callable_record_field_can_shadow_an_extension_in_a_generic_helper() {
     let code = r#"
 fn read(_ r) { r.len() }
 var calls = 0
-let descriptor = { len: () => { calls += 1
+let descriptor = { len: { () => calls += 1
     calls } }
 let number = pattern { int => read(descriptor); }
 part 1 = "1".parse { number }

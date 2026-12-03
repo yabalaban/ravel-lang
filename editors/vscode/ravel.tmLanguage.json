@@ -130,7 +130,7 @@
     },
     {
       "name": "variable.parameter.ravel",
-      "match": "\\b[a-z_][A-Za-z0-9_]*(?=[ \\t]*:)"
+      "match": "\\$[0-9]+\\b|\\b[a-z_][A-Za-z0-9_]*(?=[ \\t]*:)"
     },
     {
       "name": "entity.name.type.ravel",

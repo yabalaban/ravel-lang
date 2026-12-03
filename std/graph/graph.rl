@@ -30,7 +30,7 @@ fn build_graph(_ directed, _ populate) {
 }
 
 fn from_rows(_ rows, _ directed) {
-    build_graph(directed, (vertex, link) => {
+    build_graph(directed, { (vertex, link) =>
         for (a, target) in rows {
             match target { Some(b) => link(a, b); None => vertex(a); }
         }
@@ -38,7 +38,7 @@ fn from_rows(_ rows, _ directed) {
 }
 
 fn from_edges(_ vertices: Iterable<_>, _ edges: Iterable<_>, _ directed) {
-    build_graph(directed, (vertex, link) => {
+    build_graph(directed, { (vertex, link) =>
         for v in vertices { vertex(v) }
         for (a, b) in edges { link(a, b) }
     })

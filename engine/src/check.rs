@@ -5,6 +5,7 @@ use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use std::fmt;
 mod aliases;
 mod concepts;
+mod coverage;
 use concepts::{Concept, Operation};
 mod effects;
 use effects::{CallbackContract, Effect, Invocation};
@@ -88,7 +89,7 @@ enum Check {
     Iter(Id),
     StorageIter,
     Contains(Id),
-    Index(bool, Id),
+    Index(bool, Id, Option<usize>),
     Field(String),
     WritableField(String),
     Member(String, Box<Binding>),
@@ -117,11 +118,25 @@ struct Binding {
     owner: Option<Id>,
     effect: Option<Id>,
     labels: Option<Vec<Option<String>>>,
+    keyword_only: Vec<bool>,
+    defaults: Vec<Option<(Range, Option<Id>)>>,
     matcher: bool,
     method_target: Option<(String, String)>,
     intrinsic: Option<String>,
 }
 impl Binding {
+    fn bind_receiver(&mut self) {
+        if let Some(labels) = self.labels.as_mut() {
+            labels.remove(0);
+        }
+        if !self.keyword_only.is_empty() {
+            self.keyword_only.remove(0);
+        }
+        if !self.defaults.is_empty() {
+            self.defaults.remove(0);
+        }
+    }
+
     fn new(ty: Y) -> Self {
         Self {
             ty,
@@ -131,6 +146,8 @@ impl Binding {
             owner: None,
             effect: None,
             labels: None,
+            keyword_only: vec![],
+            defaults: vec![],
             matcher: false,
             method_target: None,
             intrinsic: None,
@@ -156,21 +173,33 @@ struct Decl {
     variants: Map<String, Vec<Y>>,
 }
 
+struct DeferredFunction {
+    statement: Stmt,
+    depth: usize,
+    enclosing_effect: Option<Id>,
+    awaiting_declaration: bool,
+    enclosing_return: Option<Y>,
+    enclosing_loops: usize,
+}
+
 struct Cx<'a> {
     witnesses: crate::Witnesses,
     witness_effects: Map<String, Id>,
     rigid: Map<Id, Vec<Req>>,
     implementations: Map<(String, String), Binding>,
     method_sites: crate::MethodSites,
-    deferred: Map<Id, (Stmt, usize)>,
+    argument_orders: crate::ArgumentOrders,
+    deferred: Map<Id, DeferredFunction>,
     p: &'a Program,
     path: String,
     scopes: Vec<Scope>,
     exports: Map<String, Scope>,
+    layouts: Map<String, crate::ModuleLayout>,
     decls: Map<String, Decl>,
     vars: Vec<Option<Y>>,
     pending: Vec<Req>,
     empty: Vec<(Y, String, Range)>,
+    coverage: Vec<coverage::Coverage>,
     entries: Vec<Invocation>,
     record_fields: Set<String>,
     index_types: Map<(String, Range), Vec<Y>>,
@@ -184,22 +213,32 @@ struct Cx<'a> {
 }
 pub(crate) fn check(
     program: &Program,
-) -> Result<(crate::MethodSites, crate::Witnesses, crate::TypeAliases)> {
+) -> Result<(
+    crate::MethodSites,
+    crate::ArgumentOrders,
+    crate::Witnesses,
+    crate::TypeAliases,
+    Map<String, crate::ModuleLayout>,
+    Map<String, String>,
+)> {
     let mut cx = Cx {
         witnesses: Map::new(),
         witness_effects: Map::new(),
         rigid: Map::new(),
         implementations: Map::new(),
         method_sites: Map::new(),
+        argument_orders: Map::new(),
         deferred: Map::new(),
         p: program,
         path: String::new(),
         scopes: vec![],
         exports: Map::new(),
+        layouts: Map::new(),
         decls: Map::new(),
         vars: vec![],
         pending: vec![],
         empty: vec![],
+        coverage: vec![],
         entries: vec![],
         record_fields: Set::new(),
         index_types: Map::new(),
@@ -237,6 +276,10 @@ pub(crate) fn check(
         }
     }
     cx.verify_effects()?;
+    cx.verify_coverage()?;
+    let private_records = cx.decls.iter().filter_map(|(id, decl)| {
+        decl.field_owner.as_ref().map(|owner| (id.clone(), owner.clone()))
+    }).collect();
     let aliases = cx
         .decls
         .into_iter()
@@ -252,7 +295,7 @@ pub(crate) fn check(
             })
         })
         .collect();
-    Ok((cx.method_sites, cx.witnesses, aliases))
+    Ok((cx.method_sites, cx.argument_orders, cx.witnesses, aliases, cx.layouts, private_records))
 }
 impl Cx<'_> {
     /// Compiler-produced values need a matching declaration somewhere in the

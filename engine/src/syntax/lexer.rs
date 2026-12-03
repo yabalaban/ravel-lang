@@ -5,6 +5,7 @@ use crate::ast::Range;
 pub(super) enum Kind {
     Name(String),
     Int(String),
+    Argument(usize),
     Text(String),
     Char(char),
     Symbol(&'static str),
@@ -59,6 +60,25 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token>> {
                     pos += 1;
                 }
                 Kind::Name(source[start..pos].to_owned())
+            }
+            '$' => {
+                while source.as_bytes().get(pos).is_some_and(u8::is_ascii_digit) {
+                    pos += 1;
+                }
+                let digits = &source[start + 1..pos];
+                if digits.len() > 1 && digits.starts_with('0') {
+                    return Err(Error::new(
+                        [start, pos],
+                        "closure argument must use canonical digits",
+                    ));
+                }
+                let index: u16 = digits.parse().map_err(|_| {
+                    Error::new(
+                        [start, pos],
+                        "expected a closure argument index from 0 to 65535",
+                    )
+                })?;
+                Kind::Argument(usize::from(index))
             }
             '0'..='9' => {
                 while let Some(b) = source.as_bytes().get(pos) {

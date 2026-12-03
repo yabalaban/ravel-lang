@@ -52,9 +52,15 @@ impl Cx<'_> {
         s
     }
     pub(super) fn unify(&mut self, span: Range, a: &Y, b: &Y) -> Result<()> {
+        self.unify_inner(span, a, b, true)
+    }
+
+    // Bottom compatibility is for a computation that may not produce a
+    // value. It must not flow through invariant positions in a value type.
+    fn unify_inner(&mut self, span: Range, a: &Y, b: &Y, bottom: bool) -> Result<()> {
         // A fixed result slot used by several branches may have seen only
         // diverging branches so far. A returning branch fixes its real type.
-        for (slot, other) in [(a, b), (b, a)] {
+        for (slot, other) in [(a, b), (b, a)].into_iter().filter(|_| bottom) {
             if let Y::Var(i) = slot {
                 let result = self.norm(other);
                 if self.norm(slot) == Y::Never && !matches!(result, Y::Never | Y::Var(_)) {
@@ -88,33 +94,60 @@ impl Cx<'_> {
                 }
                 self.vars[*v] = Some(x.clone());
             }
-            (Y::Never, _) | (_, Y::Never) => {}
+            (Y::Never, Y::Never) => {}
+            (Y::Never, _) | (_, Y::Never) if bottom => {}
             (Y::Fn(p, r, left), Y::Fn(q, s, right)) if p.len() == q.len() => {
                 left.merge(right);
-                self.unify(span, r, s)?;
+                self.unify_inner(span, r, s, false)?;
                 for (l, r) in p.iter().zip(q) {
-                    self.unify(span, l, r)?;
+                    self.unify_inner(span, l, r, false)?;
                 }
+            }
+            (Y::Fn(p, _, _), Y::Fn(q, _, _)) => {
+                return Err(self.error(span, "type", format!(
+                    "function arity mismatch: expected {} parameter(s), found {}", p.len(), q.len()
+                )));
             }
             (Y::Tuple(p), Y::Tuple(q)) if p.len() == q.len() => {
                 for (l, r) in p.iter().zip(q) {
-                    self.unify(span, l, r)?;
+                    self.unify_inner(span, l, r, false)?;
                 }
             }
             (Y::Named(n, p), Y::Named(m, q)) if n == m && p.len() == q.len() => {
                 for (l, r) in p.iter().zip(q) {
-                    self.unify(span, l, r)?;
+                    self.unify_inner(span, l, r, false)?;
                 }
             }
             (Y::Record(p), Y::Record(q)) if p.keys().eq(q.keys()) => {
                 for (k, t) in p {
-                    self.unify(span, t, &q[k])?;
+                    self.unify_inner(span, t, &q[k], false)?;
                 }
             }
             _ => return Err(self.error(span, "type", format!("expected {a}, found {b}"))),
         }
         Ok(())
     }
+    pub(super) fn join_branches(&mut self, span: Range, left: &Y, right: &Y) -> Result<Y> {
+        let a = self.norm(left);
+        let b = self.norm(right);
+        match (&a, &b) {
+            (Y::Never, _) => Ok(b),
+            (_, Y::Never) => Ok(a),
+            (Y::Fn(p, r, contract), Y::Fn(q, s, other)) if p.len() == q.len() => {
+                for (x, y) in p.iter().zip(q) {
+                    self.unify_inner(span, x, y, false)?;
+                }
+                let output = self.join_branches(span, r, s)?;
+                contract.merge(other);
+                Ok(Y::Fn(p.clone(), Box::new(output), contract.clone()))
+            }
+            _ => {
+                self.unify(span, left, right)?;
+                Ok(self.norm(left))
+            }
+        }
+    }
+
     pub(super) fn require(&mut self, s: Range, k: Check, args: Vec<Y>) {
         self.pending.push(Req {
             access: self.path.clone(),
@@ -137,7 +170,12 @@ impl Cx<'_> {
         }
         ty
     }
-    pub(super) fn generalize(&mut self, b: &mut Binding, exclude: Option<&str>) -> Result<()> {
+    pub(super) fn generalize(
+        &mut self,
+        b: &mut Binding,
+        exclude: Option<&str>,
+        retained: &[Y],
+    ) -> Result<()> {
         self.solve()?;
         let mut vars = self.free(&b.ty);
         vars.extend(
@@ -146,7 +184,10 @@ impl Cx<'_> {
                 .flat_map(|r| &r.args)
                 .flat_map(|t| self.free(t)),
         );
-        let mut env = Set::new();
+        let mut env = retained
+            .iter()
+            .flat_map(|ty| self.free(ty))
+            .collect::<Set<_>>();
         for (i, s) in self.scopes.iter().enumerate() {
             for (n, v) in s.values.iter().chain(s.methods.iter()) {
                 if i + 1 == self.scopes.len() && exclude == Some(n.as_str()) {
@@ -569,8 +610,27 @@ impl Cx<'_> {
                     false
                 }
             }
+            Check::Index(false, _, index) if matches!(t, Y::Tuple(_)) => {
+                let Y::Tuple(items) = t else { unreachable!() };
+                let index = index.ok_or_else(|| {
+                    self.error(
+                        s,
+                        "type",
+                        "tuple index must be a nonnegative integer literal",
+                    )
+                })?;
+                let item = items.get(index).ok_or_else(|| {
+                    self.error(
+                        s,
+                        "type",
+                        format!("tuple index {index} outside 0..{}", items.len()),
+                    )
+                })?;
+                self.unify(s, &r.args[2], item)?;
+                true
+            }
             Check::Index(..) | Check::WritableIndex(_) => {
-                let defaulted = matches!(r.kind, Check::Index(true, _));
+                let defaulted = matches!(r.kind, Check::Index(true, ..));
                 let writable = matches!(r.kind, Check::WritableIndex(_));
                 let v = match name {
                     "OrderedMap" => Some((args[0].clone(), args[1].clone())),

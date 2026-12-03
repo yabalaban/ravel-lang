@@ -74,5 +74,5 @@ export extension fn rank(self: Iterable<_>, _ ordering) {
 
 export extension fn sort(self: Iterable<_>, key, first: Int) { ordered(self, order { ascending key }, Some(first)) }
 export extension fn sort(self: Iterable<_>, key) { ordered(self, order { ascending key }, None) }
-export extension fn sort(self: Iterable<_>, first: Int) { ordered(self, order { ascending x => x }, Some(first)) }
-export extension fn sort(self: Iterable<_>) { ordered(self, order { ascending x => x }, None) }
+export extension fn sort(self: Iterable<_>, first: Int) { ordered(self, order { ascending { x => x } }, Some(first)) }
+export extension fn sort(self: Iterable<_>) { ordered(self, order { ascending { x => x } }, None) }

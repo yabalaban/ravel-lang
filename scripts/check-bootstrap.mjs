@@ -38,7 +38,7 @@ assert.deepEqual(await step({mode:'continue', after:secondHit.index}), {parts:[{
 assert.equal((await debug(compiler, entry, 'part 1 = missing', prelude)).error.phase, 'compile');
 assert.deepEqual(await debug(compiler, entry, '', prelude), {parts:[]});
 const calls = {
-    'main.rl': 'import { twice } from "./math.rl"\nlet repeat = x => twice(x) + twice(x)\npart 1 = repeat(3)',
+    'main.rl': 'import { twice } from "./math.rl"\nlet repeat = { x => twice(x) + twice(x) }\npart 1 = repeat(3)',
     'math.rl': 'export fn twice(_ x) {\n  x + x\n}',
 };
 const breaks = [

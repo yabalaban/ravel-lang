@@ -1,7 +1,7 @@
 //! Standard-library extensions may omit canonical parameters by defining
 //! additional source bodies. Selectors are internal method names; '/' cannot
 //! appear in a Ravel identifier.
-use crate::ast::{Arg, Module, Param, Range, Ty, TypeDef, P, S, T};
+use crate::ast::{Arg, ArgumentKind, Module, Param, Range, Ty, TypeDef, P, S, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn selector(name: &str, labels: &[&str]) -> String {
@@ -14,13 +14,24 @@ pub(crate) fn selector(name: &str, labels: &[&str]) -> String {
 }
 
 pub(crate) fn call_selector(name: &str, arity: usize, args: &[Arg]) -> Option<String> {
-    if args.len() >= arity {
+    if args
+        .iter()
+        .any(|(kind, _)| matches!(kind, ArgumentKind::Unpack))
+    {
         return None;
     }
-    let selected = args
-        .iter()
-        .map(|(label, _)| label.as_deref().unwrap_or("_"))
-        .collect::<Vec<_>>();
+    reduced_selector(name, arity, args.iter().map(|(kind, _)| kind.label()))
+}
+
+pub(crate) fn reduced_selector<'a>(
+    name: &str,
+    arity: usize,
+    labels: impl ExactSizeIterator<Item = Option<&'a str>>,
+) -> Option<String> {
+    if labels.len() >= arity {
+        return None;
+    }
+    let selected = labels.map(|label| label.unwrap_or("_")).collect::<Vec<_>>();
     Some(selector(name, &selected))
 }
 
@@ -267,7 +278,9 @@ export extension fn demo(self: List<Int>) { 3 }
             .iter()
             .map(|arg| {
                 (
-                    arg.map(str::to_string),
+                    arg.map_or(ArgumentKind::Positional, |label| {
+                        ArgumentKind::Named(label.into())
+                    }),
                     crate::ast::Node::new(0, 1, crate::ast::E::Lit(crate::ast::Lit::Unit)),
                 )
             })

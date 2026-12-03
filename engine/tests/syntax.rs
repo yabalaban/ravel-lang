@@ -10,7 +10,7 @@ fn expression(source: &str) -> E {
 
 #[test]
 fn line_continuations_and_statement_terminators() {
-    let module = parse("let xs = [1,\n2]\nxs\n .map(x =>\n x +\n 1);\nxs").unwrap();
+    let module = parse("let xs = [1,\n2]\nxs\n .map({ x =>\n x +\n 1 });\nxs").unwrap();
     assert!(
         matches!(&module.body[..], [_, s, t] if matches!(s.kind,S::Discard(_)) && matches!(t.kind,S::Expr(_)))
     );
@@ -33,11 +33,11 @@ fn clause_terminators_belong_to_the_arm() {
 
 #[test]
 fn lambda_arity_and_trailing_tuple_pattern() {
-    let E::Lambda(params, _) = expression("(a,b) => a") else {
+    let E::Lambda(params, _) = expression("{ (a,b) => a }") else {
         panic!()
     };
     assert_eq!(params.len(), 2);
-    let E::Call(_, args) = expression("xs.map { (a,b) => a }") else {
+    let E::Call(_, args) = expression("xs.map { ((a,b)) => a }") else {
         panic!()
     };
     let E::Lambda(params, _) = &args[0].1.kind else {
@@ -45,7 +45,7 @@ fn lambda_arity_and_trailing_tuple_pattern() {
     };
     assert_eq!(params.len(), 1);
     assert!(matches!(params[0].pattern.kind, P::Tuple(_)));
-    assert!(parse("if enabled { x => x }").is_ok());
+    assert!(parse("if enabled { { x => x } }").is_ok());
 }
 
 #[test]
@@ -96,4 +96,15 @@ fn ordinary_while_and_match_keep_their_checked_image_shapes() {
     let encoded = to_value(&arms[0]).unwrap();
     assert_eq!(encoded.as_array().unwrap().len(), 2);
     assert!(from_value::<Arm>(encoded).unwrap().2.is_none());
+}
+
+#[test]
+fn shorthand_is_local_to_implicit_closures() {
+    for text in ["$0", "{ (a) => $0 }", "{ $01 }", "a => a"] {
+        assert!(parse(text).is_err(), "{text}");
+    }
+    let E::Lambda(params, _) = expression("{ $2 }") else {
+        panic!()
+    };
+    assert_eq!(params.len(), 3);
 }

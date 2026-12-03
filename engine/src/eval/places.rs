@@ -35,6 +35,7 @@ impl<'a> Context<'a> {
         Ok(match base {
             Value::OrderedMap(m) => m.get(key).cloned(),
             Value::Array(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
+            Value::Tuple(xs) => Some(xs[self.index(key, xs.len(), site)?].clone()),
             base => {
                 let (s, _) = base.as_text().ok_or_else(|| {
                     self.error(site, "type", "value does not support subscripting")
@@ -302,7 +303,7 @@ impl<'a> Context<'a> {
         let Value::Record(id, fs) = value else {
             return None;
         };
-        let owner = id.as_ref().and_then(|id| self.private_records.get(id));
+        let owner = id.as_ref().and_then(|id| self.program.private_records.get(id));
         owner.is_none_or(|owner| *owner == self.path).then_some(fs)
     }
     pub(super) fn checked_method(
@@ -312,35 +313,36 @@ impl<'a> Context<'a> {
         method: &str,
         site: Range,
     ) -> EvalResult<Value> {
-        if let Some(fields) = self.visible_fields(&value) {
-            if let Some(f) = fields.get(method) {
-                return Ok(f.clone());
-            }
-        }
         let owner = match &value {
             Value::Record(Some(id), _) | Value::Variant(id, ..) => id.as_str(),
+            Value::Record(None, fields) if fields.contains_key(method) => crate::ANONYMOUS_FIELD_WITNESS,
             _ => "",
         };
-        let function = self
-            .program
-            .witnesses
-            .get(selected)
-            .and_then(|table| table.get(owner))
-            .and_then(|(path, key)| self.modules.get(path)?.method(key))
-            .ok_or_else(|| {
-                self.error(
-                    site,
-                    "type",
-                    format!("missing checked implementation of {method}"),
-                )
-            })?;
-        Ok(Value::Method(Rc::new(value), Rc::new(function)))
+        let witness = self.program.witnesses.get(selected)
+            .and_then(|modules| modules.get(&self.path))
+            .and_then(|table| table.get(owner));
+        let missing = || self.error(site, "type", format!("missing checked implementation of {method}"));
+        match witness.ok_or_else(missing)? {
+            crate::MethodWitness::Field => self.visible_fields(&value)
+                .and_then(|fields| fields.get(method))
+                .cloned()
+                .ok_or_else(|| missing().into()),
+            crate::MethodWitness::Extension { path, method, arguments } => {
+                let function = self.modules.get(path).and_then(|env| env.method(method))
+                    .ok_or_else(missing)?;
+                Ok(Value::Method(Rc::new(BoundMethod {
+                    receiver: value,
+                    function,
+                    plan: arguments.clone(),
+                })))
+            }
+        }
     }
     pub(super) fn field(
         &mut self,
         target: &Expr,
         method: &str,
-        args: Option<&[Arg]>,
+        immediate: bool,
         env: &Env,
         site: Range,
     ) -> EvalResult<Value> {
@@ -356,25 +358,18 @@ impl<'a> Context<'a> {
                 .method(name)
                 .ok_or_else(|| self.error(site, "type", format!("missing extension {name}")))?;
             let value = self.eval(target, env)?;
-            return Ok(Value::Method(Rc::new(value), Rc::new(function)));
+            return Ok(Value::Method(Rc::new(BoundMethod {
+                receiver: value,
+                function,
+                plan: None,
+            })));
         }
         if selected.starts_with("@require/") {
             let selected = selected.to_owned();
             let value = self.eval(target, env)?;
             return self.checked_method(value, &selected, method, site);
         }
-        let mut fun = env.method(selected);
-        if let (Some(arguments), Some(Value::Fn(f))) = (args, &fun) {
-            if let FunctionBody::Lambda(params, _) = &f.body {
-                if let Some(selector) =
-                    crate::overloads::call_selector(selected, params.len() - 1, arguments)
-                {
-                    if let Some(variant) = env.method(&selector) {
-                        fun = Some(variant);
-                    }
-                }
-            }
-        }
+        let fun = env.method(selected);
         let mutator = crate::builtins::writable_method(selected)
             && fun.as_ref().is_some_and(|v| is_mutator(v, method));
         let mut root = target;
@@ -404,12 +399,16 @@ impl<'a> Context<'a> {
             return Ok(Value::Mutator(Rc::new(BoundMutation {
                 place,
                 method: method.to_owned(),
-                immediate: args.is_some(),
+                immediate,
             })));
         }
         let f = fun
             .ok_or_else(|| self.error(site, "type", format!("missing field or method {method}")))?;
-        Ok(Value::Method(Rc::new(value), Rc::new(f)))
+        Ok(Value::Method(Rc::new(BoundMethod {
+            receiver: value,
+            function: f,
+            plan: None,
+        })))
     }
     pub(super) fn mutate_bound(
         &mut self,

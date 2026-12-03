@@ -15,9 +15,9 @@ On the current development branch, `pattern { … }` introduces the reusable tex
 | Targets | A native runner and a browser-hosted compiler that emits executable WebAssembly (§10). |
 | Capabilities | Sequential evaluation with bundled input. No network, threads, async operations, dynamic loading, or ambient file access. |
 
-1. Resolve import and resource paths relative to the declaring file. An import starting with `std/` resolves from the library root. Use slash separators; collapse `.` and `..`. Reject absolute paths, backslashes, empty names, root escapes, project definitions under `std/`, and duplicate canonical paths.
+1. Resolve import and resource paths relative to the declaring file. An import starting with `std/` resolves from the library root. Use slash separators; collapse `.` and `..`. Reject absolute paths, drive-prefixed canonical paths, backslashes, empty names, root escapes, project definitions under `std/`, and duplicate canonical paths.
 2. Load the dependency graph reachable from the entry and prelude. An import cycle, missing source, invalid UTF-8 source, unknown export, or duplicate imported name is a static error. A missing resource is a runtime error only if its directive executes.
-3. Type-check before executing any module. Initialize the prelude first, then imports depth-first in written order, once per canonical module. Within each module evaluate value initializers and statements in source order. Types and function signatures are in scope throughout the module. An initializer reading a still-uninitialized module binding fails.
+3. Type-check before executing any module. Initialize the prelude first, then imports depth-first in written order, once per canonical module. Within each module evaluate value initializers and statements in source order. Types and function signatures are in scope throughout the module. A local function can be referenced before its declaration through its shared signature, and its body is checked with the bindings visible at the declaration. An initializer reading a still-uninitialized module binding fails.
 4. Each `part N = expr` has a unique positive label. Evaluate it at its declaration. On success return the parts in declaration order. On failure return one diagnostic and discard all part results. A module without parts is valid.
 
 ## 2. Lexical rules
@@ -57,7 +57,7 @@ ty          = "_" | name ["<" csv(ty) ">"] | "{" csv(fieldType) "}"
             | "(" ty "," csv(ty) ")" | "fn" "(" [csv(ty)] ")" "->" ty ;
 fnDecl      = "fn" name "(" [csv(declParam)] ")" ["->" ty] block ;
 extDecl     = "extension" fnDecl ;
-declParam   = [(name | "_")] pat [":" ["readonly"] ty] ;
+declParam   = [(name | "_")] pat [":" ty] ["=" expr] ;
 param       = pat [":" ty] ;
 letDecl     = "let" param "=" expr ;
 stmt        = letDecl | fnDecl | "var" name [":" ty] "=" expr
@@ -71,20 +71,20 @@ subscript   = "[" expr ["," "default" ":" expr] "]" ;
 ```
 
 ```ebnf
-expr        = lambda | infix ;
-lambda      = (name | "(" [csv(param)] ")") "=>" (expr | block) ;
+expr        = infix ;
+closure     = "{" [(name | "(" [csv(param)] ")") "=>"] { stmt } "}" ;
 infix       = prefix { binop prefix } ;
 binop       = "*" | "div" | "%" | "+" | "-" | ".." | "==" | "!="
             | "<" | "<=" | ">" | ">=" | "in" | "and" | "or" ;
 prefix      = ("-" | "not") prefix | atom { suffix } ;
 suffix      = "(" [csv(arg)] ")" | "." name | subscript | "!"
             | "." receiverSyntaxName "{" clauseTokens "}"
-            | "{" param "=>" expr "}" ;
-arg         = [name ":"] expr ;
-atom        = literal | name | "()" | "(" expr ")" | "(" expr "," csv(expr) ")"
+            | closure ;
+arg         = [name ":" | ".."] expr ;
+atom        = literal | name | "$" integer | "()" | "(" expr ")" | "(" expr "," csv(expr) ")"
             | "[" [csv(expr)] "]" | "{" [csv(field)] "}" | name "{" csv(field) "}"
             | ifExpr
-            | "collect" block | query
+            | "collect" block | query | closure
             | syntaxName [expr] "{" clauseTokens "}"
             | "#resource" "(" string ")" ;
 condition   = ["case" pat "="] expr ;
@@ -100,7 +100,9 @@ query       = ("count" | "any" | "all") pat "in" expr "where" expr
 clauseTokens = (* tokens matched by the selected syntax clause *) ;
 ```
 
-After a dot, recognize a visible receiver syntax form when its name is followed by a brace body. The prelude defines the parse and scan suffixes and the graph and digraph expressions. A brace following a header starts its body. Recognize a nominal record literal only for an uppercase type followed by field initializers. A bare brace in an expression is a record or empty map; in an arm or lambda body, an empty brace or a brace containing statements is a block. A trailing closure requires an immediate parameter and arrow and cannot consume the enclosing match arm list or loop/conditional body. Use parentheses to pass a trailing closure inside such a header. Tuple parameters in a trailing closure destructure **one** argument; an ordinary lambda `(a,b) => e` takes **two**. For an empty map in a block-body position write `({})`.
+After a dot, recognize a visible receiver syntax form when its name is followed by a brace body. The prelude defines the parse and scan suffixes and the graph and digraph expressions. A brace following a header starts its body. Recognize a nominal record literal only for an uppercase type followed by field initializers. A bare brace with named fields is a record, and an empty brace in an expression is an empty map. Arm bodies can also use braces for statement blocks.
+
+A closure uses the same syntax in expression and trailing position. `{ (a, b) => a }` takes two parameters. `{ ((a, b)) => a }` takes one tuple parameter. `{ () => 42 }` explicitly takes zero parameters. Without an explicit list, `$0`, `$1`, and so on name arguments of the innermost closure. The highest index used determines the arity, and skipped positions still count as parameters. Write indices in decimal without leading zeros. A trailing closure requires an explicit parameter list or a shorthand argument. To pass a trailing closure inside a loop or conditional header, use parentheses. For an empty map in an arm body write `({})`.
 
 ```ebnf
 pat         = "_" | name | literal | "-" integer | "()"
@@ -123,7 +125,6 @@ patternForm = syntaxName ["(" expr ")"] "{" clauseTokens "}" ;
 | Range | `..` | one per expression level |
 | Comparison | `== != < <= > >= in` | one per level; use parentheses to combine |
 | Boolean | `and`, then `or` | left at each level |
-| Lambda | `=>` | right |
 
 ### Structural parameter concepts
 
@@ -149,7 +150,7 @@ A syntax fragment names a rule for reading source tokens. Fragments are compile-
 
 `contents(block)` derives a fragment from a braced block fragment. It consumes the rest of the enclosing body and produces one zero-argument closure. All captured statements share a scope. An empty body returns Unit. A captured return exits the closure. A captured break or continue needs a loop inside the closure. The shipped `statements` fragment uses this rule.
 
-`clauses(text_pattern)` captures one or more recognition clauses, each with an optional projection and a final semicolon. `clauses(match_arm)` captures one or more guarded value-pattern arms with their final semicolons. Bindings in a clause are visible to its own guard and body. A projection that directly returns its captured clause list preserves the caller’s lexical scope.
+`clauses(text_pattern)` captures one or more recognition clauses, each with an optional projection and a final semicolon. `clauses(match_arm)` captures one or more guarded value-pattern arms with their final semicolons. Bindings in a clause are visible to its own guard and body. A projection that directly returns its sole clause-list capture preserves the caller’s lexical scope. Leading literal tokens do not change this rule. A receiver or another capture requires a projection call so that each supplied value is evaluated.
 
 A declaration such as `syntax choose [expr] { arms=match_arms => arms; }` accepts either `choose { ... }` or `choose subject { ... }`. The first produces the projection value. The second evaluates the subject once before applying the projection to it. For a directly projected arm list the selected body executes in the caller’s control-flow context. A receiver form cannot also declare a prefix argument. The standard prelude supplies `match` and `pattern` through the same import mechanism as other forms.
 
@@ -164,7 +165,7 @@ This returns `(3, 9)`. Clauses beginning with a quoted word or punctuation token
 
 A receiver form such as `syntax matches(text) { rule=text_pattern => ...; }` is invoked as `value.matches { ... }`. The receiver evaluates before the captures. A final `text_pattern` capture reads a text pattern sequence into a lexical grammar value. A `block` capture supplies a zero-argument function. A `place` capture supplies an updater function taking a replacement callback. Capturing evaluates the keys once. Calling the updater reads the current slot once, applies the callback and writes back the result.
 
-A final `rows=many { ... }` capture yields an ordered list of row projection results. Each row clause begins with a literal or an expression followed by a distinguishing literal. An empty body yields an empty list. Nested expressions retain their own delimiters.
+A final `rows=many { ... }` capture yields an ordered list of row projection results. Each row clause begins with a literal or an expression followed by a distinguishing literal. An empty body yields an empty list. Nested expressions retain their own delimiters. Row projections can refer to captures that precede the repeated capture, including the receiver. Earlier captures evaluate once. A row cannot redeclare an earlier capture name. Quoted parentheses and brackets must balance within each clause.
 
 An `expr` capture evaluates once in source order. An `ident` capture reads a caller binding. A `match_arm` captures one `pattern => body` and builds a function accepting two callbacks. Applying it to `hit` and `miss` produces a unary matcher. A successful match evaluates the arm body with the pattern bindings and calls `hit(result)`. A mismatch calls `miss()`. Clause projections resolve in the declaring module and receive the captures as positional parameters. Captured expressions and arm bodies retain their source locations and lexical scope.
 
@@ -187,11 +188,15 @@ The fields in `type Box<T> = opaque { value: T }` are private to the declaring m
 | Ordering | Int compares numerically; Char by scalar value; Text lexicographically by scalars. Ordered comparisons require the same ordered type. A project type can supply `before(other) -> Bool` for strict ordering. Reversing the operands gives `>`, and negating the opposite strict comparison gives the inclusive forms. |
 | Scope | Lexical, with shadowing across scopes. Duplicate declarations within a namespace and scope are errors. Imported names obey the same rule. A prelude name may be shadowed in a project module. |
 | Inference | Generate type and operation constraints from the body. Unify types including occurs-check. Generalize free type variables of immutable syntactic values that are absent from the enclosing type environment. Each use instantiates independently. |
-| Value restriction | Immutable literals, constructors of syntactic values, lambda, named match and grammar values are syntactic values. Captured cells, mutable bindings, and call results remain monomorphic. Recursive references have one type inside their definition. |
+| Value restriction | Immutable literals, constructors of syntactic values, lambda, named match and grammar values are syntactic values. Captured cells, mutable bindings, and call results remain monomorphic. In a `let` or `expect` pattern, names bound inside a named match or grammar application bind computed results and remain monomorphic. Other names in the same pattern follow the ordinary rule. Recursive references have one type inside their definition. |
 | Overloads | Use receiver, arguments and expected result to select one applicable declaration. A shared spelling does not imply a common interface. Reject remaining ambiguity and unconstrained empty collections; the author may annotate. |
-| Function calls | Require exact arity. Arguments evaluate once in source order. A bare name in a declaration requires that label. `_ local` accepts a positional argument and `label local` requires the external label. Labels are unique and follow declaration order. Destructured parameters and wildcards are positional. The receiver uses an ordinary pattern and is supplied by the dot. Calls through function values, including aliases, lambdas and bound methods, take positional arguments. Standard-library extensions with reduced call forms follow §8. A bound method evaluates its receiver once. |
+| Function calls | A plain named parameter accepts either a positional argument or its name as a label. `_ local` accepts only a positional argument and `label local` requires the external label. Destructured parameters and wildcards are positional. Bind positional arguments in declaration order and named arguments in any order. The receiver is supplied by the dot and evaluates once. A function value, including an aliased declaration, closure or bound method, takes positional arguments and requires its full arity. Standard-library extensions with reduced call forms follow §8. |
 
-A named function or method can require a read-only callback with a parameter such as `_ visit: readonly fn(Int) -> Bool`. Calls check the supplied callback for captured writes and resource reads. Local mutation within the callback is permitted. The requirement follows immutable function aliases and forwarded callback parameters.
+Evaluate each argument expression once in source order. A tuple unpacked with `..` supplies positional arguments. A record unpacked with `..` supplies named arguments to a direct declaration call. It may include extra fields when it supplies every required parameter still unbound at that point. If all required parameters are already bound, a record supplying only extra fields still evaluates once and adds no arguments. Unknown explicit labels, duplicate bindings, missing required parameters, and positional arguments after named arguments are compile-time errors. Imports and re-exports preserve declaration call information.
+
+A default expression evaluates once when its function declaration executes, in the surrounding scope. A call can omit that parameter when it invokes the declaration directly. A default cannot read parameters of a future invocation. A closure supplied as a default can receive those values explicitly when it is called.
+
+Pattern recognition continues to check effects internally, including calls made through callbacks. See §6 for the restrictions on pattern tests and grammar projections.
 
 In value and function annotations, each `_` represents a fresh inferred type. For example, `self: Counter<_>` requires the nominal counter type and lets its use constrain the key. Nominal type declarations must fully specify their field and payload types. Annotations are constraints and introduce no conversions. A function parameter pattern must match at every call or execution fails. Function types distinguish arities: fn((Int,Int)) takes one pair when followed by a result arrow, while fn(Int,Int) takes two arguments. No implicit casts. Type mismatch, unresolved names, writes through an immutable binding and unsupported operations are static errors. A type such as `Box<T>` may recursively contain values through variants or collections; each constructed runtime value is finite.
 
@@ -200,7 +205,7 @@ In value and function annotations, each `_` represents a fresh inferred type. Fo
 1. Evaluation is eager, left to right. `and` and `or` short-circuit. Conditions require Bool. `if` with an `else` unifies the result types. A one-branch `if` discards its body result and yields Unit.
 2. A block returns its final expression; a block ending with a statement or an explicit statement semicolon returns Unit. `return` exits the nearest function. Assignments yield Unit.
 3. `let` and `expect` require successful binding. Variables are mutable only when declared `var`. Copying a collection gives an independent logical value at every depth. Implementations may share storage. Closures capture lexical **bindings**; a captured variable is read at call time.
-4. Lists, Text and grids use zero-based indexing. Bounds errors identify the index and bounds. A grid index is an integer pair; coordinate addition adds components. Text is immutable.
+4. Lists, Text, tuples and grids use zero-based indexing. A tuple subscript requires a nonnegative integer literal in bounds and has the type of the selected slot. Bounds errors identify the index and bounds. A grid index is an integer pair; coordinate addition adds components. Text is immutable.
 5. Read `d[k]` requires an existing key. Read `d[k, default: e]` evaluates `e` only on a miss and never inserts. Plain assignment inserts or replaces. A compound update resolves the place and key once, reads or evaluates its default, evaluates the right operand, then stores. Replacing a key retains its iteration position.
 
    For user-defined receivers, the checker resolves each subscript operation independently. A plain read calls `at(key)`. A defaulted read calls `lookup(key) -> Option<Item>` and evaluates its fallback in the caller on `None`. Membership calls `contains(key) -> Bool`. A write calls `updated(key, value) -> Self` and stores the returned receiver. These operations take positional arguments and follow ordinary method visibility and callable-field precedence. The prelude concept `Indexable<Key, Item>` promises a plain read.
@@ -223,8 +228,8 @@ In value and function annotations, each `_` represents a fresh inferred type. Fo
 | `g(p)` for a grammar | Require a whole-text match, then match p against the capture. A grammar with Unit output permits `g()`. |
 | `f(p)` for a named match | Evaluate f on the subject once, then test p on its result. If f aborts, propagate the error. |
 
-1. Evaluate the subject once and test arms top to bottom. Each arm gets fresh bindings. After a pattern matches, evaluate its optional Bool guard once with the arm bindings. A false guard proceeds to the next arm. Guards follow the surrounding effect rules. Commit to the first full match with a successful guard. A body failure aborts the run. With no matching arm, fail at the match; a wildcard is always explicit.
-2. `match { … }` constructs a unary function implementing the same dispatch. A compiler must accept non-exhaustive matches; the missing case fails only when reached.
+1. Evaluate the subject once and test arms top to bottom. Each arm gets fresh bindings. After a pattern matches, evaluate its optional Bool guard once with the arm bindings. A false guard proceeds to the next arm. Guards follow the surrounding effect rules. Commit to the first full match with a successful guard. A body failure aborts the run. The checker requires complete coverage. Use an explicit wildcard when the arms cannot prove coverage.
+2. `match { … }` constructs a unary function implementing the same dispatch. Check coverage over Bool, Unit, nominal variants, tuples, and list shapes. Open or active patterns do not establish coverage by themselves. A guard counts toward coverage only when it is absent or the literal true. Ordinary let bindings and function parameters require irrefutable patterns. Use expect for a partial binding that fails on mismatch.
 3. Pattern tests and grammar projections may read captured state. They may compute using fresh local storage. They may never write a pre-existing cell, issue output, or read a host resource. Check effects transitively; reject a call in pattern position unless its effects can be proven safe. An arm body outside pattern evaluation uses ordinary effect rules.
 
 4. `if case pat = subject` evaluates the subject once and makes its bindings available in the successful branch. Without an else the result is Unit. `while case pat = subject` reevaluates the subject once per test and creates fresh bindings each time. The first mismatch ends the loop. Both propagate fatal pattern errors.
@@ -287,9 +292,17 @@ The compiler supplies scalar operations, checked storage, bounded recognition, s
 | Stored graphs | graph, digraph, neighbors(v) | Uniform hashable vertex type. Undirected edges use `--`, directed use `->`. Endpoints are inserted once in encounter order; duplicate edges collapse. An isolated vertex has no neighbors. Asking for an unknown vertex fails. |
 | Graph inspection and construction | `arcs()`, `vertices()`, `has_vertex(v)`, `has_edge(a,b)`, `graph(vertices: vs, edges: es)`, `digraph(vertices: vs, edges: es)` | Visit explicit vertices then edge endpoints in encounter order. Membership returns false for missing vertices. Edge input is an iterable of vertex pairs. Arcs enumerate ordered source/neighbor pairs, including both directions of an undirected link and one entry per self-loop. |
 | BFS | bfs(start, neighbors), distance_to(v), path_to(v) | FIFO in neighbor order. Results are Option<Int> and Option<List<S>>. Start distance is 0; a path includes both endpoints. Discover each vertex once. Path and distance methods take BFS results. Reconstructing an edited parent chain checks that distances decrease by one per edge. |
-| Weighted search | edge(to, cost: n), dijkstra(start, moves, goal: pred) | Each expanded edge must have positive Int cost. Require read-only callbacks. `try_dijkstra` returns None if no goal is reachable and Some(routes) on success. Invalid moves still fail. Queue ties follow insertion order. Retain all distinct equally cheap predecessors and all goal states tied for minimum cost. |
+| Weighted search | edge(to, cost: n), dijkstra(start, moves, goal: pred) | Each expanded edge must have positive Int cost. `try_dijkstra` returns None if no goal is reachable and Some(routes) on success. Invalid moves still fail. Queue ties follow insertion order. Retain all distinct equally cheap predecessors and all goal states tied for minimum cost. |
 | Routes | routes.cost, states_on_any_best_path() | Fail if no goal is reachable. Return exact minimum cost or the union of states on all minimum-cost paths, including endpoints. |
 | Failure | fail(message) | Abort at the call; may occur in any result-type context. |
+
+### Source library queries and traversal
+
+- `Grid.width()` and `Grid.height()` return the dimensions. A zero-width grid retains its number of rows. `Grid.lookup((x, y))` returns `Some(cell)` in bounds and `None` out of bounds. A defaulted subscript uses this lookup and evaluates its fallback only on absence.
+- `xs.windows_view(k)` requires positive `k`. Each new cursor begins at the start, fills its first window on demand, and pulls one item per following window. No partial windows are yielded. Returned lists are independent logical values. `windows(k)` materializes all complete windows eagerly.
+- `Option<T>` offers `map`, `and_then`, `unwrap_or` and `unwrap_or_else`. The last calls its thunk only for `None`. `Result<T, E>` is a nominal variant with constructors `Ok(T)` and `Err(E)`, and offers `map`, `and_then` and `map_error`.
+- Text prefix and suffix checks compare Unicode scalars. `trim()` removes spaces, tabs, carriage returns, and line feeds at either end. `split_on(ch)` retains all fields, including empty fields at the ends or between adjacent separators.
+- A Dijkstra result exposes `best_cost()`, `best_goals()`, and `best_path()`. The path uses the first discovered minimum-cost goal and first recorded predecessor at each step, including both endpoints. The existing all-best-path state query retains its tie semantics.
 
 ### Current prelude additions since v0.1.0
 
@@ -312,7 +325,7 @@ The compiler supplies scalar operations, checked storage, bounded recognition, s
 
 The limit for either operation must be a nonnegative `Int`; a negative limit fails at runtime and zero returns an empty list. For a positive sort limit or an unlimited sort, compute the key once per source item in iteration order. For a zero limit, make no key calls. Sort keys must have the same ordered type (§4). To rank pairs by decreasing frequency, pass the unary key `match { (_, freq) => -freq; }`.
 
-In the trusted source standard library, a family of extension call forms declares the full signature first. A reduced signature retains an ordered subset of its parameters after the receiver. A reduced call selects its declaration by the sequence of positional slots and explicit labels. For example, `xs.sort(key: f)` supplies the key and `xs.sort(first: n)` supplies the limit. Both labels are required when supplying both arguments. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name.
+In the trusted source standard library, a family of extension call forms declares the full signature first. A reduced signature retains an ordered subset of its parameters after the receiver. A reduced call selects its declaration by the supplied positional slots and labels, including slots from a statically typed unpack at a known receiver. For example, `xs.sort(key: f)` supplies the key and `xs.sort(first: n)` supplies the limit. The full form also accepts positional and mixed calls under the ordinary argument rules. A bound method reference such as `xs.sort` has the canonical full function shape, taking the key and limit. Record field lookup takes precedence over an extension of the same name. Structural requirements distinguish method call shapes and preserve field visibility at the original use. The checked witness selects the callable field or extension, arranges named arguments, and supplies omitted defaults. An inferred structural call with no known signature requires explicit argument slots.
 
 ## 9. Failure and diagnostics
 
@@ -361,7 +374,7 @@ Run the same source and resource bundles on native, browser-hosted compilation, 
 | C03 | examples/maze (tied routes) | Parts 1, 2 equal 3006, 13 |
 | C04 | Arithmetic: 9223372036854775807 + 1; -1 div 5; -1 % 5 | Exact results 9223372036854775808, -1, 4 |
 | C05 | Point grammar on 01,2; 1.2oops; 1,2oops | Fields 1 and 2; parse errors at columns 2 and 4 |
-| C06 | 0,0 matches two arms; no arm matches invalid input | First arm alone executes; match error on unmatched subject |
+| C06 | 0,0 matches two arms; a fallback covers other input | First matching arm alone executes |
 | C07 | Pattern helper mutates a captured variable | Compile/effect error |
 | C08 | Named Point vs anonymous record; same anonymous fields in reversed order | Compile/type error; true |
 | C09 | Box<Grid<Grid<Int>>>; Box<Int,Text> for unary Box | Valid nested lookup; compile/type error on wrong arity |

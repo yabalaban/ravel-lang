@@ -98,19 +98,72 @@ pub struct Program {
     pub order: Vec<String>,
     #[serde(default)]
     pub(crate) method_sites: MethodSites,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) argument_orders: ArgumentOrders,
     #[serde(default)]
     pub(crate) witnesses: Witnesses,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) type_aliases: TypeAliases,
+    pub(crate) layouts: BTreeMap<String, ModuleLayout>,
+    pub(crate) private_records: BTreeMap<String, String>,
 }
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct RuntimeNames {
+    values: BTreeSet<String>,
+    methods: BTreeSet<String>,
+    types: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct ModuleLayout {
+    imports: Vec<(String, RuntimeNames)>,
+    exports: RuntimeNames,
+}
+
 /// The nominal identity underneath a source alias. Structural types have no name.
 pub(crate) type TypeAliases = BTreeMap<String, Option<String>>;
 
 /// Field-ending byte offset in each module maps to the checked receiver operation.
 pub(crate) type MethodSites = BTreeMap<String, BTreeMap<usize, String>>;
 
-/// Requirement identity, then nominal receiver identity (empty for core values).
-pub(crate) type Witnesses = BTreeMap<String, BTreeMap<String, (String, String)>>;
+/// Module and full call span map declaration slots to evaluated source arguments.
+pub(crate) type ArgumentOrders =
+    BTreeMap<String, BTreeMap<usize, BTreeMap<usize, Vec<ArgumentSource>>>>;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum ArgumentSource {
+    Direct(usize),
+    TupleItem(usize, usize),
+    RecordField(usize, String),
+    Default(usize),
+}
+
+impl ArgumentSource {
+    pub(crate) fn argument(&self) -> Option<usize> {
+        match self {
+            Self::Direct(index) | Self::TupleItem(index, _) | Self::RecordField(index, _) => {
+                Some(*index)
+            }
+            Self::Default(_) => None,
+        }
+    }
+}
+
+/// Requirement, access module, then receiver identity.
+pub(crate) type Witnesses =
+    BTreeMap<String, BTreeMap<String, BTreeMap<String, MethodWitness>>>;
+
+pub(crate) const ANONYMOUS_FIELD_WITNESS: &str = "@anonymous-field";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum MethodWitness {
+    Field,
+    Extension {
+        path: String,
+        method: String,
+        arguments: Option<Vec<ArgumentSource>>,
+    },
+}
 
 impl Program {
     pub fn error(
@@ -159,7 +212,11 @@ pub fn canonical(path: &str) -> Result<String, String> {
     if components.is_empty() {
         return Err(format!("empty bundle path {path:?}"));
     }
-    Ok(components.join("/"))
+    let normalized = components.join("/");
+    if normalized.as_bytes().get(1) == Some(&b':') {
+        return Err(format!("invalid bundle path {path:?}"));
+    }
+    Ok(normalized)
 }
 
 pub fn resolve(from: &str, relative: &str) -> Result<String, String> {
@@ -236,16 +293,17 @@ pub fn compile_with(
     let mut forms = BTreeMap::new();
     parse_module(&mut p, PRELUDE_PATH, &mut active, &mut forms, &mut load)?;
     parse_module(&mut p, &entry, &mut active, &mut forms, &mut load)?;
-    (p.method_sites, p.witnesses, p.type_aliases) = check::check(&p)?;
+    (
+        p.method_sites,
+        p.argument_orders,
+        p.witnesses,
+        p.type_aliases,
+        p.layouts,
+        p.private_records,
+    ) = check::check(&p)?;
     for module in p.modules.values_mut() {
-        module.body.retain(|stmt| {
-            let kind = if let ast::S::Export(inner) = &stmt.kind {
-                &inner.kind
-            } else {
-                &stmt.kind
-            };
-            !matches!(kind, ast::S::Concept(..))
-        });
+        module.imports.clear();
+        module.body.retain(|stmt| !matches!(stmt.unexported().kind, ast::S::Concept(..)));
     }
     Ok(p)
 }
@@ -257,8 +315,11 @@ fn empty_program(entry: String) -> Program {
         modules: BTreeMap::new(),
         order: Vec::new(),
         method_sites: BTreeMap::new(),
+        argument_orders: BTreeMap::new(),
         witnesses: BTreeMap::new(),
         type_aliases: BTreeMap::new(),
+        layouts: BTreeMap::new(),
+        private_records: BTreeMap::new(),
     }
 }
 
@@ -278,7 +339,8 @@ fn parse_module(
     let mut parser = syntax::Parser::new(&p.sources[path])
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
     parser.syntax_kernel = path == "std/syntax/fragments.rl";
-    let imports = parser
+    parser.trusted_library = path.starts_with("std/");
+    let mut imports = parser
         .imports()
         .map_err(|e| p.error(path, e.span, "compile", "syntax", e.message))?;
     let mut forms = if path.starts_with("std/") {
@@ -292,7 +354,7 @@ fn parse_module(
     let mut explicit_forms = BTreeSet::new();
     let mut explicit_fragments = BTreeSet::new();
     let mut published = syntax::Forms::default();
-    for import in &imports {
+    for import in &mut imports {
         let next = resolve(path, &import.kind.path)
             .map_err(|e| p.error(path, import.span, "compile", "module", e))?;
         if runtime_module(&next) && !path.starts_with("std/") {
@@ -329,6 +391,7 @@ fn parse_module(
                 err
             }
         })?;
+        import.kind.path = next.clone();
         for name in &import.kind.names {
             let origin = &syntax_exports[&next];
             let form = origin.rules.get(name);

@@ -69,12 +69,13 @@ function weightedGraphs() {
     return {id:'G02', title:'16 seeded weighted graphs versus Bellman–Ford', files:{'main.rl':`let arc = pattern { a=int "," b=int "," w=int; }
 let arcs = #resource("edges.txt").parse { lines { arc } }
 let finish = #resource("goal.txt").parse { int }
-let moves = n => collect {
+let moves = { n => collect {
     for arc in arcs {
         if arc.a == n { yield edge(arc.b, cost: arc.w) }
     }
 }
-let routes = dijkstra(0, moves, goal: n => n == finish)
+}
+let routes = dijkstra(0, moves, goal: { n => n == finish })
 part 1 = routes.cost
 part 2 = routes.states_on_any_best_path().len()`}, runs};
 }

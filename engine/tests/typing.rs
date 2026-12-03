@@ -23,7 +23,7 @@ fn check(source: &str) -> Result<(), Diagnostic> {
 fn polymorphic_values_and_nominals() {
     for good in [
         "fn id(_ x) { x }\npart 1 = (id(1),id(true))",
-        "let id = x => x\npart 1 = (id('α'),id(4))",
+        "let id = { x => x }\npart 1 = (id('α'),id(4))",
         "type Box<T> = Wrap(T)\nlet a = Wrap(1)\nlet b = Wrap(true)\npart 1 = (a,b)",
         "type Box<T> = { item:T }\nfn unbox(_ b) { b.item }\npart 1 = (unbox(Box{item:1}),unbox({item:true}))",
         "fn first(_ xs) { xs[0] }\npart 1 = (first([true]), first([42]))",
@@ -38,11 +38,11 @@ fn static_rejections() {
         "type Point = { x:Int }\npart 1 = Point{x:2} == {x:2}",
         "type Id<T> = Wrap(T)\nfn test(_ v:Id<Int,Bool>) { true }",
         "type V = VTag(Int)\npart 1 = VTag(true)",
-        "var f = x => x\npart 1 = (f(2),f(true))",
+        "var f = { x => x }\npart 1 = (f(2),f(true))",
         "let xs = [1]\nxs[0] = 0",
         "let xs = []",
         "let xs:Map<List<Int>,Bool> = {}\npart 1 = xs",
-        "part 1 = x => x",
+        "part 1 = { x => x }",
         "part 1 = true < false",
         "part 1 = (1,2) + (true,false)",
         "let g = pattern { x=int int; }",
@@ -76,7 +76,7 @@ fn fields_take_precedence_over_receiver_extensions() {
     for good in [
         "part 1 = { len:4 }.len",
         "fn get_len(_ x) { x.len }\npart 1 = (get_len({len:4}), get_len(\"hello\")())",
-        "part 1 = { len: n => n + 1 }.len(3)",
+        "part 1 = { len: { n => n + 1 } }.len(3)",
     ] {
         project(good, std, &[]).unwrap_or_else(|e| panic!("{good}: {e:?}"));
     }
@@ -122,11 +122,11 @@ fn unused_annotations_and_nominal_types_require_hashable_keys() {
         "type V = Empty | Has(Set<List<Text>>)",
         "type Inner<K> = { values: Map<K,Int> }\ntype Outer<T> = Value(T) | Indirect(Inner<T>)\nfn f(_ x:Outer<List<Int>>) { 0 }",
         "type Outer<T> = Next(Inner<T>) | Value(T)\ntype Inner<K> = { values:Set<K> }\nlet v = Value([1])",
-        "type Outer<T> = Next(Inner<T>) | Value(T)\ntype Inner<K> = { values:Set<K> }\nlet make = x => Value(x)\npart 1 = make([1])",
+        "type Outer<T> = Next(Inner<T>) | Value(T)\ntype Inner<K> = { values:Set<K> }\nlet make = { x => Value(x) }\npart 1 = make([1])",
     ] {
         let err=check(source).unwrap_err();assert_eq!((err.phase,err.code),("compile","type"),"{source}: {err:?}");
     }
-    check("type Inner<K> = { values:Map<K,Bool> }\ntype Tree<T> = Branch(Tree<T>,Tree<T>) | Leaf(Inner<T>) | Value(T)\nlet make = x => Value(x)\npart 1 = (make(7),make(\"txt\"))").unwrap();
+    check("type Inner<K> = { values:Map<K,Bool> }\ntype Tree<T> = Branch(Tree<T>,Tree<T>) | Leaf(Inner<T>) | Value(T)\nlet make = { x => Value(x) }\npart 1 = (make(7),make(\"txt\"))").unwrap();
     check("type Key = { id:Int, flags:(Bool,Text) }\nfn f(_ x:Map<Key,Int>) { 0 }").unwrap();
 }
 
@@ -140,7 +140,7 @@ part 1 = (unbox(Box{value:1}),unbox(Box{value:true}))",
     .unwrap();
     check(
         "let pair: (_, _) = (1, true)
-let f: fn(_, _) -> _ = (a, b) => (a,b)
+let f: fn(_, _) -> _ = { (a, b) => (a,b) }
 part 1 = f(pair, false)",
     )
     .unwrap();
@@ -154,4 +154,58 @@ part 1 = unbox({value:42})",
         let error = check(source).expect_err(source);
         assert_eq!((error.phase, error.code), ("compile", "type"), "{source}");
     }
+}
+
+#[test]
+fn active_pattern_results_obey_the_value_restriction_per_binding() {
+    let setup = r#"
+type Slot<T> = Vacant | Full(T)
+fn make() {
+    var cell = Vacant
+    { x =>
+        let old = cell
+        cell = Full(x)
+        old
+    }
+}
+let factory = match { _ => make(); }
+let wrapped = match { _ => Full(make()); }
+let grammar = pattern { int => make(); }
+"#;
+    for binding in [
+        "let factory(f) = 0",
+        "expect factory(f) = 0",
+        "let (wrapped(Full(f)), _) = (0, 1)",
+        r#"let grammar(f) = "1""#,
+        r#"expect grammar(f) = "1""#,
+    ] {
+        let source =
+            format!("{setup}\n{binding}\nlet first = f(5)\nlet second: Slot<Bool> = f(true)");
+        let err = check(&source).expect_err(binding);
+        assert_eq!(
+            (err.phase, err.code),
+            ("compile", "type"),
+            "{binding}: {err:?}"
+        );
+        assert!(
+            err.message.contains("Int") && err.message.contains("Bool"),
+            "{binding}: {err:?}"
+        );
+    }
+    check(&format!(
+        "{setup}\nexpect (factory(f), id) = (0, {{ x => x }})\npart 1 = (f(1), f(2), id(1), id(true))"
+    ))
+    .unwrap();
+}
+
+#[test]
+fn constructor_pattern_arity_is_independent_of_the_subject_type() {
+    for (subject, pattern) in [("A", "A"), ("A", "A()"), ("A(1)", "A(x,y)"), ("B", "B(x)")] {
+        let source =
+            format!("type V = A(Int) | B\npart 1 = match {subject} {{ {pattern} => 1; _ => 0; }}");
+        let err = check(&source).expect_err(pattern);
+        assert_eq!((err.phase, err.code), ("compile", "type"));
+        assert!(err.message.contains("pattern arguments"), "{err:?}");
+    }
+    check("type V = A(Int) | B\npart 1 = match A(1) { A(x) => x; B => 0; }").unwrap();
 }

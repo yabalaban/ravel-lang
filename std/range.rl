@@ -4,7 +4,7 @@ export type Range = { start: Int, end: Int }
 
 export extension fn iter(self: Range) {
     var next = self.start
-    () => {
+    { () =>
         if next < self.end {
             let value = next
             next += 1

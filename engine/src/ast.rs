@@ -22,6 +22,45 @@ impl<T> Node<T> {
 pub type Expr = Node<E>;
 pub type Pat = Node<P>;
 pub type Stmt = Node<S>;
+impl Stmt {
+    pub(crate) fn unexported(&self) -> &Self {
+        match &self.kind {
+            S::Export(statement) => statement,
+            _ => self,
+        }
+    }
+}
+
+impl Pat {
+    // A named match or grammar computes a new value even when its subject is a
+    // literal. Only bindings beneath that application inherit the value restriction.
+    pub(crate) fn visit_bindings(&self, computed: bool, visit: &mut impl FnMut(&str, bool)) {
+        let computed = computed
+            || matches!(&self.kind, P::Apply(name, _) if !name.as_bytes().first().is_some_and(u8::is_ascii_uppercase));
+        match &self.kind {
+            P::Name(n) => visit(n, computed),
+            P::Record(ns) => {
+                for n in ns {
+                    visit(n, computed);
+                }
+            }
+            P::Tuple(ps) | P::Apply(_, ps) => {
+                for p in ps {
+                    p.visit_bindings(computed, visit);
+                }
+            }
+            P::List(ps, tail) => {
+                for p in ps {
+                    p.visit_bindings(computed, visit);
+                }
+                if let Some(p) = tail {
+                    p.visit_bindings(computed, visit);
+                }
+            }
+            P::Wildcard | P::Lit(_) => {}
+        }
+    }
+}
 pub type Ty = Node<T>;
 pub type Term = Node<G>;
 pub type Seq = Vec<Term>;
@@ -31,10 +70,30 @@ pub struct Param {
     pub pattern: Pat,
     pub annotation: Option<Ty>,
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyword_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Expr>,
     #[serde(default)]
     pub readonly: bool,
 }
-pub type Arg = (Option<String>, Expr);
+pub type Arg = (ArgumentKind, Expr);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ArgumentKind {
+    Positional,
+    Named(String),
+    Unpack,
+}
+
+impl ArgumentKind {
+    pub(crate) fn label(&self) -> Option<&str> {
+        match self {
+            Self::Named(name) => Some(name),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Arm(
     pub Pat,

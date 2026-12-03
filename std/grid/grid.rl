@@ -24,6 +24,14 @@ export extension fn len(self: Grid<_>) {
     let (width, height) = shape(self.rows)
     width * height
 }
+export extension fn width(self: Grid<_>) {
+    let (width, _) = shape(self.rows)
+    width
+}
+export extension fn height(self: Grid<_>) { storage_len(self.rows) }
+export extension fn lookup(self: Grid<_>, _ position: (Int, Int)) {
+    if self.contains_pos(position) { Some(self.at(position)) } else { None }
+}
 export extension fn at(self: Grid<_>, _ position: (Int, Int)) {
     let (x,y) = position
     self.rows[y][x]
@@ -51,7 +59,7 @@ export extension fn enumerate(self: Grid<_>, _ keep) {
         }
     }
 }
-export extension fn enumerate(self: Grid<_>) { self.enumerate(_ => true) }
+export extension fn enumerate(self: Grid<_>) { self.enumerate { _ => true } }
 
 export extension fn only_position(self: Grid<_>, _ value) {
     let (width, height) = shape(self.rows)

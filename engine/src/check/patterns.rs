@@ -39,14 +39,23 @@ impl Cx<'_> {
                     .ok_or_else(|| self.error(p.span, "type", format!("unknown pattern {n}")))?;
                 let t = self.instance(&b, p.span);
                 if n.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {
-                    let expected = ps.iter().map(|_| self.fresh()).collect::<Vec<_>>();
-                    let ctor = if expected.is_empty() {
-                        subject.clone()
-                    } else {
-                        fun(expected.clone(), subject.clone())
+                    let (payloads, result) = match &t {
+                        Y::Fn(args, result, _) => (args.as_slice(), result.as_ref()),
+                        _ => (&[][..], &t),
                     };
-                    self.unify(p.span, &ctor, &t)?;
-                    for (q, a) in ps.iter().zip(&expected) {
+                    if ps.len() != payloads.len() {
+                        return Err(self.error(
+                            p.span,
+                            "type",
+                            format!(
+                                "constructor {n} expects {} pattern arguments, found {}",
+                                payloads.len(),
+                                ps.len()
+                            ),
+                        ));
+                    }
+                    self.unify(p.span, result, subject)?;
+                    for (q, a) in ps.iter().zip(payloads) {
                         self.pattern(q, a)?;
                     }
                 } else {
@@ -101,7 +110,7 @@ impl Cx<'_> {
             let a = self.stmts(body)?;
             if self.norm(&a) != Y::Never {
                 if let Some(previous) = &out {
-                    self.unify(p.span, previous, &a)?;
+                    out = Some(self.join_branches(p.span, previous, &a)?);
                 } else {
                     out = Some(a);
                 }

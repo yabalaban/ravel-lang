@@ -38,6 +38,14 @@ The [implementation plan](implementation-plan.md) tracks dependencies and accept
 | RE-0026 | [Standard library layout and traversal review](proposals/0026-standard-library-review.md) | Accepted | On main, pending a tag |
 | RE-0028 | [Grid enumeration](proposals/0028-grid-enumeration.md) | Draft with implementation | Pending |
 | RE-0029 | [Pair combinations over iterables](proposals/0029-pair-combinations.md) | Draft with implementation | Pending |
+| RE-0030 | [Function calls and closure parameters](proposals/0030-function-calls-and-closures.md) | Accepted | Pending |
+| RE-0031 | [Pattern bindings, forwarded clauses and empty argument expansions](proposals/0031-pattern-bindings-and-forwarding.md) | Draft with implementation | Pending |
+| RE-0032 | [Resolve extension calls and structural witnesses together](proposals/0032-extension-call-resolution.md) | Draft with implementation | Pending |
+| RE-0033 | [Check coverage for matches and bindings](proposals/0033-pattern-coverage.md) | Draft with implementation | Pending |
+| RE-0034 | [Execute checked module layouts](proposals/0034-checked-module-layout.md) | Draft with implementation | Pending |
+| RE-0035 | [Resolve brace ownership and row scope](proposals/0035-syntax-brace-and-row-scope.md) | Draft with implementation | Pending |
+| RE-0036 | [Library query and traversal APIs](proposals/0036-library-query-and-traversal-apis.md) | Draft with implementation | Pending |
+| RE-0037 | [Correct type preservation and source boundary handling](proposals/0037-compiler-invariant-corrections.md) | Draft with implementation | Pending |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

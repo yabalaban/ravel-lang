@@ -172,7 +172,7 @@ extension fn updated(self: Batch, _ key: Int, _ item: Int) {
 }
 concept Sortable { Iterable<Comparable> }
 fn ordered(_ xs:Sortable) { xs.sort() }
-let size = (x: Countable) => x.len()
+let size = { (x: Countable) => x.len() }
 var xs = Batch{values:[2,4]}
 part 1 = size(xs) + sum(xs)
 syntax row { field=text_pattern => pattern { sep(",") { field }; }; }
@@ -230,4 +230,25 @@ fn raw_storage_intrinsics_require_the_exact_runtime_module() {
             ("compile", code, path)
         );
     }
+}
+
+#[test]
+fn bundle_path_normalization_is_idempotent_at_drive_syntax() {
+    for rejected in ["./a:b.rl", "a:b.rl", "fold/../a:b.rl"] {
+        assert!(ravel_engine::canonical(rejected).is_err(), "{rejected}");
+    }
+    let path = ravel_engine::canonical("./folder//file.rl").unwrap();
+    assert_eq!(ravel_engine::canonical(&path).unwrap(), path);
+}
+
+#[test]
+fn grouped_infix_errors_cover_the_entire_expression() {
+    let library = ravel_engine::standard_library();
+    let sources = files(&[("main.rl", "part 1 = (true) + (false)")]);
+    let error = ravel_engine::compile_bundle("main.rl", &sources, &library).unwrap_err();
+    assert_eq!((error.source.start, error.source.end), ([1, 10], [1, 26]));
+    let sources = files(&[("main.rl", "part 1 = (10) div (0)")]);
+    let program = ravel_engine::compile_bundle("main.rl", &sources, &library).unwrap();
+    let error = ravel_engine::eval::run(&program, &Files::new()).unwrap_err();
+    assert_eq!((error.source.start, error.source.end), ([1, 10], [1, 22]));
 }

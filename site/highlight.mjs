@@ -3,7 +3,7 @@ const keywords = new Set(
     'import from export type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default'.split(' ')
 );
 const patternTerms = new Set('int ident hspace rest chars'.split(' '));
-const tokens = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#resource\b|[A-Za-z_][A-Za-z0-9_]*|\d[\d_]*|=>|->|--|\.\.|==|!=|<=|>=|\+=|-=|[\[\]{}();,.:=+*%!<>|\-]/g;
+const tokens = /\/\/[^\r\n]*|"(?:\\[^\r\n]|[^"\\\r\n])*"?|'(?:\\[^\r\n]|[^'\\\r\n])*'?|#resource\b|\$\d+\b|[A-Za-z_][A-Za-z0-9_]*|\d[\d_]*|=>|->|--|\.\.|==|!=|<=|>=|\+=|-=|[\[\]{}();,.:=+*%!<>|\-]/g;
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const beforeCall = /\s*\(/y, beforeBrace = /\s*\{/y;
 const beforeColon = /[ \t]*:/y, beforeDefinition = /[ \t]*=/y;
@@ -36,6 +36,7 @@ export function highlight(source, language = 'rl', vocabulary = empty) {
         else if (/^["']/.test(token)) kind = 'string';
         else if (/^\d/.test(token)) kind = 'number';
         else if (token[0] === '#') kind = 'directive';
+        else if (token[0] === '$') kind = 'parameter';
         else if (/^[A-Za-z_]/.test(token)) {
             if (language === 'ebnf') kind = beforeDefinition.test(source) ? 'function' : '';
             else if (token === 'true' || token === 'false') kind = 'literal';

@@ -15,7 +15,7 @@ let moves = match {
 }
 
 let tree = bfs((0, 0), moves)
-let arrivals = (0..3).map(phase => tree.distance_to((finish, phase)))
+let arrivals = (0..3).map { phase => tree.distance_to((finish, phase)) }
 let times = arrivals.select { Some(t) => t }
 
 part 1 = finish

@@ -67,7 +67,7 @@ fn closure_keeps_escaped_local_frame_alive() {
         r#"
 fn counter(_ seed: Int) {
     var n = seed
-    let bump = () => { n += 1; n }
+    let bump = { () => n += 1; n }
     bump
 }
 let first = counter(10)
@@ -87,7 +87,7 @@ fn closures_keep_the_binding_visible_at_definition() {
         r#"
 let x = 1
 fn earlier() {
-    let y = () => x
+    let y = { () => x }
     fn get() { x }
     let x = "shadow"
     (y()+1, get(), x)
@@ -118,4 +118,44 @@ fn a_module_declaration_masks_the_prelude_before_initialization() {
     let err = eval::run(&p, &Files::new()).unwrap_err();
     assert_eq!((err.phase, err.code), ("run", "requirement"));
     assert_eq!(err.source.start, [1, 10]);
+}
+
+#[test]
+fn closure_parameters_and_shorthand_use_the_same_call_model() {
+    assert_eq!(
+        evaluate(
+            r#"
+let binary = { (a, b) => a + b }
+let destructure = { ((_, b, _, _)) => b }
+let project = { $0[1] }
+let nested = { ($0, { $1 }) }
+part 1 = binary(2, 3)
+part 2 = destructure((1, 7, 2, 3))
+part 3 = project(("first", 9))
+let (_, inner) = nested(0)
+part 4 = inner("unused", 11)
+part 5 = [("first", 13)].map { $0[1] }[0]
+"#,
+        ),
+        [5, 7, 9, 11, 13].map(|n| json!({"Int": n.to_string()}))
+    );
+}
+
+#[test]
+fn extra_only_record_unpacks_evaluate_once_without_adding_arguments() {
+    let out = evaluate(
+        r#"
+var calls = 0
+fn next() { calls += 1; calls }
+fn zero() { 42 }
+fn identity(x) { x }
+part 1 = zero(..{extra:next()})
+part 2 = identity(next(), ..{extra:next()})
+part 3 = calls
+"#,
+    );
+    assert_eq!(
+        out,
+        vec![json!({"Int":"42"}), json!({"Int":"2"}), json!({"Int":"3"})]
+    );
 }

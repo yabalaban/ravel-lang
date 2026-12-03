@@ -131,7 +131,7 @@ type Identity<T> = alias T
 type Transform = alias fn(Amount) -> Amount
 type Pair<T> = alias (T, T)
 let pair: Pair<Amount> = (2,3)
-let increment: Transform = x => x + 1
+let increment: Transform = { x => x + 1 }
 let p: Identity<Point> = Coords { x: 4 }
 part 1 = match Only { Only => increment(p.x); }
 part 2 = p == { x: 4 }

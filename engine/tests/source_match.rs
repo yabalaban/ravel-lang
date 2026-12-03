@@ -52,7 +52,7 @@ part 4 = choose { true => 1; false => 2; }(false)
     let fatal = run("part 1 = choose 4 { 9 => 1; }", &lib).unwrap_err();
     assert_eq!(
         (fatal.phase, fatal.code, fatal.source.start),
-        ("run", "match", [1, 10])
+        ("compile", "type", [1, 10])
     );
 }
 
@@ -106,7 +106,7 @@ fn optional_prefix_applies_other_callable_projections_in_source_order() {
         "export import { argument } from \"./syntax/fragments.rl\"".into(),
     );
     let program = r#"
-syntax combine [argument] { "with" b=argument => a => (a,b); }
+syntax combine [argument] { "with" b=argument => { a => (a,b) }; }
 var i = 0
 fn next() { i += 1; i }
 part 1 = combine next() { with next() }
@@ -128,7 +128,7 @@ fn a_prefix_form_spelling_can_also_name_an_ordinary_function() {
     for _ in 0..30 {
         calls = format!("choose({calls})");
     }
-    let source = format!("let choose = n => n\npart 1 = {calls}");
+    let source = format!("let choose = {{ n => n }}\npart 1 = {calls}");
     assert_eq!(run(&source, &dialect()).unwrap(), vec![json!({"Int":"7"})]);
 }
 
@@ -140,11 +140,55 @@ part 1 = choose 2 +
     3 { x => x; }
 part 2 = choose not
     false { b => b; }
-part 3 = choose n =>
-    n + 1 { f => f(3); }
+part 3 = choose ({ n =>
+    n + 1 }) { f => f(3); }
 "#;
     assert_eq!(
         run(source, &dialect()).unwrap(),
         vec![json!({"Int":"5"}), json!({"Bool":true}), json!({"Int":"4"})]
+    );
+}
+
+#[test]
+fn literal_prefixes_preserve_direct_rule_projection_and_live_captures() {
+    let source = r#"
+syntax choose [expr] {
+    "use" "cases" arms=match_arms => arms;
+    "after" extra=expr "then" arms=match_arms => arms;
+}
+fn selected(x) {
+    choose x { use cases n => { return n }; }
+    -1
+}
+part 1 = selected(9)
+part 2 = collect {
+    for x in [1, 2, 3, 4] {
+        choose x { use cases
+            2 => { continue };
+            4 => { break };
+            n => { yield n };
+        }
+    }
+}
+var calls = 0
+fn next() { calls += 1; calls }
+part 3 = choose next() { after next() then n => n; }
+part 4 = calls
+syntax recognize { "using" rules=pattern_rules => rules; }
+let grammar = recognize { using int => None; }
+let a: Option<Int> = "1".parse { grammar }
+let b: Option<Bool> = "2".parse { grammar }
+part 5 = (a == None, b == None)
+"#;
+    let out = run(source, &ravel_engine::standard_library()).unwrap();
+    assert_eq!(
+        out,
+        vec![
+            json!({"Int":"9"}),
+            json!({"List":[{"Int":"1"},{"Int":"3"}]}),
+            json!({"Int":"1"}),
+            json!({"Int":"2"}),
+            json!({"Tuple":[{"Bool":true},{"Bool":true}]}),
+        ]
     );
 }

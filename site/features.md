@@ -49,9 +49,23 @@ edited[0][1] = 9
 part 1 = (original[0][1], edited[0][1])
 ```
 
-The result is **(3, 9)**. A closure captures a binding, so it sees subsequent assignments to a captured variable. A tuple pattern in `xs.map { (a, b) => a + b }` unpacks one argument, while `(a, b) => a + b` defines a function with two arguments. A block returns its final expression. A trailing statement semicolon discards that value. Named call labels such as `first:` let the checker select an overload.
+The result is **(3, 9)**. A closure captures a binding, so it sees subsequent assignments to a captured variable. A closure written as `{ (a, b) => a + b }` takes two arguments. To unpack a tuple argument, write `{ ((a, b)) => a + b }`. The same syntax works in a trailing call such as `xs.map { ((a, b)) => a + b }`. A block returns its final expression. A trailing statement semicolon discards that value.
 
-A parameter annotated `readonly fn(Int) -> Bool` requires a callback whose effects the checker can verify. It may update temporary local variables. A write to captured state or a resource read is rejected in a read-only context. Recognition projections and weighted-search callbacks use this rule. The checker follows calls and forwarded callbacks and can conservatively reject code when it cannot establish their effects.
+When a closure omits its parameter list, `$0`, `$1`, and later placeholders refer to its arguments. For instance, `{ $0[1] }` extracts the second entry from the tuple supplied as its first argument.
+
+A direct call can pass positionals, spell parameter names in any order, and omit parameters with defaults. Tuple unpacking supplies positionals and record unpacking binds by name. A record with extra fields can be unpacked when it covers every required parameter still unbound.
+
+```rl
+fn difference(a: Int, b: Int = 1) { a - b }
+
+part 1 = difference(5)
+part 2 = difference(b: 2, a: 5)
+part 3 = difference(..{ a: 5, b: 2, note: "example" })
+let subtract = difference
+part 4 = subtract(..(5, 2))
+```
+
+Defaults evaluate when their declaration executes. A function value such as `subtract` takes its full positional argument list. Pattern recognition restricts effects inside grammar projections. Project callbacks can update captured variables in ordinary calls.
 
 [Writable places](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/eval/places.rs) · [Effect checking](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/check/effects.rs)
 
@@ -80,7 +94,7 @@ A `Pattern<T>` is a first-class recognizer. A clause describes what to consume a
 ```rl
 let point = pattern { x=int "," y=int; }
 let points = "01,2\n-3,4".parse { lines { point } }
-part 1 = points.map(p => p.x + p.y)
+part 1 = points.map { p => p.x + p.y }
 ```
 
 The result is **[3, 1]**. A whole-text parse requires complete consumption. `scan` finds successive nonoverlapping matches in surrounding text. `sep`, `many`, `words`, `lines`, and `sections` compose recognizers over bounded regions. A successful repeated step must advance the cursor. An empty match during repetition raises a grammar error.
@@ -123,7 +137,7 @@ The result is **2**. Quoted tokens give the form its spelling. Each `expr` captu
 
 The Rust parser reads visible declarations while loading modules, recognizes their clauses, and lowers an invocation into a spanned expression for checking. The prelude uses the same machinery to expose `graph`, `digraph`, `match`, and `pattern`. A project can export its own forms through ordinary module imports.
 
-[Syntax fragments](library-syntax-fragments.html) · [Syntax lowering](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/syntax/lowering.rs) · [Metered billing](examples.html#metered-billing)
+[Syntax fragments](library-syntax-fragments.html) · [Syntax lowering](https://github.com/yabalaban/ravel-lang/blob/main/engine/src/syntax/clauses.rs) · [Metered billing](examples.html#metered-billing)
 
 ## Grids and graph search
 

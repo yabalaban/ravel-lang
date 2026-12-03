@@ -37,13 +37,13 @@ export extension fn adjacent_pairs(self: Iterable<_>) {
 }
 
 export extension fn pairs(self: Iterable<_>, by key) {
-    { iter: () => {
+    { iter: { () =>
         let pull = self.iter()
         var groups = map()
         var group = []
         var left = 0
         var done = false
-        () => {
+        { () =>
             if done { return None }
             while left + 1 >= group.len() {
                 if case Some(item) = pull() {
@@ -64,7 +64,15 @@ export extension fn pairs(self: Iterable<_>, by key) {
         }
     } }
 }
-export extension fn pairs(self: Iterable<_>) { self.pairs(by: _ => 0) }
+export extension fn pairs(self: Iterable<_>) { self.pairs(by: { _ => 0 }) }
+
+fn window_snapshot(_ buffer, _ oldest, _ k) {
+    if oldest == 0 { return buffer }
+    collect {
+        for i in oldest..k { yield buffer[i] }
+        for i in 0..oldest { yield buffer[i] }
+    }
+}
 
 export extension fn windows(self: Iterable<_>, _ k: Int) {
     if k <= 0 { fail("windows requires a positive size") }
@@ -79,12 +87,39 @@ export extension fn windows(self: Iterable<_>, _ k: Int) {
                 buffer[oldest] = item
                 oldest = (oldest + 1) % k
             }
-            if oldest == 0 { yield buffer } else {
-                yield collect {
-                    for i in oldest..k { yield buffer[i] }
-                    for i in 0..oldest { yield buffer[i] }
-                }
-            }
+            yield window_snapshot(buffer, oldest, k)
         }
     }
+}
+
+export extension fn windows_view(self: Iterable<_>, _ k: Int) {
+    if k <= 0 { fail("windows requires a positive size") }
+    { iter: { () =>
+        let pull = self.iter()
+        var buffer = []
+        var oldest = 0
+        var done = false
+        { () =>
+            if done { return None }
+            if buffer.len() < k {
+                while buffer.len() < k {
+                    if case Some(item) = pull() {
+                        buffer.push(item)
+                    } else {
+                        done = true
+                        return None
+                    }
+                }
+            } else {
+                if case Some(item) = pull() {
+                    buffer[oldest] = item
+                    oldest = (oldest + 1) % k
+                } else {
+                    done = true
+                    return None
+                }
+            }
+            Some(window_snapshot(buffer, oldest, k))
+        }
+    } }
 }
