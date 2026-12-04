@@ -25,5 +25,6 @@ let after_literal = __after_literal
 let reject_region = __reject_region
 
 // Fatal diagnostics and native text representation.
+let print_line = __print_line
 let raise_requirement = __fail
 let slice_text = __slice_text

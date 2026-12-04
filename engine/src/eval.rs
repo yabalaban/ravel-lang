@@ -239,6 +239,7 @@ pub struct Context<'a> {
     pub program: &'a Program,
     pub path: String,
     resource: &'a dyn Fn(&str) -> Option<String>,
+    pub(crate) print_line: &'a dyn Fn(&str),
     pub(crate) pattern_input: Option<Rc<crate::grammar::Cursor>>,
     formatting: Vec<(usize, Value)>,
     observer: Option<Observer<'a>>,
@@ -261,21 +262,57 @@ pub fn run_observed<'a>(
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<&'a dyn Fn(&crate::Span, &Env)>,
 ) -> Result<Json, Diagnostic> {
-    run_inner(
+    run_buffered(
         program,
         resource,
         observer.map(|f| Observer::Native(f, BTreeMap::new())),
     )
 }
 
-fn run_inner<'a>(
+/// Streams each completed print to the host, including output before a runtime fault.
+pub fn run_with_output(
+    program: &Program,
+    resource: &dyn Fn(&str) -> Option<String>,
+    print_line: &dyn Fn(&str),
+) -> Result<Json, Diagnostic> {
+    run_inner(program, resource, None, print_line)
+}
+
+fn run_buffered<'a>(
     program: &'a Program,
     resource: &'a dyn Fn(&str) -> Option<String>,
     observer: Option<Observer<'a>>,
 ) -> Result<Json, Diagnostic> {
+    let lines = RefCell::new(Vec::new());
+    let result = run_inner(program, resource, observer, &|s| {
+        lines.borrow_mut().push(s.to_owned())
+    });
+    let lines = lines.into_inner();
+    if lines.is_empty() {
+        return result;
+    }
+    match result {
+        Ok(mut report) => {
+            report["printed"] = json!(lines);
+            Ok(report)
+        }
+        Err(mut diagnostic) => {
+            diagnostic.printed = lines;
+            Err(diagnostic)
+        }
+    }
+}
+
+fn run_inner<'a>(
+    program: &'a Program,
+    resource: &'a dyn Fn(&str) -> Option<String>,
+    observer: Option<Observer<'a>>,
+    print_line: &'a dyn Fn(&str),
+) -> Result<Json, Diagnostic> {
     let heap = Rc::new(lifetime::ScopeHeap::default());
     let mut ctx = Context {
         observer,
+        print_line,
         program,
         path: program.entry.clone(),
         resource,
@@ -563,12 +600,12 @@ impl<'a> Context<'a> {
     fn no_match(&self, span: Range, v: &Value) -> Signal {
         let mut diagnostic = self.error(span, "match", format!("no pattern matched {v:?}"));
         if let Some((text, Some(origin))) = v.as_text() {
-            diagnostic.data = Some(crate::DataSpan::new(
+            diagnostic.data = Some(Box::new(crate::DataSpan::new(
                 &origin.path,
                 &origin.source,
                 [origin.offset, origin.offset + text.len()],
                 vec!["matching pattern".to_owned()],
-            ));
+            )));
         }
         diagnostic.into()
     }

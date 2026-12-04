@@ -115,6 +115,7 @@ impl Cx<'_> {
                 | I::AfterLiteral
                 | I::RejectRegion
                 | I::Recognize
+                | I::PrintLine
                 | I::Fail
         ) {
             self.text_type(s)?;
@@ -162,6 +163,7 @@ impl Cx<'_> {
                     fun(vec![], result),
                 )
             }
+            I::PrintLine => fun(vec![text()], atom("Unit")),
             I::Fail => fun(vec![atom(TEXT_TYPE)], Y::Never),
             I::Push => fun(vec![list(element.clone()), element], atom("Unit")),
             I::PopLast => fun(vec![list(element.clone())], element),
@@ -381,6 +383,9 @@ impl Cx<'_> {
                     if let Some((_, wrap)) = args.get(if n == I::Recognize { 4 } else { 5 }) {
                         self.call_effect(self.origin(wrap), vec![None], s);
                     }
+                }
+                if n == I::PrintLine {
+                    self.note_effect(None);
                 }
                 if n.writes_receiver() {
                     if let Some((_, target)) = args.first() {

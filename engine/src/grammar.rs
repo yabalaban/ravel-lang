@@ -556,12 +556,12 @@ pub fn attempt(
                         .ctx
                         .error(site, "parse", format!("expected {}", expected.join(" or ")));
                 if let Some(origin) = origin {
-                    diag.data = Some(DataSpan::new(
+                    diag.data = Some(Box::new(DataSpan::new(
                         &origin.path,
                         &origin.source,
                         m.range.map(|byte| byte + origin.offset),
                         expected,
-                    ));
+                    )));
                 }
                 Err(diag.into())
             }

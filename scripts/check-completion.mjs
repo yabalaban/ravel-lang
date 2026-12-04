@@ -359,7 +359,8 @@ assert.deepEqual(names('import { meters, |, Distance } from "./distance.rl"', mo
 assert.equal(insert('import { wa|lk } from "./distance.rl"', 'walk', moduleScope), 'import { walk| } from "./distance.rl"');
 assert.equal(insert('import { dis| } from "./distance.rl"', 'display', moduleScope), 'import { display| } from "./distance.rl"');
 assert.deepEqual(names('import { | } from "std/core/intrinsics.rl"', imports), []);
-assert.deepEqual(names('import { | } from "std/core/output.rl"', imports).sort(), ['Debug','Display','Encode','debug','display','encode']);
+assert.deepEqual(names('import { | } from "std/core/output.rl"', imports).sort(), ['Debug','Display','Encode','debug','display','encode','print']);
+assert.ok(names('[1].index_|').includes('index_of'));
 assert.ok(!names('import { helper } from "./distance.rl"\nhel|', moduleScope).includes('helper'));
 assert.deepEqual(names('local |'), ['let', 'var', 'fn', 'extension', 'type', 'concept', 'syntax']);
 assert.deepEqual(names('local extension |'), ['fn']);

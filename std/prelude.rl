@@ -10,7 +10,7 @@ export import { Iterable, Indexable, IndexedSequence, Countable, Hashable, Compa
 export import { at, iter, len, contains } from "std/core/access.rl"
 export import { List, push, pop_last } from "std/core/array.rl"
 export import { Map, map, lookup, keys, values, remove } from "std/core/map.rl"
-export import { Encode, Display, Debug, encode, display, debug } from "std/core/output.rl"
+export import { Encode, Display, Debug, encode, display, debug, print } from "std/core/output.rl"
 export import { slice } from "std/core/slice.rl"
 
 export import { chars, words } from "./patterns/tokens.rl"
@@ -24,8 +24,8 @@ export import { sort, rank } from "./ordering/sort.rl"
 
 export import { Set, set, to_set, add, union, intersection } from "./collections/set.rl"
 export import { map, filter, filter_map, flat_map } from "./collections/transform.rl"
-export import { matching, select, find, take } from "./collections/selection.rl"
-export import { reversed, indices, enumerate, zip, adjacent_pairs, pairs, windows, windows_view } from "./collections/traversal.rl"
+export import { matching, select, find, index_of, take } from "./collections/selection.rl"
+export import { cycled, reversed, indices, enumerate, zip, adjacent_pairs, pairs, windows, windows_view } from "./collections/traversal.rl"
 export import { fold, sum, min, max, count_distinct_by } from "./collections/reduce.rl"
 export import { Counter, counter, items, most_common, least_common } from "./collections/counter.rl"
 

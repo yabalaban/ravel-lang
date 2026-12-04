@@ -48,7 +48,7 @@ if (result.error) {
 }
 ```
 
-The compiled bytes are a standalone module with zero imports. A JavaScript host can cache a `WebAssembly.Module` and call `run` with it repeatedly. The adapter creates a fresh instance per run. Large integers and part labels cross the boundary as decimal strings. Runtime errors return `{error}` and successful runs return `{parts}`. A worker lets an interactive host cancel a long-running build or program. The [specification](../SPEC.md#10-required-webassembly-target) defines the binary interface for other hosts.
+The compiled bytes are a standalone module with zero imports. A JavaScript host can cache a `WebAssembly.Module` and call `run` with it repeatedly. The adapter creates a fresh instance per run. Large integers and part labels cross the boundary as decimal strings. Runtime errors return `{error}` and successful runs return `{parts}`. When a program calls `print`, each string appears in order in `result.printed` on success or `result.error.printed` on failure. A debugger pause carries the transcript so far in `result.printed`. Replace the previous transcript each time you resume. A worker lets an interactive host cancel a long-running build or program. The [specification](../SPEC.md#10-required-webassembly-target) defines the binary interface for other hosts.
 
 ## Run a compiled program
 

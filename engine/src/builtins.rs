@@ -33,6 +33,7 @@ intrinsics! {
     SplitRegion => "__split_region",
     AfterLiteral => "__after_literal",
     RejectRegion => "__reject_region",
+    PrintLine => "__print_line",
     Fail => "__fail",
     SliceText => "__slice_text",
 }
@@ -101,6 +102,13 @@ pub fn invoke(ctx: &mut Context<'_>, name: I, args: Vec<Value>, site: Range) -> 
                 Rc::from(&text.bytes[lo..hi]),
                 text.origin.as_ref().map(|o| o.shift(lo)),
             ))
+        }
+        (I::PrintLine, [value]) => {
+            let (line, _) = value
+                .as_text()
+                .ok_or_else(|| ctx.error(site, "type", "print requires display text"))?;
+            (ctx.print_line)(&line);
+            Ok(V::Unit)
         }
         (I::Fail, [value]) => {
             let (msg, _) = value

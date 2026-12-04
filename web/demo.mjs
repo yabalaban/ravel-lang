@@ -1,4 +1,4 @@
-import {display, diagnostic} from './format.mjs';
+import {runOutput, diagnostic} from './format.mjs';
 import {asset, loadToolchain} from './toolchain.mjs';
 import {highlight, highlightVocabulary} from './highlight.mjs';
 import {fragmentTargets, libraryCompletions} from './completion.mjs';
@@ -115,7 +115,7 @@ async function runExample() {
                 if (data.error) output(diagnostic(data.error), true);
                 else if (data.hostError) output(data.hostError, true);
                 else {
-                    output(data.parts.map(p => `Part ${p.label}: ${display(p.value)}`).join('\n') || 'No parts declared.');
+                    output(runOutput(data));
                     starterHint.hidden = example !== starterKey ||
                         doc.sources['main.rl'] !== bundle.examples[starterKey].sources['main.rl'];
                 }

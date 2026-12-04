@@ -23,6 +23,16 @@ try {
     assert.deepEqual(await run(result.module,{ignored:'x'.repeat(100000)}),expected);
     assert.equal((await compile(compiler,entry,'part 1 = missing',prelude)).error.code,'type');
 } finally {await rm(directory,{recursive:true,force:true});}
+const trace = `print("🍐é".index_of('é')!)\nprint("done")\nfail("stop")`;
+const traced = await compile(compiler, entry, trace, prelude);
+assert.ok(traced.module, JSON.stringify(traced.error));
+const failure = await run(traced.module);
+assert.equal(failure.error.code, 'requirement');
+assert.deepEqual(failure.error.printed, ['1', 'done']);
+const stop = await debug(compiler, entry, trace, prelude, {}, {mode:'continue', breakpoints:[{path:entry, line:2}]});
+assert.deepEqual(stop.printed, ['1']);
+const end = await debug(compiler, entry, trace, prelude, {}, {mode:'continue', after:stop.paused.index});
+assert.deepEqual(end, failure);
 const debugSources = {'main.rl': 'var n = 1\nwhile n < 3 {\n  n += 1\n}\npart 1 = n'};
 const step = command => debug(compiler, entry, debugSources, prelude, {}, command);
 const start = await step({});

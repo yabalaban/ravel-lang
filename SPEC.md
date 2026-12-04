@@ -294,19 +294,21 @@ The primitive calling convention inside a particular compiler/library pair is pr
 
 A writable extension declares a named first parameter with `var`, for example `extension fn bump(var self: Box) { self.n += 1 }`. This is available to project and library modules. Selection requires a writable place, including for a saved method. Evaluate the receiver path before the arguments and retain its evaluated keys. A saved method acts on the current receiver. Native storage is projected directly. A computed subscript supplies a local value for each call and receives one `updated` on normal or early return. Capturing this local value does not extend the writeback beyond the call. A writable extension cannot satisfy a value-receiver concept requirement. See [RE-0038](evolution/proposals/0038-writable-receivers.md).
 
-Named functions and extensions can require a read-only callback, as in `fn apply(f: readonly fn(Int) -> Int) { f(1) }`. Each actual callback must be provably free of resource reads and writes to captured state. The callback may mutate fresh local state. Nested closures can rely on a declared contract.
+Named functions and extensions can require a read-only callback, as in `fn apply(f: readonly fn(Int) -> Int) { f(1) }`. Each actual callback must be provably free of printing, resource reads and writes to captured state. The callback may mutate fresh local state. Nested closures can rely on a declared contract.
 
 | Family | Operations | Contract |
 |---|---|---|
 | Size and membership | `len()`, `contains(x)`, `indices()`, `x in xs` | Int size; membership by equality (keys for maps); `indices()` returns `0..len()` for an indexed sequence. |
 | Sequences | `map(f)`, `filter(f)`, `filter_map(f)`, `zip(ys)`, `adjacent_pairs()`, `windows(k)` | Eager lists in traversal order. Filter-map calls the callback once per element and collects the payloads of `Some` results. Zip creates both cursors, pulls left first, and stops when either is exhausted. If the right side ends first, one unmatched left item has been consumed. Pairs/windows omit incomplete tails; require k > 0. |
 | Pair combinations | `xs.pairs()`, `xs.pairs(by: key)` | A lazy iterable. Each new item pairs with earlier positions in encounter order, producing (earlier, later). A key function restricts pairs to equal hashable keys and runs once per item consumed. Each traversal starts a fresh cursor. |
+| Search | `index_of(source, needle)`, `source.index_of(needle)` | Accept any Iterable whose items support equality with the needle. Return the zero-based position of the first equal item as `Some(Int)`, or `None` on exhaustion. Text positions count Unicode scalars. Maps yield key/value pairs in insertion order. |
 | Traversal | `find(predicate)`, `enumerate()`, `flat_map(f)` | Find stops on the first match and returns an Option. Enumeration produces zero-based index/item pairs. Flat-map visits each inner iterable in order. The latter two return lists. |
 | List and keyed collections | `reversed()`, map `lookup(key)`, `keys()`, `values()`, set `union(other)`, `intersection(other)` | Reversal returns a list. Lookup distinguishes a missing key from a stored None. Key and value lists use insertion order. Union appends new right-hand elements to the left set's order. Intersection retains left-hand order. Both return new sets. |
 | Reduction | `sum(xs)`, `min()`, `max()`, `to_set()`, `count_distinct_by(f)` | Exact Int sum; both extrema require nonempty ordered input and retain the first tie; distinctness uses hashable values/keys. |
 | Mutation | list `push(x)`, `pop_last()`; set `add(x)` | Mutable receiver required. Push/add return Unit. Pop removes and returns the last element or fails on empty. |
 | Construction | `set(xs)`, `map()`, `[]`, `{}` | Elements inferred from context; empty map literal takes Map type. Option<T> supplies None and Some(T). |
 | Lazy selection | `xs.select { pat where test => value }` | The guard is optional. Each cursor pulls until the next successful arm or exhaustion. Opening a new cursor reruns the selection. The receiver is evaluated once at construction. |
+| Cycling | `cycled(start, next, stop = { _ => false })`, `xs.cycled(stop = { _ => false })` | Each cursor lazily produces successive states beginning at `next(start)`, or repeats the traversal order of an Iterable, opening a fresh cursor per lap. The first item satisfying `stop` ends the cursor before that item is yielded. An empty lap ends the cursor. |
 | Bounded traversal | `take(n)` | Eager prefix. Negative n fails. Zero skips cursor creation. Positive n visits at most n items without pulling a successor. |
 | Text construction | `text(chars)`, `pieces.join(separator)`, `s.slice(lo..hi)` | Construct text from scalar or text traversals in encounter order. Slice requires 0 ≤ lo ≤ hi ≤ scalar length and preserves the resource location. |
 | Key removal | `set.remove(key)`, `map.remove(key)` | Mutable receiver, Bool result. Preserve survivor order. Reinserting appends. |
@@ -360,6 +362,8 @@ The prelude exposes three concepts from `std/core/output.rl`. A public extension
 
 Re-entering the same formatter on an equal receiver during interpolation is a runtime requirement failure. An error during projection or formatting aborts the run like any other expression error.
 
+`print(value)` evaluates its argument once, emits its display text followed by a newline, and returns Unit. Printing is a host effect and is forbidden in read-only contexts. The CLI streams each call to stderr before evaluation continues. It writes the parts JSON to stdout on success and a diagnostic JSON object on the last line of stderr on failure.
+
 ## 9. Failure and diagnostics
 
 A static error prevents execution. The first dynamic error ends the run. Programs have no exception recovery. Host cancellation and resource exhaustion are distinct host outcomes; neither may produce a successful partial result.
@@ -391,6 +395,8 @@ A debugger must be able to associate a stop with a module and source span and in
 **Request:** JSON object `{"resources":{"relative/path":"text"}}` using canonical bundle paths. Empty input uses `{"resources":{}}`. Sources and resource names and contents must be valid Unicode text.
 
 **Success:** JSON object `{"parts":[{"label":"1","value":{"Int":"9223372036854775808"}}]}`. Labels and Int values use canonical signed decimal strings (no leading zeros or plus, zero spelled `0`). **Failure:** `{"error":{...}}` with §9 fields. A span is `{"path":"main.rl","start":[line,column],"end":[line,column]}`; data adds `excerpt` and an array `expected`. JSON object member order carries no meaning.
+
+After a program prints, a buffered run includes a `printed` array of strings, one per call, without the added newline. Success and debugger pause reports carry the array at the top level. Runtime diagnostics carry it inside `error`. Debugger replay returns the transcript from the start of the run through the current stop. Omit the field when no calls have printed.
 
 The JSON below specifies the executable boundary only. Browser compiler packaging may have its own byte-level ABI; its public adapter must accept an entry path and two path-to-source maps (project and trusted library) and return either Uint8Array module bytes or compile diagnostics. The native compiler must expose the same compile operation for offline builds.
 

@@ -254,3 +254,30 @@ fn debugger_samples_large_text_and_collections_without_expanding_bindings() {
     let late = stop(72);
     assert_eq!(late["paused"]["locals"].as_array().unwrap().len(), 64);
 }
+
+#[test]
+fn print_uses_display_and_preserves_output_before_failure() {
+    let program = compile(
+        r#"type Marker = Mark
+extension fn display(self:Marker) { "📍" }
+print(Mark)
+part 1 = print("next")"#,
+    )
+    .unwrap();
+    let report = eval::run(&program, &Files::new()).unwrap();
+    assert_eq!(report["printed"], json!(["📍", "next"]));
+    assert_eq!(report["parts"][0]["value"], json!({"Unit":null}));
+
+    let program = compile("print(42)\nfail(\"stop\")").unwrap();
+    let fault = eval::run(&program, &Files::new()).unwrap_err();
+    assert_eq!(fault.printed, ["42"]);
+    let lines = std::cell::RefCell::new(Vec::new());
+    let fault = eval::run_with_output(&program, &|_| None, &|line| {
+        lines.borrow_mut().push(line.to_owned())
+    })
+    .unwrap_err();
+    assert_eq!(lines.into_inner(), ["42"]);
+    assert!(fault.printed.is_empty());
+
+    invalid("fn emit(x) { print(x) }\ntype A=One\nextension fn display(self:A){emit(1); \"one\"}\nprint(One)", "effect");
+}

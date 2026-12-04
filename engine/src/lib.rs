@@ -92,7 +92,9 @@ pub struct Diagnostic {
     pub source: Span,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<DataSpan>,
+    pub data: Option<Box<DataSpan>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub printed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -183,6 +185,7 @@ impl Program {
             ),
             message: message.into(),
             data: None,
+            printed: Vec::new(),
         }
     }
 }
@@ -239,6 +242,7 @@ fn bundle_error(path: &str, message: impl Into<String>) -> Diagnostic {
         source: Span::new(path, "", [0, 0]),
         message: message.into(),
         data: None,
+        printed: Vec::new(),
     }
 }
 

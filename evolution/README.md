@@ -51,6 +51,9 @@ The [implementation plan](implementation-plan.md) tracks dependencies and accept
 | RE-0040 | [Structured output, display and diagnostic text](proposals/0040-output-protocols.md) | Draft with implementation | Pending |
 | RE-0041 | [Public module declarations by default](proposals/0041-default-module-visibility.md) | Draft with implementation | Pending |
 | RE-0042 | [One name per parameter](proposals/0042-simple-parameters.md) | Draft with implementation | Pending |
+| RE-0043 | [Printing display text](proposals/0043-print.md) | Draft with implementation | Pending |
+| RE-0044 | [Finding an item’s traversal index](proposals/0044-index-of.md) | Draft with implementation | Pending |
+| RE-0045 | [Lazy cycling](proposals/0045-lazy-cycling.md) | Draft with implementation | Pending |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

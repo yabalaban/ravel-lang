@@ -1,6 +1,6 @@
 import {createEditor} from './editor.mjs';
 import {initLayout} from './layout.mjs';
-import {display, diagnostic} from './format.mjs';
+import {runOutput, diagnostic} from './format.mjs';
 import {asset, loadToolchain} from './toolchain.mjs';
 
 const get = id => document.getElementById(id);
@@ -44,7 +44,7 @@ function reset() {
     setPhase(toolchain ? 'Ready' : phase);
 }
 
-function stoppedAt(stop) {
+function stoppedAt(stop, printed = []) {
     paused = stop;
     const {path, start: [line, column]} = stop.source;
     get('ide-location').textContent = `${path}:${line}:${column}`;
@@ -65,7 +65,9 @@ function stoppedAt(stop) {
     if (list.childElementCount) locals.replaceChildren(list);
     else locals.textContent = 'No local bindings yet.';
     if (stop.localsTruncated) locals.append('Additional bindings omitted.');
-    get('ide-output').textContent = stop.reason === 'limit' ? 'Debug step limit reached. Continue to inspect more statements.' : '';
+    const lines = [...printed];
+    if (stop.reason === 'limit') lines.push('Debug step limit reached. Continue to inspect more statements.');
+    get('ide-output').textContent = lines.join('\n');
     setPhase('Paused');
 }
 
@@ -89,12 +91,12 @@ function receive(event) {
     const result = event.data;
     try {
         if (result.error || result.hostError) { failure(result.error ?? result.hostError); return; }
-        if (result.paused) { stoppedAt(result.paused); return; }
+        if (result.paused) { stoppedAt(result.paused, result.printed); return; }
         paused = null;
         editor.clearLocation();
         get('ide-location').textContent = '';
         get('ide-locals').textContent = 'Pause to inspect bindings.';
-        get('ide-output').textContent = result.parts.map(p => `Part ${p.label}: ${display(p.value)}`).join('\n') || 'No parts declared.';
+        get('ide-output').textContent = runOutput(result);
         setPhase('Complete');
         layout.showPane('output');
     } catch (error) {

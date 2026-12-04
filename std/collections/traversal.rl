@@ -6,6 +6,45 @@ import { len } from "std/core/access.rl"
 import { push } from "std/core/array.rl"
 import { map } from "std/core/map.rl"
 
+fn cycled(start, next, stop = { _ => false }) {
+    { iter: { () =>
+        var state = start
+        var done = false
+        { () =>
+            if done { return None }
+            state = next(state)
+            done = stop(state)
+            if done { None } else { Some(state) }
+        }
+    } }
+}
+
+extension fn cycled(self: Iterable<_>, stop = { _ => false }) {
+    { iter: { () =>
+        var pull = self.iter()
+        var had_item = false
+        var done = false
+        { () =>
+            if done { return None }
+            var item = pull()
+            if case None = item {
+                if had_item {
+                    pull = self.iter()
+                    item = pull()
+                }
+            }
+            if case Some(value) = item {
+                if not stop(value) {
+                    had_item = true
+                    return item
+                }
+            }
+            done = true
+            None
+        }
+    } }
+}
+
 extension fn indices(self: IndexedSequence<_>) { 0..self.len() }
 
 extension fn enumerate(self: Iterable<_>) {

@@ -112,6 +112,30 @@ part 1 = scale { next(): 3; 4; }
 part 2 = calls`, run(answers(ints(6,8), int(1)))),
         staticCase('SyntaxScope05', 'unbalanced quoted delimiters are rejected in the declaration',
             'syntax pair { "(" x=expr => x; }\npart 1 = 0', 'syntax', at(1)),
+        project('Cycled01', 'state transitions are lazy, exclude the stop and stay exhausted', `var steps = 0
+let view = cycled(1, next: { n => steps += 1; n * 2 }, stop: { n => n == 8 })
+part 1 = (view.take(0), steps)
+let a = view.iter()
+let b = view.iter()
+part 2 = (a()!, a()!, b()!, steps)
+part 3 = (a() == None, a() == None, steps)
+part 4 = cycled("r", next: { s => "\\(s)o" }).take(2)
+part 5 = cycled(0, next: { n => n }, stop: { n => n == 0 }).take(3)`,
+            run(answers(tuple(list(),int(0)), tuple(int(2),int(4),int(2),int(3)),
+                tuple(bool(true),bool(true),int(4)), list(text('ro'),text('roo')), list()))),
+        project('Cycled02', 'iterables reopen lazily and empty laps terminate', `var opens = 0
+let source = { iter: { () => opens += 1; [4, 7].iter() } }
+let view = source.cycled()
+part 1 = (view.take(0), opens)
+part 2 = (view.take(5), opens)
+var visits = 0
+let pull = "🍐é".cycled(stop: { ch => visits += 1; visits == 3 }).iter()
+part 3 = (pull()!, pull()!, pull() == None, pull() == None, visits)
+let empty: List<Int> = []
+part 4 = empty.cycled().take(1)
+part 5 = set([7, 3, 7]).cycled().take(3)`,
+            run(answers(tuple(list(),int(0)),tuple(ints(4,7,4,7,4),int(3)),
+                tuple({Char:'🍐'},{Char:'é'},bool(true),bool(true),int(3)),list(),ints(7,3,7)))),
         project('LibraryAPI01', 'grid dimensions and optional lookup distinguish missing coordinates from empty cells', `let grid = [[None, Some(7)]].grid()
 let empty: Grid<Int> = [[],[]].grid()
 var visits = 0

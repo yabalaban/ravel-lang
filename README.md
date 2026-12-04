@@ -32,6 +32,8 @@ When migrating existing code, mark formerly private declarations `local` and ren
 
 For syntax highlighting and completions in desktop VS Code, download [Ravel for VS Code](https://yabalaban.github.io/ravel-lang/ravel-language.vsix) and choose **Extensions: Install from VSIX…** in the Command Palette. Open a folder with `.rl` files, then type `import { bfs } from "std/graph/` to complete the module path. [Extension guide](editors/vscode/README.md) · [Library source guide](std/README.md)
 
+Use `print(value)` to see intermediate values in the terminal as the program runs. Each call formats its argument with `display` and writes a line to stderr.
+
 In the VS Code integrated terminal, run `target/release/ravel run examples/depths/main.rl` from the checkout, or use the absolute path to the binary in another workspace.
 
 When developing locally, run `./scripts/rebuild-vscode.sh` from the repo root to rebuild `target/release/ravel` and reinstall the matching extension. The script uses the Rust setup below, Node.js with `npx`, and the VS Code `code` command.

@@ -29,6 +29,17 @@ extension fn find(self: Iterable<_>, predicate) {
     None
 }
 
+fn index_of(source: Iterable<_>, needle) -> Option<Int> {
+    var index = 0
+    for item in source {
+        if item == needle { return Some(index) }
+        index += 1
+    }
+    None
+}
+
+extension fn index_of(self: Iterable<_>, needle) { index_of(self, needle) }
+
 extension fn take(self: Iterable<_>, n: Int) {
     if n < 0 { fail("take requires a nonnegative count") }
     if n == 0 { return [] }

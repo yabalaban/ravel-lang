@@ -74,7 +74,7 @@ pub fn run(
     command: Command,
 ) -> Result<Json, crate::Diagnostic> {
     let cursor = Cursor::new(program, command);
-    super::run_inner(
+    super::run_buffered(
         program,
         &|p| resources.get(p).cloned(),
         Some(Observer::Debug(cursor)),

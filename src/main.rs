@@ -76,8 +76,10 @@ fn execute(args: &[String]) -> Result<(), String> {
     if let Some(dest) = dest {
         fs::write(&dest, emit(&program)).map_err(|e| format!("{}: {e}", dest.display()))?;
     } else {
-        let result = eval::run_with(&program, &|path| bundled(&root, path).ok())
-            .map_err(|e| serde_json::json!({"error":e}).to_string())?;
+        let result = eval::run_with_output(&program, &|path| bundled(&root, path).ok(), &|line| {
+            eprintln!("{line}")
+        })
+        .map_err(|e| serde_json::json!({"error":e}).to_string())?;
         println!("{result}");
     }
     Ok(())

@@ -195,3 +195,42 @@ fn source_grid_and_graph_hide_representation_outside_their_module() {
         );
     }
 }
+
+#[test]
+fn index_of_searches_iterables_by_traversal_position() {
+    let parts = execute(
+        r#"
+var table = map()
+table["z"] = 7
+table["a"] = 3
+let empty: List<Int> = []
+part 1 = index_of("🍐é🍐", 'é')!
+part 2 = [5,4,5].index_of(5)!
+part 3 = (10..20).index_of(12)!
+part 4 = set([4,3,4]).index_of(3)!
+part 5 = table.index_of(("a",3))!
+part 6 = empty.index_of(42) == None
+part 7 = [2,3].index_of(9) == None
+let stream = { iter: { () => var n = 0; { () => n += 1; if n > 3 { fail("overread") }; Some(n) } } }
+part 8 = stream.index_of(3)!
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        parts,
+        vec![
+            int(1),
+            int(0),
+            int(2),
+            int(1),
+            int(1),
+            json!({"Bool":true}),
+            json!({"Bool":true}),
+            int(2)
+        ]
+    );
+    assert_eq!(
+        execute(r#"part 1 = [1].index_of("1")"#).unwrap_err().phase,
+        "compile"
+    );
+}

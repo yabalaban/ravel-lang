@@ -1,4 +1,5 @@
 import { Text } from "./text.rl"
+import { print_line } from "./intrinsics.rl"
 
 // A projection may have any result type. The output boundary checks that
 // the projected value can itself be encoded.
@@ -13,4 +14,5 @@ extension fn debug(self) { "\(debug: self)" }
 
 fn encode(value: Encode) { value.encode() }
 fn display(value) { "\(value)" }
+fn print(value) { print_line(display(value)) }
 fn debug(value) { "\(debug: value)" }
