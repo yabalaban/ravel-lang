@@ -1,6 +1,6 @@
 import {tokens as scan} from './tokens.mjs';
 // Lightweight completion for half-written source. The compiler remains authoritative for types.
-const keywords = '#resource import from export local type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default true false'.split(' ');
+const keywords = '#resource import from export local type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div mod where count any all default true false'.split(' ');
 export const coreTypes = ['Unit', 'Bool', 'Int', 'Char', 'Array', 'OrderedMap'];
 const declarationNames = 'let var fn extension type concept syntax'.split(' ');
 const patternNames = 'int ident hspace rest chars'.split(' ');
@@ -32,7 +32,7 @@ function group(tokens, open) {
 
 function functionAt(tokens, i, kind) {
     const name = tokens[i + 1]?.text;
-    if (!word.test(name ?? '') || tokens[i + 2]?.text !== '(') return null;
+    if ((!word.test(name ?? '') && name !== '|>') || tokens[i + 2]?.text !== '(') return null;
     const args = group(tokens, i + 2);
     if (!args) return null;
     const bindings = [];
@@ -640,6 +640,10 @@ function argumentLabels(tokens, locals, library) {
 
 function insertion(item, following) {
     const {name, params} = item;
+    if (name === '|>' || name === '??') {
+        const insert = /^\s/.test(following) ? name : name + ' ';
+        return {...item, kind:'operator', label:name, insert, cursor:insert.length};
+    }
     const label = params ? name + '(' + params.map(p => item.optional?.has(p) ? (p.endsWith(':') ? p.slice(0, -1) + '?:' : p + '?') : p).join(', ') + ')' : name;
     let insert = name, cursor = name.length;
     if (item.kind === 'label' && !/^\s*:/.test(following)) {
@@ -682,12 +686,18 @@ export function completions({source, caret, path, resources, sources = {}, modul
             if (!closed) return null;
         }
     }
-    const prefix = left.match(/#?[A-Za-z_]\w*$|#$/)?.[0] ?? '';
+    if (last?.text === '?' && last.at + 1 === caret) {
+        const to = caret + Number(source[caret] === '?');
+        return {from:last.at, to, items:[insertion(entry('??', 'operator'), source.slice(to))]};
+    }
+    const pipe = last?.text === '|' && last.at + 1 === caret;
+    if (pipe && /\btype\s+[A-Z][^\n;]*$/.test(left.slice(left.lastIndexOf('\n') + 1))) return null;
+    const prefix = pipe ? '|' : left.match(/#?[A-Za-z_]\w*$|#$/)?.[0] ?? '';
     const from = caret - prefix.length;
-    const to = caret + source.slice(caret).match(/^\w*/)[0].length;
+    const to = caret + (pipe ? Number(source[caret] === '>') : source.slice(caret).match(/^\w*/)[0].length);
     const before = tokens.filter(t => t.at < from && !t.text.startsWith('//'));
     const member = before.at(-1)?.text === '.';
-    if (!explicit && !member && prefix.length < 2 && prefix !== '#') return null;
+    if (!explicit && !member && !pipe && prefix.length < 2 && prefix !== '#') return null;
     const imports = importOptions(before, source, path, sources, prefix, from, to);
     if (imports) return imports;
     const context = scopeAt(before, source, from, path, sources, library);

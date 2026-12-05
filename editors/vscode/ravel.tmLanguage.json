@@ -119,7 +119,7 @@
     },
     {
       "name": "keyword.control.ravel",
-      "match": "\\b(?:import|from|export|local|type|concept|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|syntax|expect|and|or|not|div|where|count|any|all|default)\\b"
+      "match": "\\b(?:import|from|export|local|type|concept|let|var|fn|extension|readonly|part|return|if|else|while|for|case|in|break|continue|yield|collect|syntax|expect|and|or|not|div|mod|where|count|any|all|default)\\b"
     },
     {
       "include": "$STARTERS"
@@ -164,7 +164,7 @@
     },
     {
       "name": "keyword.operator.ravel",
-      "match": "=>|->|--|\\.\\.|==|!=|<=|>=|\\+=|-=|[=+*%!<>|-]"
+      "match": "\\|>|\\?\\?|=>|->|--|\\.\\.|==|!=|<=|>=|\\+=|-=|[=+*%!<>|-]"
     }
   ],
   "repository": {

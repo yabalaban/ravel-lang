@@ -32,7 +32,7 @@ Module declarations are public by default. Prefix a declaration with `local` to 
 | Layout | Space, tab, LF and CRLF. A `//` comment ends before the next line ending or EOF. Longest token wins. A file may start with a UTF-8 BOM; ignore it in source. Resource text preserves it. |
 | Namespaces | Uppercase initial for nominal types and constructors. Lowercase or underscore initial for declared values. Type and value names resolve separately. |
 
-Reserved words: `import from export local type concept let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
+Reserved words: `import from export local type concept let var fn extension part return if else while for case in break continue yield collect syntax expect true false and or not div mod where`. Quantifier names, grammar combinators, graph forms, and `default` are contextual in the productions below. Thus `sum` in `.map(sum)` is an ordinary value.
 
 Double-quoted text expressions allow `\(expr)` for display and `\(debug: expr)` for explicit diagnostic formatting. Evaluate each expression exactly once, from left to right, and format it before continuing. Delimiters balance inside the expression, which may itself contain strings or closures. Write `\\(` for a literal backslash followed by a parenthesis. Character literals, import paths, `#resource` paths and literal pattern tokens cannot interpolate.
 
@@ -44,7 +44,7 @@ EBNF uses `[x]` for optional text, `{x}` for repetition, and quoted terminals. `
 
 ```ebnf
 module      = { importDecl }, { top } ;
-importDecl  = ["export"] "import" "{" csv(name) "}" "from" string ;
+importDecl  = ["export"] "import" "{" csv(importName) "}" "from" string ;
 top         = ["local" | "export"] (conceptDecl | syntaxDecl | typeDecl | fnDecl | extDecl | letDecl | varDecl)
             | "part" integer "=" expr | stmt ;
 typeDecl    = "type" name ["<" csv(name) ">"] "="
@@ -59,7 +59,8 @@ fieldType   = name ":" ty ;
 ctor        = name ["(" csv(ty) ")"] ;
 ty          = "_" | name ["<" csv(ty) ">"] | "{" csv(fieldType) "}"
             | "(" ty "," csv(ty) ")" | "fn" "(" [csv(ty)] ")" "->" ty ;
-fnDecl      = "fn" name "(" [csv(declParam)] ")" ["->" ty] block ;
+importName  = name | "|>" ;
+fnDecl      = "fn" importName "(" [csv(declParam)] ")" ["->" ty] block ;
 extDecl     = "extension" "fn" name "(" ["var"] param { "," declParam } [","] ")" ["->" ty] block ;
 declParam   = pat [":" ["readonly"] ty] ["=" expr] ;
 param       = pat [":" ty] ;
@@ -79,7 +80,7 @@ subscript   = "[" expr ["," "default" ":" expr] "]" ;
 expr        = infix ;
 closure     = "{" [(name | "(" [csv(param)] ")") "=>"] { stmt } "}" ;
 infix       = prefix { binop prefix } ;
-binop       = "*" | "div" | "%" | "+" | "-" | ".." | "==" | "!="
+binop       = "??" | "|>" | "*" | "div" | "mod" | "%" | "+" | "-" | ".." | "==" | "!="
             | "<" | "<=" | ">" | ">=" | "in" | "and" | "or" ;
 prefix      = ("-" | "not") prefix | atom { suffix } ;
 suffix      = "(" [csv(arg)] ")" | "." name | subscript | "!"
@@ -130,10 +131,20 @@ patternForm = syntaxName ["(" expr ")"] "{" clauseTokens "}" ;
 |---|---|---|
 | Postfix | call, field, subscript, unwrap, trailing closure, parse, scan | left |
 | Prefix | unary minus, `not` | right |
-| Product / sum | `* div %`, then `+ -` | left at each level |
+| Product / sum | `* div mod %`, then `+ -` | left at each level |
 | Range | `..` | one per expression level |
+| Zero or empty fallback | `??` | right |
 | Comparison | `== != < <= > >= in` | one per level; use parentheses to combine |
 | Boolean | `and`, then `or` | left at each level |
+| Forward pipe | `\|>` | left |
+
+For `value ?? fallback`, evaluate the left operand once. Evaluate and return the right operand only when the left is integer zero or has length zero. Both operands must agree in type. Lists, maps and text use their storage length. Other countable values supply a `len() -> Int` method or callable field. A leading or trailing `??` continues the expression across a line break.
+
+The prelude exports the forward pipe from `std/core/function.rl`. Infix `value |> stage` calls the visible `|>` function with those two arguments in source order. The standard definition applies the unary stage to the value. A stage expression may produce a function. Use a closure to place the value among additional arguments, as in `x |> { scale($0, by: 4) }`. A leading or trailing pipe continues the expression across a line break.
+
+The prelude function `choose(condition, yes, no)` accepts a `Bool` or `Int` condition. True or a nonzero integer selects `yes`. False or zero selects `no`. Both alternatives have the same type. Ordinary function argument evaluation applies. To run only the selected computation, pass zero-argument closures and call the result, as in `choose(n, { () => f(n) }, { () => g() })()`.
+
+The prelude function `repeat(seed, step, stop: predicate)` applies `step` to the current state, beginning with `seed`. After each step it calls `predicate(round, previous, next)` with a one-based `Int` round number. It returns the first `next` accepted by the predicate. Each round calls each function exactly once.
 
 ### Structural parameter concepts
 
@@ -205,6 +216,8 @@ The fields in `type Box<T> = opaque { value: T }` are private to the declaring m
 
 Evaluate each argument expression once in source order. A tuple unpacked with `..` supplies positional arguments. A record unpacked with `..` supplies named arguments to a direct declaration call. It may include extra fields when it supplies every required parameter still unbound at that point. If all required parameters are already bound, a record supplying only extra fields still evaluates once and adds no arguments. Unknown explicit labels, duplicate bindings, missing required parameters, and positional arguments after named arguments are compile-time errors. Imports and re-exports preserve declaration call information.
 
+For functions, extensions, and closures with an `Option<T>` result, a written return value of type T is wrapped once in the defining Option's `Some` constructor. This applies to explicit returns, tail expressions, and their selected `if` branches and `match` arms. A result annotation, a known inline callback signature, or another return path producing an Option can establish the optional result. An already optional return must match the full result type. Write `Some(None)` for an explicitly present, absent payload. An unconstrained parameter that could already be the whole Option retains that inference. Annotate the parameter to select a specific payload type. Implicit Unit fallthrough and ordinary assignments and arguments keep their usual type rules.
+
 A default expression evaluates once when its function declaration executes, in the surrounding scope. A call can omit that parameter when it invokes the declaration directly. A default cannot read parameters of a future invocation. A closure supplied as a default can receive those values explicitly when it is called.
 
 Pattern recognition continues to check effects internally, including calls made through callbacks. See §6 for the restrictions on pattern tests and grammar projections.
@@ -226,7 +239,7 @@ In value and function annotations, each `_` represents a fresh inferred type. Fo
 6. Loops iterate a snapshot and introduce fresh bindings per iteration. Lists, text and ranges iterate in order, sets in insertion order, maps as insertion-ordered key/value pairs. `a..b` includes a and excludes b; it is empty when b ≤ a. `break` and `continue` target the nearest loop within the current function.
 7. `collect` creates an eager list. `yield` appends once to the nearest enclosing collect in the current function. A query evaluates its domain once. Count includes repeated occurrences; sum adds Int terms. Empty count and sum yield 0; empty any and all yield false and true. Any and all short-circuit. Ordinary iteration requires a matching pattern; `for case` skips mismatches.
    A query preserves the enclosing source targets of `break`, `continue`, `return` and `yield` in its domain, filter and term. A source loop or function inside one of those expressions still establishes its own target.
-8. For nonzero b, `a div b` is floor division and `a % b = a - b*(a div b)`. Zero divisors fail. Int addition, subtraction, negation and multiplication preserve exact results. Postfix `value!` calls the receiver’s zero-argument `unwrap` operation. The Option implementation returns the payload of `Some` and reports a requirement failure at the postfix expression for `None`.
+8. For nonzero b, `a div b` is floor division and both `a mod b` and `a % b` yield `a - b*(a div b)`. Zero divisors fail. Int addition, subtraction, negation and multiplication preserve exact results. Postfix `value!` calls the receiver’s zero-argument `unwrap` operation. The Option implementation returns the payload of `Some` and reports a requirement failure at the postfix expression for `None`.
 
 ## 6. Pattern selection
 
@@ -301,13 +314,16 @@ Named functions and extensions can require a read-only callback, as in `fn apply
 | Size and membership | `len()`, `contains(x)`, `indices()`, `x in xs` | Int size; membership by equality (keys for maps); `indices()` returns `0..len()` for an indexed sequence. |
 | Sequences | `map(f)`, `filter(f)`, `filter_map(f)`, `zip(ys)`, `adjacent_pairs()`, `windows(k)` | Eager lists in traversal order. Filter-map calls the callback once per element and collects the payloads of `Some` results. Zip creates both cursors, pulls left first, and stops when either is exhausted. If the right side ends first, one unmatched left item has been consumed. Pairs/windows omit incomplete tails; require k > 0. |
 | Pair combinations | `xs.pairs()`, `xs.pairs(by: key)` | A lazy iterable. Each new item pairs with earlier positions in encounter order, producing (earlier, later). A key function restricts pairs to equal hashable keys and runs once per item consumed. Each traversal starts a fresh cursor. |
+| Cartesian power | `xs.cartesian(repeat: n)` | Lazy iterable of length-n lists in source order, with the rightmost position varying fastest. Each position may reuse any source item. Zero yields one empty list. A negative count fails. |
 | Search | `index_of(source, needle)`, `source.index_of(needle)` | Accept any Iterable whose items support equality with the needle. Return the zero-based position of the first equal item as `Some(Int)`, or `None` on exhaustion. Text positions count Unicode scalars. Maps yield key/value pairs in insertion order. |
 | Traversal | `find(predicate)`, `enumerate()`, `flat_map(f)` | Find stops on the first match and returns an Option. Enumeration produces zero-based index/item pairs. Flat-map visits each inner iterable in order. The latter two return lists. |
 | List and keyed collections | `reversed()`, map `lookup(key)`, `keys()`, `values()`, set `union(other)`, `intersection(other)` | Reversal returns a list. Lookup distinguishes a missing key from a stored None. Key and value lists use insertion order. Union appends new right-hand elements to the left set's order. Intersection retains left-hand order. Both return new sets. |
 | Reduction | `sum(xs)`, `min()`, `max()`, `to_set()`, `count_distinct_by(f)` | Exact Int sum; both extrema require nonempty ordered input and retain the first tie; distinctness uses hashable values/keys. |
 | Mutation | list `push(x)`, `pop_last()`; set `add(x)` | Mutable receiver required. Push/add return Unit. Pop removes and returns the last element or fails on empty. |
+| List copies | `xs.appending(item)`, `xs.drop_last()` | Return a list with one item added at the end or the last item removed, preserving the source. Dropping from an empty list returns an empty list. |
 | Construction | `set(xs)`, `map()`, `[]`, `{}` | Elements inferred from context; empty map literal takes Map type. Option<T> supplies None and Some(T). |
 | Lazy selection | `xs.select { pat where test => value }` | The guard is optional. Each cursor pulls until the next successful arm or exhaustion. Opening a new cursor reruns the selection. The receiver is evaluated once at construction. |
+| Unfolding | `unfold(seed, step)`, `seed.unfold(step)` | Build a list eagerly. Call `step(state)` on the seed first. Each `Some((item, next_state))` appends one item and advances the state. The first `None` returns the list. The state and item types may differ. |
 | Cycling | `cycled(start, next, stop = { _ => false })`, `xs.cycled(stop = { _ => false })` | Each cursor lazily produces successive states beginning at `next(start)`, or repeats the traversal order of an Iterable, opening a fresh cursor per lap. The first item satisfying `stop` ends the cursor before that item is yielded. An empty lap ends the cursor. |
 | Bounded traversal | `take(n)` | Eager prefix. Negative n fails. Zero skips cursor creation. Positive n visits at most n items without pulling a successor. |
 | Text construction | `text(chars)`, `pieces.join(separator)`, `s.slice(lo..hi)` | Construct text from scalar or text traversals in encounter order. Slice requires 0 ≤ lo ≤ hi ≤ scalar length and preserves the resource location. |

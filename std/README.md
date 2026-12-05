@@ -20,11 +20,12 @@ For example, Counter uses ranking, ranking uses a heap, and Dijkstra uses the sa
 
 ## What belongs in core
 
-Only [intrinsics](core/intrinsics.rl) binds raw runtime operations. Its 13 bindings cover storage traversal, length and mutation, bounded recognition, text slicing and failure reporting. Only core modules may import them. [Fragments](core/fragments.rl) binds raw parser handlers. Everything above core uses public Ravel declarations.
+Only [intrinsics](core/intrinsics.rl) binds raw runtime operations. Its bindings cover scalar condition testing, storage traversal, length and mutation, bounded recognition, text slicing and failure reporting. Only core modules may import them. [Fragments](core/fragments.rl) binds raw parser handlers. Everything above core uses public Ravel declarations.
 
 - [Array](core/array.rl) and [map](core/map.rl) name the storage types and expose their operations. [Access](core/access.rl) supplies the defaults imported by [structural concepts](core/concepts.rl).
 - [Option](core/option.rl), [Result](core/result.rl), [Range](core/range.rl) and [fail](core/failure.rl) define the common vocabulary for absence, recoverable errors, traversal and fatal errors.
 - [Text](core/text.rl) owns Unicode scalar storage. [Slice](core/slice.rl) preserves resource coordinates. The higher text layer builds operations on these primitives.
+- [Function application](core/function.rl) defines the forward pipe, `choose` for selecting a value, and `repeat` for stepping a state until a predicate accepts it.
 - [Output](core/output.rl) defines `Encode`, `Display` and `Debug`. The modules that own Set, Grid and Range choose their representations with ordinary Ravel methods. The host receives lists, nested lists and records respectively.
 - [Match](core/match.rl) dispatches on values. [Pattern](core/pattern.rl) owns the recognizer representation, `parse`, `scan` and checked operations for composing recognizers. The patterns layer decides how to interpret separators, whitespace and line endings.
 

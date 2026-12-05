@@ -112,6 +112,111 @@ part 1 = scale { next(): 3; 4; }
 part 2 = calls`, run(answers(ints(6,8), int(1)))),
         staticCase('SyntaxScope05', 'unbalanced quoted delimiters are rejected in the declaration',
             'syntax pair { "(" x=expr => x; }\npart 1 = 0', 'syntax', at(1)),
+        project('ReturnOption01', 'optional results promote bare explicit and tail values exactly once', `fn maybe(n: Int) -> Option<Int> {
+    if n < 0 { return None }
+    if n == 0 { return 0 }
+    match n { 1 => Some(1); _ => n; }
+}
+fn delegate(n) -> Option<Int> { maybe(n) }
+fn nested() -> Option<Option<Int>> { Some(None) }
+let step = { n => if n > 0 { (n mod 10, n div 10) } else { None } }
+part 1 = (delegate(-1) == None, maybe(0)!, delegate(1)!, maybe(7)!)
+part 2 = nested() == Some(None)
+part 3 = 1007.unfold(step).reversed()
+fn early(flag) { if flag { return 42 }; None }
+part 4 = (early(true)!, early(false) == None)`,
+            run(answers(tuple(bool(true),int(0),int(1),int(7)), bool(true), ints(1,0,0,7), tuple(int(42),bool(true))))),
+        project('ReturnOption02', 'typed callback result contexts include matches and unpacked calls', `fn use(value: Int, f: fn(Int) -> Option<Int>) { f(value)! }
+let identity: fn(Int) -> Option<Int> = { x => x }
+part 1 = use(41, { $0 + 1 })
+part 2 = use(f: match { 1 => 9; _ => None; }, value: 1)
+part 3 = use(..(13, { x => x }))
+part 4 = use(..{value: 7, f: { x => x * 3 }})
+fn make() -> fn(Int) -> Option<Int> { { x => x + 1 } }
+part 5 = identity(8)!
+part 6 = make()(9)!`, run(answers(int(42),int(9),int(13),int(21),int(8),int(10)))),
+        staticCase('ReturnOption03', 'a mismatched optional payload is rejected',
+            'fn f() -> Option<Int> { "no" }\npart 1 = f()', 'type'),
+        staticCase('ReturnOption04', 'ordinary parameter passing requires explicit Some',
+            'fn f(x:Option<Int>) { x }\npart 1 = f(1)', 'type'),
+        project('Fallback01', 'fallback evaluates each selected operand once and keeps its type', `var trace = []
+fn mark(n) { trace.push(n); n }
+fn choose(x,y) { x ?? y }
+part 1 = (mark(0) ?? mark(7) ?? mark(8), trace)
+part 2 = -4 ?? fail("skipped")
+part 3 = (0 ?? 3 + 4 == 7, (1..1 ?? 2..4).len())
+part 4 = (choose([], [0]), [0] ?? [9], "" ?? "ok", "x" ?? fail("skipped"))
+let empty: Map<Int,Int> = map()
+var other = empty
+other[3] = 4
+part 5 = ((empty ?? other)[3], (set([]) ?? set([2])).len())
+part 6 = 0
+    ?? 6 |> { $0 * 2 }`, run(answers(tuple(int(7),ints(0,7)),int(-4),tuple(bool(true),int(2)),
+            tuple(ints(0),ints(0),text('ok'),text('x')),tuple(int(4),int(1)),int(12)))),
+        project('Fallback02', 'countable witnesses implement fallback for user collections', `type Bag = { size: Int }
+var calls = 0
+extension fn len(self: Bag) { calls += 1; self.size }
+fn choose(x: Countable, y) { x ?? y }
+let answer = choose(Bag {size:0}, Bag {size:3})
+part 1 = (answer.size, calls)
+let a = {len: { () => 0 }, value: 1}
+let b = {len: { () => 1 }, value: 2}
+part 2 = (a ?? b).value`, run(answers(tuple(int(3),int(1)),int(2)))),
+        staticCase('Fallback03', 'fallback operands must have the same type', 'part 1 = 0 ?? [0]', 'type'),
+        staticCase('Fallback04', 'boolean values do not supply an emptiness test', 'part 1 = false ?? true', 'type'),
+        staticCase('Fallback05', 'checking emptiness preserves effect restrictions', `type Bag = { size: Int }
+var calls = 0
+extension fn len(self: Bag) { calls += 1; self.size }
+let p = pattern { n=int => Bag{size:n} ?? Bag{size:2}; }
+part 1 = "1".parse { p }`, 'effect'),
+        project('Choose01', 'integer choice selects values using ordinary argument evaluation', `var seen = []
+fn mark(n) { seen.push(n); n }
+part 1 = (choose(0, "yes", "no"), choose(-1, [2], [3]), choose(5, 7, 8))
+part 2 = (choose(mark(0), mark(1), mark(2)), seen)
+part 3 = choose(no: 9, condition: 0, yes: 8)
+part 4 = (choose(false, { () => mark(4) }, { () => 6 })(), seen)
+part 5 = choose(1 == 1, 4, 2)`, run(answers(
+            tuple(text('no'), ints(2), int(7)), tuple(int(2), ints(0,1,2)), int(9), tuple(int(6), ints(0,1,2)), int(4)))),
+        staticCase('Choose02', 'choice alternatives have the same type', 'part 1 = choose(1, "yes", 0)', 'type'),
+        staticCase('Choose03', 'choice conditions must be integers or booleans', 'part 1 = choose("test", 1, 2)', 'type'),
+        project('Repeat01', 'repeat tests the round and both states after each single step', `var calls = []
+fn step(n) { calls.push(n); n + 2 }
+var checks = []
+fn stop(i, before, after) { checks.push((i,before,after)); i == 3 }
+part 1 = (repeat(1, step, stop: stop), calls, checks)
+part 2 = repeat("seed", { _ => "first" }, stop: { (i, _, _) => i == 1 })
+part 3 = repeat(set([0]), { $0.union(set([1])) }, stop: { (_, a, b) => a.len() == b.len() }).len()`,
+            run(answers(tuple(int(7), ints(1,3,5), list(tuple(int(1),int(1),int(3)),tuple(int(2),int(3),int(5)),tuple(int(3),int(5),int(7)))), text('first'), int(2)))),
+        project('Pipe01', 'thread a value through unary functions in order', `fn roll(ds) { ds.fold(0, { 10 * $0 + $1 }) }
+fn unroll(n) { n.unfold({ if $0 == 0 { None } else { ($0 mod 10, $0 div 10) } }).reversed() }
+fn numeric_op(screen, op) { screen |> roll |> op |> unroll }
+let double = { $0 * 2 }
+let twice_and_increment = { $0 |> double |> { $0 + 1 } }
+part 1 = numeric_op([1,2,3], double)
+part 2 = 1 + 3
+    |> twice_and_increment
+part 3 = (2,3) |> { add(..$0) }
+fn add(x, y) { x + y }
+var trace = 0
+fn source() { trace = trace * 10 + 1; 3 }
+fn stage() { trace = trace * 10 + 2; double }
+part 4 = (source() |> stage(), trace)
+part 5 = double |> { f => f(7) }`,
+            run(answers(ints(2,4,6),int(9),int(5),tuple(int(6),int(12)),int(14)))),
+        staticCase('Pipe02', 'a pipeline stage must accept the piped value',
+            'fn add(x,y) { x+y }\npart 1 = 1 |> add', 'type'),
+        project('Unfold01', 'unfold emits list items in order until the first None', `var calls = 0
+fn digit(n) { calls += 1; if n == 0 { None } else { Some((n mod 10, n div 10)) } }
+let seed = 1007
+let digits = seed.unfold(digit)
+part 1 = (digits, calls)
+part 2 = (unfold(0, digit), calls)
+part 3 = unfold(seed, digit).reversed()
+part 4 = [3].unfold { state =>
+    let n = state[0]
+    if n == 0 { None } else { Some((display(n), [n - 1])) }
+}`, run(answers(tuple(ints(7,0,0,1),int(5)), tuple(list(),int(6)), ints(1,0,0,7),
+            list(text('3'),text('2'),text('1'))))),
         project('Cycled01', 'state transitions are lazy, exclude the stop and stay exhausted', `var steps = 0
 let view = cycled(1, next: { n => steps += 1; n * 2 }, stop: { n => n == 8 })
 part 1 = (view.take(0), steps)
@@ -268,6 +373,12 @@ part 1 = choose(2) { $0 + 1 }`, run(answers(int(3)))),
         await example('Docs07', 'packet-stream',
             run(answers(int(8), int(8)), {'packets.txt': '0x7\n2x4\n'}),
             run(errRun('requirement'), {'packets.txt': '-1x3\n'})),
+        project('Mod01', 'word remainder shares floor arithmetic and product precedence', `part 1 = (-1 mod 5, 1 mod -5, -1 mod -5)
+part 2 = 2 + 17 mod 5 * 3
+part 3 = 29 mod 10 div 2
+part 4 = 123456789012345678901234567890 mod 97 == 123456789012345678901234567890 % 97`,
+            run(answers(tuple(int(4),int(-4),int(-1)),int(8),int(4),bool(true)))),
+        project('Mod02', 'word remainder rejects zero divisors', 'part 1 = 17 mod 0', run(errRun('arithmetic', at(1)))),
         project('C04', 'floor division and exact integers', `part 1 = 9223372036854775807 + 1
 part 2 = -1 div 5
 part 3 = -1 % 5
@@ -846,6 +957,28 @@ part 2 = (g.only_position(4), g.only_position(3), empty.contains_pos((0,0)))`,
         project('Grid02', 'only_position requires a match', 'part 1 = [[1]].grid().only_position(2)', run(errRun('requirement'))),
         project('Grid03', 'only_position rejects duplicate matches across rows', 'part 1 = [[1],[1]].grid().only_position(1)', run(errRun('requirement'))),
         project('Grid04', 'grid construction checks row widths', 'part 1 = [[1],[]].grid()', run(errRun('requirement'))),
+        project('Cartesian01', 'Cartesian powers preserve order, repetitions and the empty product', `part 1 = [1,2].cartesian(repeat: 3).take(9)
+part 2 = [7,7].cartesian(repeat: 1).take(3)
+let empty: List<Int> = []
+part 3 = empty.cartesian(repeat: 0).take(2)
+part 4 = empty.cartesian(repeat: 3).take(1)
+part 5 = [5].cartesian(repeat: 4).take(2)`, run(answers(
+            list(ints(1,1,1),ints(1,1,2),ints(1,2,1),ints(1,2,2),ints(2,1,1),ints(2,1,2),ints(2,2,1),ints(2,2,2)),
+            list(ints(7),ints(7)), list(list()), list(), list(ints(5,5,5,5))))),
+        project('Cartesian02', 'pull only the needed source prefix and keep independent cursors', `var pulls = 0
+let stream = cycled(0, next: { n => pulls += 1; n + 1 })
+let rows = stream.cartesian(repeat: 3)
+part 1 = (rows.take(0), stream.cartesian(repeat: 0).take(2), pulls)
+let a = rows.iter()
+let b = rows.iter()
+part 2 = (a()!, a()!, b()!, a()!, pulls)
+let finite = [4].cartesian(repeat: 2).iter()
+part 3 = (finite()!, finite() == None, finite() == None)`, run(answers(
+            tuple(list(),list(list()),int(0)),
+            tuple(ints(1,1,1),ints(1,1,2),ints(1,1,1),ints(1,1,3),int(4)),
+            tuple(ints(4,4),bool(true),bool(true))))),
+        project('Cartesian03', 'negative powers fail when the view is constructed',
+            'let rows = [1].cartesian(repeat: -1)\npart 1 = 0', run(errRun('requirement'))),
         project('Pairs01', 'distinct input positions and stable ordering within interleaved groups', `part 1 = [4,4,8].pairs().take(10)
 part 2 = (0..5).pairs(by: { n => n % 2 }).take(10)
 part 3 = [1].pairs().take(1)
@@ -1495,6 +1628,19 @@ part 1 = "\(One)"`, 'effect', at(3)),
             'let g=pattern { n=int => [n,0].sort(); }\npart 1="3".parse { g }',run(answers(ints(0,3)))),
         project('List01', 'array imports and the prelude retain mutating places',
             'import { push, pop_last } from "std/core/array.rl"\nvar xs=[[1]]\nlet append=xs[0].push\nappend(2)\npart 1=(xs[0].pop_last(),xs[0])\npart 2=([2,7,3].reversed(), (0..0).enumerate().reversed())',run(answers(tuple(int(2),ints(1)),tuple(ints(3,7,2),list())))),
+        project('List02', 'list end operations produce independent values in button closures', `let button = pattern {
+    "[" n=int "]" => { $0.appending(n) };
+    "[bksp]" => { $0.drop_last() };
+}
+let append = "[9]".parse { button }
+let back = "[bksp]".parse { button }
+let original = [1,2]
+let extended = append(original)
+let empty: List<Int> = []
+part 1 = (original, extended, back(extended), back(original))
+part 2 = (append(empty), back(empty), back([5]))
+part 3 = ["a"].appending("b").drop_last()`, run(answers(
+            tuple(ints(1,2), ints(1,2,9), ints(1,2), ints(1)), tuple(ints(9), list(), list()), list(text('a'))))),
         project('Review01', 'read-only ranking preserves key and comparison evidence',
             `let by_value=order { descending { x => x } }
 let g=pattern { n=int => ([n,0].rank(by_value), counter([n,n]).least_common()); }

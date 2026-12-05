@@ -1,7 +1,7 @@
 import {tokens} from '../ide/tokens.mjs';
 // Used by the live editors and the static documentation build.
 const keywords = new Set(
-    'import from export local type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div where count any all default'.split(' ')
+    'import from export local type concept let var fn extension readonly part return if else while for case in break continue yield collect syntax expect and or not div mod where count any all default'.split(' ')
 );
 const patternTerms = new Set('int ident hspace rest chars'.split(' '));
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

@@ -54,6 +54,15 @@ The [implementation plan](implementation-plan.md) tracks dependencies and accept
 | RE-0043 | [Printing display text](proposals/0043-print.md) | Draft with implementation | Pending |
 | RE-0044 | [Finding an item’s traversal index](proposals/0044-index-of.md) | Draft with implementation | Pending |
 | RE-0045 | [Lazy cycling](proposals/0045-lazy-cycling.md) | Draft with implementation | Pending |
+| RE-0046 | [Unfolding a seed into a list](proposals/0046-unfold.md) | Draft with implementation | Pending |
+| RE-0047 | [The mod operator](proposals/0047-mod-operator.md) | Draft with implementation | Pending |
+| RE-0048 | [Optional function returns](proposals/0048-optional-returns.md) | Draft with implementation | Pending |
+| RE-0049 | [Forward pipe](proposals/0049-forward-pipe.md) | Draft with implementation | Pending |
+| RE-0050 | [Lazy Cartesian powers](proposals/0050-cartesian-powers.md) | Draft with implementation | Pending |
+| RE-0051 | [Appending and dropping the last list item](proposals/0051-list-end-operations.md) | Draft with implementation | Pending |
+| RE-0052 | [Zero or empty fallback](proposals/0052-zero-or-empty-fallback.md) | Draft with implementation | Pending |
+| RE-0053 | [Conditional value selection](proposals/0053-choose.md) | Draft with implementation | Pending |
+| RE-0054 | [Repeating a state transition](proposals/0054-repeat.md) | Draft with implementation | Pending |
 
 RE-0001 is a retrospective record of a decision that predates this process. Future proposals enter the index as drafts.
 

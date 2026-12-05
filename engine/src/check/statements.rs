@@ -516,7 +516,7 @@ impl Cx<'_> {
         let mut monomorphic_defaults = Vec::new();
         for (slot, (param, ty)) in params.iter().zip(&ts).enumerate() {
             if let Some(default) = &param.default {
-                let value = self.expr(default)?;
+                let value = self.expr_hinted(default, false, Some(&self.norm(ty)))?;
                 self.unify(default.span, ty, &value)?;
                 let origin = self.origin(default);
                 let slots = Rc::make_mut(b.params.as_mut().unwrap());
@@ -584,7 +584,7 @@ impl Cx<'_> {
         }
         let (cur, ret, lp) = (
             self.current.replace(id),
-            self.ret.replace(out.clone()),
+            self.ret.replace(ReturnSites::new(out.clone())),
             self.loops,
         );
         self.loops = 0;
@@ -601,10 +601,10 @@ impl Cx<'_> {
                 binding.owner = Some(id);
             }
         }
-        let res = self.stmts(body)?;
+        self.stmts_mode(body, true)?;
         self.record_factory(id, body);
         let span = body.last().map_or([0, 0], |s| s.span);
-        self.unify(span, out, &res)?;
+        self.finish_returns(span, out)?;
         if !bound.is_empty() {
             self.solve()?;
             for id in bound {
@@ -617,23 +617,46 @@ impl Cx<'_> {
         self.loops = lp;
         Ok(())
     }
-    pub(super) fn block(&mut self, body: &Block) -> Result<Y> {
+    pub(super) fn block_mode(&mut self, body: &Block, returning: bool) -> Result<Y> {
         self.scopes.push(Scope::default());
-        let res = self.stmts(body);
+        let res = self.stmts_mode(body, returning);
         self.scopes.pop();
         res
     }
     pub(super) fn stmts(&mut self, body: &Block) -> Result<Y> {
+        self.stmts_mode(body, false)
+    }
+    pub(super) fn stmts_mode(&mut self, body: &Block, returning: bool) -> Result<Y> {
         for st in body {
             if matches!(st.kind, S::Fn { .. }) {
                 self.pre_fn(st, true)?;
             }
         }
-        let mut res = atom("Unit");
-        for st in body {
-            res = self.statement(st, false)?;
+        let Some((last, prefix)) = body.split_last() else {
+            let unit = atom("Unit");
+            if returning {
+                self.return_site([0, 0], unit.clone(), None);
+            }
+            return Ok(unit);
+        };
+        for st in prefix {
+            self.statement(st, false)?;
         }
-        Ok(res)
+        if returning {
+            if let S::Expr(expr) = &last.kind {
+                return self.return_expr(expr, last);
+            }
+        }
+        let result = self.statement(last, false)?;
+        if returning
+            && !matches!(
+                last.kind,
+                S::Return(_) | S::Break | S::Continue | S::Leave(_)
+            )
+        {
+            self.return_site(last.span, result.clone(), None);
+        }
+        Ok(result)
     }
     fn statement(&mut self, st: &Stmt, top: bool) -> Result<Y> {
         let s = st.span;
@@ -687,16 +710,20 @@ impl Cx<'_> {
                     }
                     _ => None,
                 };
+                let annotation = if let S::Let(_, Some(a), _) = &st.kind {
+                    Some(self.annotation(a)?)
+                } else {
+                    None
+                };
                 let ty = match intrinsic {
                     Some(op) => {
                         self.layout().intrinsics.insert(e.span[0], op);
                         self.intrinsic_signature(op, e.span)?
                     }
-                    None => self.expr(e)?,
+                    None => self.expr_hinted(e, false, annotation.as_ref())?,
                 };
-                if let S::Let(_, Some(a), _) = &st.kind {
-                    let req = self.annotation(a)?;
-                    self.unify(a.span, &req, &ty)?;
+                if let Some(req) = annotation {
+                    self.unify(e.span, &req, &ty)?;
                 }
                 let mut names = vec![];
                 p.visit_bindings(false, &mut |name, computed| {
@@ -746,10 +773,10 @@ impl Cx<'_> {
                         "variable names must begin with lowercase or underscore",
                     ));
                 }
-                let ty = self.expr(e)?;
-                if let Some(a) = ann {
-                    let req = self.annotation(a)?;
-                    self.unify(a.span, &req, &ty)?;
+                let req = ann.as_ref().map(|a| self.annotation(a)).transpose()?;
+                let ty = self.expr_hinted(e, false, req.as_ref())?;
+                if let Some(req) = req {
+                    self.unify(e.span, &req, &ty)?;
                 }
                 if top {
                     let old = self.scope().values.remove(n).unwrap();
@@ -778,7 +805,7 @@ impl Cx<'_> {
                     _ => self.expr(place)?,
                 };
                 self.write_target(place)?;
-                let v = self.expr(e)?;
+                let v = self.expr_hinted(e, false, Some(&self.norm(&t)))?;
                 if op == UPDATE {
                     self.unify(s, &v, &fun(vec![t.clone()], t))?;
                     self.call_effect(self.origin(e), vec![None], s);
@@ -827,12 +854,10 @@ impl Cx<'_> {
                 self.scopes.pop();
             }
             S::Return(e) => {
-                let out = self
-                    .ret
-                    .clone()
-                    .ok_or_else(|| self.error(s, "type", "return outside a function"))?;
-                let t = self.expr(e)?;
-                self.unify(s, &out, &t)?;
+                if self.ret.is_none() {
+                    return Err(self.error(s, "type", "return outside a function"));
+                }
+                self.return_expr(e, st)?;
                 return Ok(self.fresh());
             }
             S::Leave(_) => return Ok(Y::Never),

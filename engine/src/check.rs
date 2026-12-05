@@ -13,6 +13,8 @@ mod expressions;
 mod inference;
 mod output;
 mod patterns;
+mod returns;
+use returns::ReturnSites;
 mod statements;
 
 type Result<T> = std::result::Result<T, Diagnostic>;
@@ -87,6 +89,7 @@ enum Check {
     Key,
     Output(Output),
     Add,
+    Fallback(Id),
     Iter(Id),
     StorageIter,
     Contains(Id),
@@ -95,6 +98,7 @@ enum Check {
     WritableField(String),
     Member(String, Box<Binding>),
     Size,
+    Condition,
     WritableIndex(Id),
 }
 #[derive(Clone, Debug)]
@@ -179,7 +183,7 @@ struct DeferredFunction {
     depth: usize,
     enclosing_effect: Option<Id>,
     awaiting_declaration: bool,
-    enclosing_return: Option<Y>,
+    enclosing_return: Option<ReturnSites>,
     enclosing_loops: usize,
 }
 
@@ -207,7 +211,7 @@ struct Cx<'a> {
     effects: Vec<Effect>,
     current: Option<Id>,
     callsafe: Vec<(Id, String, Range)>,
-    ret: Option<Y>,
+    ret: Option<ReturnSites>,
     loops: usize,
     parts: Set<String>,
 }

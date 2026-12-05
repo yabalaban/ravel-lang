@@ -330,7 +330,7 @@ impl Parser {
                 (
                     [.., Terminal::Capture(Capture::PatternRules | Capture::ArmList)],
                     [param],
-                    [Node {
+                    [Stmt {
                         kind: S::Expr(expr),
                         ..
                     }],
@@ -343,7 +343,7 @@ impl Parser {
                 None
             } else {
                 let helper = format!("{owner}/{}", clauses.len());
-                let decl = Node::new(
+                let decl = Stmt::new(
                     start,
                     self.end(),
                     S::Fn {
@@ -355,7 +355,7 @@ impl Parser {
                     },
                 );
                 body.push(if exported {
-                    Node::new(start, self.end(), S::Export(Box::new(decl)))
+                    Stmt::new(start, self.end(), S::Export(Box::new(decl)))
                 } else {
                     decl
                 });
@@ -605,13 +605,13 @@ impl Parser {
         let mut body = self.body()?;
         let end = self.end();
         let expr = |kind| Node::new(start, end, kind);
-        let stmt = |e| vec![Node::new(start, end, S::Expr(e))];
+        let stmt = |e| vec![Stmt::new(start, end, S::Expr(e))];
         let invoke = |name: &str, args| expr(E::Call(Box::new(expr(E::Name(name.into()))), args));
         let success = "@arm/success";
         let miss = "@arm/miss";
         let payload = if matches!(
             body.as_slice(),
-            [Node {
+            [Stmt {
                 kind: S::Expr(_),
                 ..
             }]

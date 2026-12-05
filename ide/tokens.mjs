@@ -1,7 +1,7 @@
 // Shared by completion and highlighting, including incomplete editor input.
 // A parenthesis inside a call must not resume the surrounding string.
 export function* tokens(source, interpolate = true) {
-    const ordinary = /\/\/[^\r\n]*|'(?:\\[^\r\n]|[^'\\\r\n])*'?|\$\d+|#?\w+|=>|->|--|==|!=|<=|>=|\+=|-=|\.\.|[^\s]/g;
+    const ordinary = /\/\/[^\r\n]*|'(?:\\[^\r\n]|[^'\\\r\n])*'?|\$\d+|#?\w+|\|>|\?\?|=>|->|--|==|!=|<=|>=|\+=|-=|\.\.|[^\s]/g;
     const segment = interpolate ? /(?:\\[^\r\n(]|[^"\\\r\n])*(?:(\\\()|(")|\\?)/y
         : /(?:\\[^\r\n]|[^"\\\r\n])*(")?/y;
     let depth = 0;

@@ -99,7 +99,7 @@ impl Cx<'_> {
         }
         Ok(())
     }
-    pub(super) fn arms(&mut self, arms: &[Arm], subject: &Y) -> Result<Y> {
+    pub(super) fn arms(&mut self, arms: &[Arm], subject: &Y, returning: bool) -> Result<Y> {
         let mut out = None;
         for Arm(p, body, guard) in arms {
             self.scopes.push(Scope::default());
@@ -108,8 +108,8 @@ impl Cx<'_> {
                 let t = self.expr(test)?;
                 self.unify(test.span, &atom("Bool"), &t)?;
             }
-            let a = self.stmts(body)?;
-            if self.norm(&a) != Y::Never {
+            let a = self.stmts_mode(body, returning)?;
+            if !returning && self.norm(&a) != Y::Never {
                 if let Some(previous) = &out {
                     out = Some(self.join_branches(p.span, previous, &a)?);
                 } else {

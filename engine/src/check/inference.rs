@@ -563,9 +563,10 @@ impl Cx<'_> {
             match r.kind {
                 Check::Ord(effect) => return self.check_ordering(r, effect),
                 Check::Iter(effect) => return self.check_user_iteration(r, effect),
-                Check::Index(..) | Check::Contains(_) | Check::WritableIndex(_) => {
-                    return self.check_collection_operation(r)
-                }
+                Check::Fallback(_)
+                | Check::Index(..)
+                | Check::Contains(_)
+                | Check::WritableIndex(_) => return self.check_collection_operation(r),
                 _ => {}
             }
         }
@@ -715,6 +716,17 @@ impl Cx<'_> {
                     name == "Int"
                 }
             }
+            Check::Fallback(_) => {
+                if !matches!(name, "Int" | "Array" | "OrderedMap" | TEXT_TYPE) {
+                    return Err(self.error(
+                        s,
+                        "type",
+                        format!("?? requires Int or a collection with len() -> Int, found {t}"),
+                    ));
+                }
+                true
+            }
+            Check::Condition => matches!(name, "Bool" | "Int"),
             Check::Size => matches!(name, "Array" | "OrderedMap" | TEXT_TYPE),
             Check::Output(mode) => {
                 self.check_output(t, *mode, s, &mut Vec::new())?;

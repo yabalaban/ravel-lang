@@ -2,7 +2,7 @@
   "name": "ravel-language",
   "displayName": "Ravel",
   "publisher": "yabalaban",
-  "version": "0.1.14",
+  "version": "0.1.22",
   "description": "Syntax highlighting and completions for Ravel programs.",
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Programming Languages"],

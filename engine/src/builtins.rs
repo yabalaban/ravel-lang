@@ -3,6 +3,7 @@
 use crate::ast::Range;
 use crate::eval::{Context, EvalResult, Value};
 use num_bigint::BigInt;
+use num_traits::Zero;
 use std::rc::Rc;
 
 // Raw spellings never participate in method selection or runtime dispatch.
@@ -36,6 +37,7 @@ intrinsics! {
     PrintLine => "__print_line",
     Fail => "__fail",
     SliceText => "__slice_text",
+    Condition => "__condition",
 }
 use Intrinsic as I;
 
@@ -59,6 +61,8 @@ pub fn contains(collection: &Value, needle: &Value) -> Option<bool> {
 pub fn invoke(ctx: &mut Context<'_>, name: I, args: Vec<Value>, site: Range) -> EvalResult<Value> {
     use Value as V;
     match (name, args.as_slice()) {
+        (I::Condition, [V::Bool(value)]) => Ok(V::Bool(*value)),
+        (I::Condition, [V::Int(value)]) => Ok(V::Bool(!value.is_zero())),
         (I::Recognize, [subject, driver, V::Int(pos), V::Bool(whole), some, none]) => {
             let (text, origin) = subject
                 .as_text()

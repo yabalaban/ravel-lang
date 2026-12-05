@@ -426,7 +426,7 @@ impl Cx<'_> {
         ))
     }
 
-    fn option_type(
+    pub(super) fn option_type(
         &self,
         span: Range,
         declared_option: Option<String>,
@@ -490,6 +490,7 @@ impl Cx<'_> {
 
     pub(super) fn check_collection_operation(&mut self, req: &Req) -> Result<bool> {
         let (name, effect, signature) = match req.kind {
+            Check::Fallback(effect) => ("len", effect, fun(vec![], atom("Int"))),
             Check::Contains(effect) => (
                 "contains",
                 effect,

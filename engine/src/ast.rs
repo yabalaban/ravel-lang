@@ -21,8 +21,51 @@ impl<T> Node<T> {
 }
 pub type Expr = Node<E>;
 pub type Pat = Node<P>;
-pub type Stmt = Node<S>;
+// Deferred declarations are checked through a clone. Share the elaboration of
+// each return site with the executable statement, including generated sites.
+pub(crate) type SomeReturn = std::sync::Arc<std::sync::OnceLock<String>>;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Stmt {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generated: bool,
+    pub span: Range,
+    pub kind: S,
+    #[serde(
+        default,
+        skip_serializing_if = "some_return::absent",
+        with = "some_return"
+    )]
+    pub(crate) some_return: SomeReturn,
+}
+mod some_return {
+    use super::*;
+    pub(super) fn absent(site: &SomeReturn) -> bool {
+        site.get().is_none()
+    }
+    pub(super) fn serialize<S: serde::Serializer>(
+        site: &SomeReturn,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        site.get().serialize(s)
+    }
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<SomeReturn, D::Error> {
+        Ok(std::sync::Arc::new(std::sync::OnceLock::from(
+            String::deserialize(d)?,
+        )))
+    }
+}
 impl Stmt {
+    pub fn new(start: usize, end: usize, kind: S) -> Self {
+        Self {
+            generated: false,
+            span: [start, end],
+            kind,
+            some_return: Default::default(),
+        }
+    }
     pub(crate) fn unexported(&self) -> &Self {
         match &self.kind {
             S::Export(statement) => statement,

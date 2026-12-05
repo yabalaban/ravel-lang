@@ -485,6 +485,10 @@ impl<'a> Context<'a> {
 
     fn stmt(&mut self, s: &'a Stmt, env: &Env) -> EvalResult<Value> {
         self.observe(s, env)?;
+        let returned = |value| match s.some_return.get() {
+            Some(option) => Value::Variant(option.clone(), "Some".into(), vec![value]),
+            None => value,
+        };
         match &s.kind {
             S::Export(_) => unreachable!("visibility is erased after checking"),
             S::Concept(..) | S::Type(..) => {}
@@ -529,7 +533,7 @@ impl<'a> Context<'a> {
                 self.parts.push(json!({"label":label,"value":val}));
             }
             S::Assign(lhs, op, rhs) => self.assign(lhs, op, rhs, env)?,
-            S::Expr(expr) => return self.eval(expr, env),
+            S::Expr(expr) => return self.eval(expr, env).map(returned),
             S::Discard(expr) => {
                 self.eval(expr, env)?;
             }
@@ -590,7 +594,7 @@ impl<'a> Context<'a> {
                     }
                 }
             }
-            S::Return(e) => return Err(Signal::Return(self.eval(e, env)?)),
+            S::Return(e) => return Err(Signal::Return(returned(self.eval(e, env)?))),
             S::Leave(id) => return Err(Signal::Leave(*id)),
             S::Break => return Err(Signal::Break),
             S::Continue => return Err(Signal::Continue),
@@ -896,6 +900,14 @@ impl<'a> Context<'a> {
                     }
                 }
             }
+            E::Binary(op, lhs, rhs) if op == "??" => {
+                let value = self.eval(lhs, env)?;
+                if self.zero_or_empty(&value, lhs.span)? {
+                    self.eval(rhs, env)?
+                } else {
+                    value
+                }
+            }
             E::Binary(op, a, b) => {
                 let a = self.eval(a, env)?;
                 let b = self.eval(b, env)?;
@@ -1036,6 +1048,24 @@ impl<'a> Context<'a> {
             )
             .into()
         })
+    }
+
+    fn zero_or_empty(&mut self, value: &Value, site: Range) -> EvalResult<bool> {
+        if let Some(text) = value.packed_sequence() {
+            return Ok(text.bytes.is_empty());
+        }
+        match value {
+            Value::Int(n) => Ok(n.is_zero()),
+            Value::Array(items) => Ok(items.is_empty()),
+            Value::OrderedMap(entries) => Ok(entries.is_empty()),
+            _ => {
+                let method = self.checked_method(value.clone(), "@require/len", "len", site)?;
+                match self.call(method, vec![], site)? {
+                    Value::Int(n) => Ok(n.is_zero()),
+                    _ => Err(self.error(site, "type", "?? requires len() -> Int").into()),
+                }
+            }
+        }
     }
 
     fn binary(&mut self, op: &str, a: Value, b: Value, span: Range) -> EvalResult<Value> {

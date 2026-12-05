@@ -67,6 +67,7 @@ const RESERVED: &[&str] = &[
     "or",
     "not",
     "div",
+    "mod",
     "where",
 ];
 
@@ -147,6 +148,20 @@ impl Parser {
             }
         }
         Err(self.error("expected an identifier"))
+    }
+    fn function_name(&mut self) -> Result<String> {
+        if self.eat("|>") {
+            Ok("|>".into())
+        } else {
+            self.value_name()
+        }
+    }
+    fn import_name(&mut self) -> Result<String> {
+        if self.eat("|>") {
+            Ok("|>".into())
+        } else {
+            self.ident()
+        }
     }
     fn typename(&mut self) -> Result<String> {
         if !self.word().starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -250,7 +265,7 @@ impl Parser {
             let exported = self.eat("export");
             self.need("import")?;
             self.need("{")?;
-            let names = self.nonempty_csv("}", Self::ident)?;
+            let names = self.nonempty_csv("}", Self::import_name)?;
             self.need("from")?;
             let path = self.string()?;
             imports.push(Node::new(
@@ -293,7 +308,7 @@ impl Parser {
             }
             let mut stmt = self.statement(true)?;
             if declaration && !local {
-                stmt = Node::new(start, self.end(), S::Export(Box::new(stmt)));
+                stmt = Stmt::new(start, self.end(), S::Export(Box::new(stmt)));
             }
             body.push(self.finish_statement(stmt)?);
         }
@@ -349,7 +364,11 @@ impl Parser {
                     return Err(self.error("extensions must be declared at module scope"));
                 }
                 self.need("fn")?;
-                let name = self.value_name()?;
+                let name = if extension {
+                    self.value_name()?
+                } else {
+                    self.function_name()?
+                };
                 self.need("(")?;
                 let mut receiver = extension;
                 let mut names = std::collections::BTreeSet::new();
@@ -468,7 +487,7 @@ impl Parser {
             }
             _ => return self.arm_statement(),
         };
-        Ok(Node::new(start, self.end(), kind))
+        Ok(Stmt::new(start, self.end(), kind))
     }
     fn arm_statement(&mut self) -> Result<Stmt> {
         let start = self.start();
@@ -487,7 +506,7 @@ impl Parser {
         } else {
             S::Expr(e)
         };
-        Ok(Node::new(start, self.end(), kind))
+        Ok(Stmt::new(start, self.end(), kind))
     }
     fn block(&mut self) -> Result<Block> {
         self.need("{")?;

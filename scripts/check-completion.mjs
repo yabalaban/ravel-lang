@@ -40,6 +40,14 @@ assert.ok(!names('constra|').includes('constraint'));
 assert.ok(names('concept Measured { len() -> Int }\nfn size(xs: Measu|').includes('Measured'));
 assert.ok(names('Itera|').includes('Iterable'));
 const windowItems = query('xs.wi|', {explicit: false}).items;
+assert.equal(query('xs.cart|').items[0].label, 'cartesian(repeat:)');
+assert.ok(!names('xs.prod|').includes('product'));
+for (const [source, expected] of [['screen |', 'screen |> '], ['screen |> roll', 'screen |> roll']]) {
+    const result = completions({source, caret:8, library, path:'main.rl'});
+    const item = result.items.find(item => item.kind === 'operator');
+    assert.equal(item.label, '|>');
+    assert.equal(source.slice(0, result.from) + item.insert + source.slice(result.to), expected);
+}
 const windows = windowItems.find(item => item.name === 'windows');
 assert.ok(windowItems.some(item => item.name === 'windows_view'));
 assert.equal(windows.label, 'windows(k:)');
@@ -335,6 +343,13 @@ assert.ok(names('loc|').includes('local'));
 assert.ok(names('let visible = 1\npart 1 = "value=\\(vis|)"').includes('visible'));
 assert.deepEqual(names('let visible = 1\npart 1 = "value=\\(f(2)) vis|"'), []);
 assert.deepEqual(names('let visible = 1\npart 1 = "value=\\\\(vis|)"'), []);
+assert.ok(names('part 1 = 23 mo|').includes('mod'));
+assert.match(color('digits ?? [0]'), /tok-operator">\?\?<\/span>/);
+assert.equal(insert('digits ?|', '??', {explicit:false}), 'digits ?? |');
+assert.equal(insert('digits ?|? [0]', '??'), 'digits ??| [0]');
+assert.match(color('screen |> roll'), /tok-operator">\|&gt;<\/span>/);
+assert.ok(moduleImports('import { |> } from "./ops.rl"')[0].names.includes('|>'));
+assert.match(color('23 mod 10'), /tok-keyword">mod</);
 assert.match(color('local let n = 1'), /tok-keyword">local</);
 assert.match(color(String.raw`"hello \(f(42)) world"`), /tok-function">f<.*tok-number">42<.*tok-string"> world"/);
 assert.doesNotMatch(color(String.raw`"hello \\(f(42)) world"`), /tok-function/);

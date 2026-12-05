@@ -3,14 +3,23 @@
 use super::*;
 
 pub(super) fn statement(span: Range, kind: S) -> Stmt {
-    Node {
+    Stmt {
         generated: true,
-        span,
-        kind,
+        ..Stmt::new(span[0], span[1], kind)
     }
 }
 
-pub(super) fn infix(op: String, left: Expr, right: Expr) -> E {
+pub(super) fn infix(site: Range, op: String, left: Expr, right: Expr) -> E {
+    if op == "|>" {
+        let operator = Node::new(site[0], site[1], E::Name(op));
+        return E::Call(
+            Box::new(operator),
+            vec![
+                (ArgumentKind::Positional, left),
+                (ArgumentKind::Positional, right),
+            ],
+        );
+    }
     if op == ".." {
         return E::Record(
             Some(crate::RANGE_TYPE.into()),
@@ -18,6 +27,7 @@ pub(super) fn infix(op: String, left: Expr, right: Expr) -> E {
         );
     }
     if op != "and" && op != "or" {
+        let op = if op == "mod" { "%".into() } else { op };
         return E::Binary(op, Box::new(left), Box::new(right));
     }
     let short = op == "or";

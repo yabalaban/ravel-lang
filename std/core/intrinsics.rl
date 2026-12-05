@@ -24,6 +24,9 @@ let split_region = __split_region
 let after_literal = __after_literal
 let reject_region = __reject_region
 
+// Scalar test for conditional selection.
+let condition_value = __condition
+
 // Fatal diagnostics and native text representation.
 let print_line = __print_line
 let raise_requirement = __fail

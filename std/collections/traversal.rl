@@ -3,8 +3,20 @@ import { Option } from "std/core/option.rl"
 import { Range } from "std/core/range.rl"
 import { fail } from "std/core/failure.rl"
 import { len } from "std/core/access.rl"
-import { push } from "std/core/array.rl"
+import { push, pop_last } from "std/core/array.rl"
 import { map } from "std/core/map.rl"
+
+fn unfold(seed, step) {
+    var state = seed
+    collect {
+        while case Some((item, next)) = step(state) {
+            yield item
+            state = next
+        }
+    }
+}
+
+extension fn unfold(self, step) { unfold(self, step) }
 
 fn cycled(start, next, stop = { _ => false }) {
     { iter: { () =>
@@ -107,6 +119,40 @@ extension fn pairs(self: Iterable<_>, by) {
 }
 extension fn pairs(self: Iterable<_>) { self.pairs(by: { _ => 0 }) }
 
+extension fn cartesian(self: Iterable<_>, repeat: Int) {
+    if repeat < 0 { fail("cartesian requires a nonnegative repeat count") }
+    { iter: { () =>
+        let pull = self.iter()
+        var pool = []
+        var exhausted = false
+        var path = []
+        var next = 0
+        var done = false
+        { () =>
+            while not done {
+                if path.len() == repeat {
+                    let row = collect { for i in path { yield pool[i] } }
+                    if repeat == 0 { done = true } else { next = path.pop_last() + 1 }
+                    return Some(row)
+                }
+                // Pull a new choice only when this prefix needs it.
+                if next == pool.len() and not exhausted {
+                    if case Some(item) = pull() { pool.push(item) } else { exhausted = true }
+                }
+                if next < pool.len() {
+                    path.push(next)
+                    next = 0
+                } else if path.len() > 0 {
+                    next = path.pop_last() + 1
+                } else {
+                    done = true
+                }
+            }
+            None
+        }
+    } }
+}
+
 local fn window_snapshot(buffer, oldest, k) {
     if oldest == 0 { return buffer }
     collect {
@@ -126,7 +172,7 @@ extension fn windows(self: Iterable<_>, k: Int) {
                 if buffer.len() < k { continue }
             } else {
                 buffer[oldest] = item
-                oldest = (oldest + 1) % k
+                oldest = (oldest + 1) mod k
             }
             yield window_snapshot(buffer, oldest, k)
         }
@@ -154,7 +200,7 @@ extension fn windows_view(self: Iterable<_>, k: Int) {
             } else {
                 if case Some(item) = pull() {
                     buffer[oldest] = item
-                    oldest = (oldest + 1) % k
+                    oldest = (oldest + 1) mod k
                 } else {
                     done = true
                     return None

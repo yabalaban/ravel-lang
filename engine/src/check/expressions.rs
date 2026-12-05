@@ -125,6 +125,10 @@ impl Cx<'_> {
         let int = || atom("Int");
         let text = || atom(TEXT_TYPE);
         let signature = match n {
+            I::Condition => {
+                self.require(s, Check::Condition, vec![element.clone()]);
+                fun(vec![element], atom("Bool"))
+            }
             I::Len => {
                 self.require(s, Check::Size, vec![element.clone()]);
                 fun(vec![element], int())
@@ -396,15 +400,13 @@ impl Cx<'_> {
                 return self.call_type(&signature, &types, s);
             }
         }
+        let mut delayed = Vec::new();
         let spread_types = if matches!(&callee.kind, E::Field(..))
             && args
                 .iter()
                 .any(|(kind, _)| matches!(kind, ArgumentKind::Unpack))
         {
-            let types = args
-                .iter()
-                .map(|(_, expr)| self.expr(expr))
-                .collect::<Result<Vec<_>>>()?;
+            let types = self.argument_types(args, &mut delayed)?;
             self.solve()?;
             Some(types)
         } else {
@@ -426,13 +428,45 @@ impl Cx<'_> {
         };
         let mut actual = match spread_types {
             Some(types) => types,
-            None => args
-                .iter()
-                .map(|(_, expr)| self.expr(expr))
-                .collect::<Result<Vec<_>>>()?,
+            None => self.argument_types(args, &mut delayed)?,
         };
         let supplied = args.iter().map(|(kind, expr)| (kind, expr.span));
         let plan = self.bind_arguments(params.as_deref(), supplied, &actual, s)?;
+        if !delayed.is_empty() {
+            if matches!(self.norm(&ty), Y::Var(_)) {
+                self.solve()?;
+            }
+            if let Y::Fn(inputs, _, _) = self.norm(&ty) {
+                let ordered = plan
+                    .as_ref()
+                    .map_or(actual.as_slice(), |(_, slots)| slots.as_slice());
+                // Infer shared parameter types from ordinary arguments first.
+                // For example, piping a tuple supplies its shape to the stage.
+                for (slot, input) in ordered.iter().zip(&inputs) {
+                    if !matches!(self.norm(slot), Y::Var(_) | Y::Fn(..) | Y::Never) {
+                        self.unify(s, slot, input)?;
+                    }
+                }
+                for (slot, input) in ordered.iter().zip(&inputs) {
+                    if let Y::Fn(params, result, _) = self.norm(input) {
+                        if matches!(self.norm(slot), Y::Var(_)) {
+                            let out = if self.optional_result(&result, s).is_some() {
+                                *result
+                            } else {
+                                self.fresh()
+                            };
+                            self.unify(s, slot, &fun(params, out))?;
+                        }
+                    }
+                }
+            }
+            for i in delayed {
+                let hint = self.norm(&actual[i]);
+                let expr = &args[i].1;
+                let found = self.expr_hinted(expr, false, Some(&hint))?;
+                self.unify(expr.span, &actual[i], &found)?;
+            }
+        }
         let callable = self.origin(callee);
         let passed = if let Some((plan, ordered)) = plan {
             actual = ordered;
@@ -483,6 +517,32 @@ impl Cx<'_> {
         self.call_type(&ty, &actual, s)
     }
 
+    // Bind named/default/unpacked slots before checking inline callbacks. A
+    // callback can then see the optional result type of its actual parameter.
+    fn argument_types(&mut self, args: &[Arg], delayed: &mut Vec<usize>) -> Result<Vec<Y>> {
+        fn callback(e: &Expr) -> bool {
+            matches!(e.kind, E::Lambda(..) | E::Match(None, _))
+        }
+        args.iter()
+            .enumerate()
+            .map(|(i, (kind, e))| {
+                let shape = match (&e.kind, kind) {
+                    _ if callback(e) => self.fresh(),
+                    (E::Tuple(xs), ArgumentKind::Unpack) if xs.iter().any(callback) => {
+                        Y::Tuple(xs.iter().map(|_| self.fresh()).collect())
+                    }
+                    (E::Record(None, fs), ArgumentKind::Unpack)
+                        if fs.iter().any(|(_, x)| callback(x)) =>
+                    {
+                        Y::Record(fs.iter().map(|(n, _)| (n.clone(), self.fresh())).collect())
+                    }
+                    _ => return self.expr(e),
+                };
+                delayed.push(i);
+                Ok(shape)
+            })
+            .collect()
+    }
     pub(super) fn bind_arguments<'a>(
         &mut self,
         params: Option<&[Parameter]>,
@@ -658,6 +718,9 @@ impl Cx<'_> {
         Ok(val)
     }
     pub(super) fn expr(&mut self, e: &Expr) -> Result<Y> {
+        self.expr_hinted(e, false, None)
+    }
+    pub(super) fn expr_hinted(&mut self, e: &Expr, returning: bool, hint: Option<&Y>) -> Result<Y> {
         let s = e.span;
         Ok(match &e.kind {
             E::Lit(l) => self.literal_type(l, s)?,
@@ -669,7 +732,18 @@ impl Cx<'_> {
                 self.text_type(s)?
             }
             E::Name(n) => self.read(n, s)?,
-            E::Tuple(xs) => Y::Tuple(xs.iter().map(|x| self.expr(x)).collect::<Result<_>>()?),
+            E::Tuple(xs) => {
+                let fields = match hint {
+                    Some(Y::Tuple(xs)) => xs.as_slice(),
+                    _ => &[],
+                };
+                Y::Tuple(
+                    xs.iter()
+                        .enumerate()
+                        .map(|(i, x)| self.expr_hinted(x, false, fields.get(i)))
+                        .collect::<Result<_>>()?,
+                )
+            }
             E::List(xs) => {
                 let ty = self.fresh();
                 for x in xs {
@@ -693,7 +767,11 @@ impl Cx<'_> {
                 let mut fields = Map::new();
                 for (n, x) in fs {
                     self.record_fields.insert(n.clone());
-                    let t = self.expr(x)?;
+                    let field_hint = match hint {
+                        Some(Y::Record(fs)) => fs.get(n),
+                        _ => None,
+                    };
+                    let t = self.expr_hinted(x, false, field_hint)?;
                     if fields.insert(n.clone(), t).is_some() {
                         return Err(self.error(x.span, "type", format!("duplicate field {n}")));
                     }
@@ -766,6 +844,11 @@ impl Cx<'_> {
                             self.require(s, Check::Ord(Some(effect)), vec![left]);
                             atom("Bool")
                         }
+                        "??" => {
+                            let effect = self.operation_effect(vec![self.origin(a)], s);
+                            self.require(s, Check::Fallback(effect), vec![left.clone()]);
+                            left
+                        }
                         "+" => {
                             self.require(s, Check::Add, vec![left.clone()]);
                             left
@@ -791,7 +874,7 @@ impl Cx<'_> {
                         None => Ok(self.fresh()),
                     })
                     .collect::<Result<Vec<_>>>()?;
-                let out = self.fresh();
+                let out = self.callback_result_hint(hint, &args, s)?;
                 self.function(id, ps, body, &args, &out, &obligations)?;
                 self.pending.extend(obligations);
                 fun(args, out)
@@ -799,19 +882,23 @@ impl Cx<'_> {
             E::If(c, yes, no) => {
                 let cond = self.expr(c)?;
                 self.unify(c.span, &atom("Bool"), &cond)?;
-                let a = self.block(yes)?;
+                let a = self.block_mode(yes, returning && no.is_some())?;
                 if let Some(no) = no {
-                    let b = self.block(no)?;
-                    self.join_branches(s, &a, &b)?
+                    let b = self.block_mode(no, returning)?;
+                    if returning {
+                        Y::Never
+                    } else {
+                        self.join_branches(s, &a, &b)?
+                    }
                 } else {
                     atom("Unit")
                 }
             }
-            E::Block(body) => self.block(body)?,
+            E::Block(body) => self.block_mode(body, returning)?,
             E::Match(subject, arms) => {
                 if let Some(x) = subject {
                     let t = self.expr(x)?;
-                    let out = self.arms(arms, &t)?;
+                    let out = self.arms(arms, &t, returning)?;
                     self.check_match_coverage(arms, &t, s);
                     out
                 } else {
@@ -820,11 +907,11 @@ impl Cx<'_> {
                     self.origins.insert((self.path.clone(), s), id);
                     let (cur, ret, lp) = (self.current.replace(id), self.ret.take(), self.loops);
                     self.loops = 0;
-                    let out = self.fresh();
-                    self.ret = Some(out.clone());
-                    let a = self.arms(arms, &t)?;
+                    let out = self.callback_result_hint(hint, std::slice::from_ref(&t), s)?;
+                    self.ret = Some(ReturnSites::new(out.clone()));
+                    self.arms(arms, &t, true)?;
                     self.check_match_coverage(arms, &t, s);
-                    self.unify(s, &out, &a)?;
+                    self.finish_returns(s, &out)?;
                     self.current = cur;
                     self.ret = ret;
                     self.loops = lp;

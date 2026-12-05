@@ -3,12 +3,14 @@ use super::*;
 
 fn precedence(op: &str) -> u8 {
     match op {
-        "or" => 1,
-        "and" => 2,
-        "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" => 3,
-        ".." => 4,
-        "+" | "-" => 5,
-        "*" | "div" | "%" => 6,
+        "|>" => 1,
+        "or" => 2,
+        "and" => 3,
+        "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" => 4,
+        "??" => 5,
+        ".." => 6,
+        "+" | "-" => 7,
+        "*" | "div" | "mod" | "%" => 8,
         _ => 0,
     }
 }
@@ -26,23 +28,31 @@ impl Parser {
         let mut comparison = false;
         let mut range = false;
         loop {
+            if min == 1 && self.token().kind == Kind::Newline {
+                let next = self.nonline(self.at);
+                if matches!(self.word_at(next), "|>" | "??") {
+                    self.at = next;
+                }
+            }
             let p = precedence(self.word());
             if p < min {
                 break;
             }
-            if p == 3 && comparison || p == 4 && range {
+            if p == 4 && comparison || p == 6 && range {
                 return Err(self.error("use parentheses to combine comparisons or ranges"));
             }
-            comparison |= p == 3;
-            range |= p == 4;
+            comparison |= p == 4;
+            range |= p == 6;
+            let site = self.token().span;
             let op = self.word().to_string();
             self.at += 1;
             self.lines();
-            let rhs = self.infix(p + 1, header)?;
+            let next_min = if op == "??" { p } else { p + 1 };
+            let rhs = self.infix(next_min, header)?;
             lhs = Node::new(
                 start,
                 self.end(),
-                super::lowering::infix(op, lhs, rhs),
+                super::lowering::infix(site, op, lhs, rhs),
             );
         }
         Ok(lhs)
@@ -60,7 +70,7 @@ impl Parser {
         loop {
             if self.token().kind == Kind::Newline {
                 let next = self.nonline(self.at);
-                if self.word_at(next) != "." {
+                if !matches!(self.word_at(next), "." | "|>" | "??") {
                     break;
                 }
                 self.at = next;
@@ -402,7 +412,7 @@ impl Parser {
                     let next = self.nonline(pos);
                     if precedence(previous) == 0
                         && !matches!(previous, "not" | "=>")
-                        && self.word_at(next) != "."
+                        && !matches!(self.word_at(next), "." | "|>" | "??")
                     {
                         return false;
                     }
@@ -426,7 +436,7 @@ impl Parser {
             let word = self.word_at(after);
             matches!(word, "{" | "(" | "[" | "." | "!")
                 || precedence(word) > 0
-                || self.word_at(self.nonline(after)) == "."
+                || matches!(self.word_at(self.nonline(after)), "." | "|>" | "??")
         })
     }
     pub(super) fn condition(&mut self) -> Result<(Option<Pat>, Expr)> {
@@ -452,7 +462,7 @@ impl Parser {
                 self.at += 1;
                 let kind = self.if_expr()?;
                 let expr = Node::new(start, self.end(), kind);
-                Some(vec![Node::new(start, self.end(), S::Expr(expr))])
+                Some(vec![Stmt::new(start, self.end(), S::Expr(expr))])
             } else {
                 Some(self.block()?)
             }
@@ -583,7 +593,7 @@ impl Parser {
                         .iter()
                         .rposition(|t| t.kind != Kind::Newline);
                     if prev.is_some_and(|i| precedence(self.word_at(i)) > 0)
-                        || self.word_at(self.nonline(i)) == "."
+                        || matches!(self.word_at(self.nonline(i)), "." | "|>" | "??")
                     {
                         continue;
                     }

@@ -22,7 +22,7 @@ export async function vscodeGrammar(library) {
         '$SUBJECT_FORMS': alternation([...vocabulary.subjectForms]),
         '$RECEIVER_FORMS': alternation(forms.filter(f => f.kind === 'receiverSyntax').map(f => f.name)),
         '$FORMS': alternation(forms.map(f => f.name)),
-        '$FUNCTIONS': alternation(items.filter(i => i.kind === 'function').map(i => i.name)),
+        '$FUNCTIONS': alternation(items.filter(i => i.kind === 'function' && i.name !== '|>').map(i => i.name)),
     };
     template.patterns = template.patterns.flatMap(rule => rule.include === '$STARTERS' ? starters : [rule]);
     return JSON.parse(JSON.stringify(template, (_, value) =>
